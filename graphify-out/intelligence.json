@@ -1,0 +1,36 @@
+{
+  "hotspots": [
+    {
+      "label": "IdentityService",
+      "risk": 0.605,
+      "type": "CLASS"
+    },
+    {
+      "label": "ERPDbContext",
+      "risk": 0.466,
+      "type": "CLASS"
+    },
+    {
+      "label": "AuthService",
+      "risk": 0.403,
+      "type": "CLASS"
+    },
+    {
+      "label": "AdminController",
+      "risk": 0.393,
+      "type": "CLASS"
+    },
+    {
+      "label": ".RegisterAsync()",
+      "risk": 0.329,
+      "type": "FUNCTION"
+    }
+  ],
+  "blast_radius": {
+    "DependencyInjection": 10,
+    "AdminController": 9,
+    "Branch": 7,
+    "Company": 7,
+    "ERPDbContext": 6
+  }
+}

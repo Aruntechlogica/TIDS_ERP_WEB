@@ -1,0 +1,36 @@
+{
+  "hotspots": [
+    {
+      "label": "handleSubmit()",
+      "risk": 0.618,
+      "type": "FUNCTION"
+    },
+    {
+      "label": "SparklesIcon()",
+      "risk": 0.345,
+      "type": "FUNCTION"
+    },
+    {
+      "label": "validate()",
+      "risk": 0.337,
+      "type": "FUNCTION"
+    },
+    {
+      "label": "App.tsx",
+      "risk": 0.263,
+      "type": "FUNCTION"
+    },
+    {
+      "label": "AlertIcon()",
+      "risk": 0.162,
+      "type": "FUNCTION"
+    }
+  ],
+  "blast_radius": {
+    "validate()": 2,
+    "handleSubmit()": 2,
+    "[username, setUsername]": 1,
+    "[password, setPassword]": 1,
+    "[showPass, setShowPass]": 1
+  }
+}

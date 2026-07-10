@@ -1,0 +1,24 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ERP.API/ERP.API.csproj" />
+    <Project Path="src/ERP.Application/ERP.Application.csproj" />
+    <Project Path="src/ERP.Contracts/ERP.Contracts.csproj" />
+    <Project Path="src/ERP.Domain/ERP.Domain.csproj" />
+    <Project Path="src/ERP.Identity/ERP.Identity.csproj" />
+    <Project Path="src/ERP.Infrastructure/ERP.Infrastructure.csproj" />
+    <Project Path="src/ERP.Persistence/ERP.Persistence.csproj" />
+    <Project Path="src/ERP.SharedKernel/ERP.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Sales/">
+    <Project Path="src/Modules/Sales/ERP.Modules.Sales.Domain/ERP.Modules.Sales.Domain.csproj" />
+    <Project Path="src/Modules/Sales/ERP.Modules.Sales.Application/ERP.Modules.Sales.Application.csproj" />
+    <Project Path="src/Modules/Sales/ERP.Modules.Sales.Infrastructure/ERP.Modules.Sales.Infrastructure.csproj" />
+    <Project Path="src/Modules/Sales/ERP.Modules.Sales.Presentation/ERP.Modules.Sales.Presentation.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Purchase/">
+    <Project Path="src/Modules/Purchase/ERP.Modules.Purchase.Domain/ERP.Modules.Purchase.Domain.csproj" />
+    <Project Path="src/Modules/Purchase/ERP.Modules.Purchase.Application/ERP.Modules.Purchase.Application.csproj" />
+    <Project Path="src/Modules/Purchase/ERP.Modules.Purchase.Infrastructure/ERP.Modules.Purchase.Infrastructure.csproj" />
+    <Project Path="src/Modules/Purchase/ERP.Modules.Purchase.Presentation/ERP.Modules.Purchase.Presentation.csproj" />
+  </Folder>
+</Solution>

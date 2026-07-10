@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sed -i 's/var\\(--primary\\), var\\(--accent\\)/var\\(--accent\\), var\\(--primary-dark\\)/g' index.css)",
+      "Bash(sed -i 's/var\\(--primary\\) 0%, var\\(--accent\\) 100%/var\\(--accent\\) 0%, var\\(--primary-dark\\) 100%/g' index.css)",
+      "Bash(sed -i 's/#008b8b 0%, #7b2ff7 100%/var\\(--accent\\) 0%, var\\(--primary-dark\\) 100%/g' index.css)",
+      "Bash(sed -i 's/#008b8b, #7b2ff7/var\\(--accent\\), var\\(--primary-dark\\)/g' index.css)",
+      "Bash(sed -i 's/rgba\\(155, *39, *175, *0.2\\)/rgba\\(0, 139, 139, 0.18\\)/g' index.css)",
+      "Bash(npx tsc *)",
+      "Bash(graphify update *)",
+      "PowerShell(graphify update .)",
+      "PowerShell(Get-NetTCPConnection -State Listen -LocalPort 5084,7135,5173 -ErrorAction SilentlyContinue)",
+      "PowerShell(try { $r = Invoke-WebRequest -Uri \"http://localhost:5084/api/auth/login\" -Method POST -ContentType \"application/json\" -Body '{\"userId\":\"test\",\"password\":\"test\"}' -UseBasicParsing; \"STATUS: $\\($r.StatusCode\\)\" } catch { \"STATUS: $\\($_.Exception.Response.StatusCode.value__\\)  MSG: $\\($_.Exception.Message\\)\" })",
+      "Bash(node scripts/validate_palette.js \"#2a78d6,#1baf7a\" --mode light)",
+      "Bash(node scripts/validate_palette.js \"#2a78d6,#1baf7a,#eda100,#008300\" --mode light)",
+      "Bash(python3 -c ' *)",
+      "Bash(powershell -Command \"\\(Get-Content -Raw 'AdminDashboard.tsx'\\) -replace '\\\\[#2f5ed0\\\\]','[#4a3aa7]' -replace '\\\\[#5A8DF9\\\\]','[#7c6fd6]' | Set-Content 'AdminDashboard.tsx'\")",
+      "Bash(dotnet build *)",
+      "Bash(sed -i 's/linear-gradient\\(135deg, \\\\${ACCENT_LIGHT}, \\\\${ACCENT}\\)/linear-gradient\\(to left, ${ACCENT_LIGHT}, ${ACCENT}\\)/g' src/components/MainLayout.tsx)",
+      "Bash(grep -c \"linear-gradient\\(to left, \\\\${ACCENT_LIGHT}\" src/components/MainLayout.tsx)",
+      "Bash(openssl rand *)",
+      "Read(//dev/**)",
+      "Bash(dotnet user-secrets *)"
+    ]
+  }
+}

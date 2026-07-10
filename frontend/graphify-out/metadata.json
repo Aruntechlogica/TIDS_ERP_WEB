@@ -1,0 +1,29 @@
+{
+  "projectName": "frontend",
+  "communityLabels": {
+    "0": "Login Form State",
+    "1": "Community 1",
+    "2": "Sidebar Navigation",
+    "3": "Community 3",
+    "4": "Form Submission",
+    "5": "unknown",
+    "6": "unknown",
+    "7": "unknown"
+  },
+  "communitySummaries": {
+    "0": "Represents the UI state for a user login form, tracking input values, validation errors, loading status, and user preferences.",
+    "1": "",
+    "2": "Controls the visibility, active state, and icons of the sidebar navigation.",
+    "3": "",
+    "4": "Handles form data submission and performs input validation before processing.",
+    "5": "Unable to determine domain due to missing code entities.",
+    "6": "Unable to determine domain due to missing code entities.",
+    "7": "Unable to determine domain due to missing code entities."
+  },
+  "communityLinks": {
+    "0": {
+      "4": 2
+    },
+    "4": {}
+  }
+}

@@ -1,0 +1,252 @@
+import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
+import { useState, useEffect, useMemo, type ReactNode, type CSSProperties } from 'react';
+import { fetchMyMenus, isSuperAdmin, getUserId, type MenuItem } from '../lib/auth';
+
+// Active pill: a touch darker than the login button gradient.
+const ACCENT = '#2a54c0';
+const ACCENT_LIGHT = '#6a96f7';
+
+// Pick a sensible icon for a legacy menu name.
+function iconFor(name: string): LucideIcon {
+  const n = name.toLowerCase();
+  if (/admin/.test(n)) return Settings;
+  if (/dashboard|home/.test(n)) return Home;
+  if (/user|employee|staff/.test(n)) return Users;
+  if (/report|print|document/.test(n)) return FileText;
+  if (/sale|order|purchase|invoice/.test(n)) return ShoppingCart;
+  if (/stock|inventory|item/.test(n)) return Boxes;
+  return LayoutGrid;
+}
+
+interface MenuNode extends MenuItem {
+  children: MenuNode[];
+}
+
+// Map a legacy menu to an app route. Administration screens open the admin console;
+// leaf menus without a React page point at '#' for now.
+function hrefFor(m: MenuItem): string {
+  if (/admin/i.test(m.menuScrName)) return '/admin';
+  return '#';
+}
+
+export default function MainLayout() {
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [menus, setMenus] = useState<MenuItem[]>([]);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const location = useLocation();
+  // Which nav item shows the active blue highlight. Defaults to the current
+  // route ('/' → Dashboard) and updates to whatever menu the user clicks.
+  const [activeKey, setActiveKey] = useState<string>(location.pathname);
+  const navigate = useNavigate();
+  const superAdmin = isSuperAdmin();
+  const userId = getUserId() ?? 'User';
+  const initials = userId.slice(0, 2).toUpperCase();
+
+  const handleLogout = () => {
+    localStorage.removeItem('erp_token');
+    sessionStorage.removeItem('erp_token');
+    navigate('/login', { replace: true });
+  };
+
+  // Load the user's allowed menus + sub-menus (backend mirrors frmMain.vb LoadCacheMenus).
+  useEffect(() => {
+    fetchMyMenus().then(setMenus).catch(() => setMenus([]));
+  }, []);
+
+  // Build the ADM_MENU hierarchy: roots (MENU_PARENT_ID = '*') and their nested sub-menus.
+  const tree = useMemo<MenuNode[]>(() => {
+    const nodes = new Map<string, MenuNode>();
+    menus.forEach(m => nodes.set(m.menuId, { ...m, children: [] }));
+    const roots: MenuNode[] = [];
+    for (const node of nodes.values()) {
+      const parent = node.menuParentId && node.menuParentId !== '*'
+        ? nodes.get(node.menuParentId)
+        : undefined;
+      if (parent) parent.children.push(node);
+      else roots.push(node);
+    }
+    return roots;
+  }, [menus]);
+
+  const toggle = (id: string) => setExpanded(p => ({ ...p, [id]: !p[id] }));
+
+  // Recursively render a menu node and its sub-menus.
+  const renderNode = (node: MenuNode, depth: number): ReactNode => {
+    const hasChildren = node.children.length > 0;
+    const href = hrefFor(node);
+    const isActive = activeKey === node.menuId;
+    const isOpen = expanded[node.menuId] ?? false;
+    const Icon = depth === 0 ? iconFor(node.menuScrName) : LayoutGrid;
+
+    const rowClass = `flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all cursor-pointer ${
+      isActive
+        ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
+        : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
+    }`;
+    const rowStyle: CSSProperties | undefined = isActive
+      ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }
+      : sidebarOpen ? { paddingLeft: `${10 + depth * 14}px` } : undefined;
+
+    return (
+      <div key={node.menuId}>
+        {hasChildren ? (
+          <div
+            className={rowClass}
+            style={rowStyle}
+            title={node.menuScrName}
+            onClick={() => { setActiveKey(node.menuId); if (sidebarOpen) toggle(node.menuId); }}
+          >
+            <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
+            {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
+            {sidebarOpen && (isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />)}
+          </div>
+        ) : (
+          <Link to={href} className={rowClass} style={rowStyle} title={node.menuScrName} onClick={() => setActiveKey(node.menuId)}>
+            <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
+            {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
+          </Link>
+        )}
+        {hasChildren && isOpen && sidebarOpen && (
+          <div className="mt-0.5 space-y-0.5">
+            {node.children.map(child => renderNode(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex h-screen bg-[#f6f8fc] font-sans">
+      {/* Sidebar */}
+      <div
+        className={`${sidebarOpen ? 'w-64' : 'w-[72px]'} relative border-r border-[#e7e3f5] transition-all duration-200 flex flex-col shadow-[4px_0_24px_rgba(74,58,167,0.05)]`}
+        style={{ background: 'linear-gradient(180deg, #faf9fe 0%, #f3f1fb 100%)' }}
+      >
+        {/* Brand */}
+        <div className={`flex items-center ${sidebarOpen ? 'justify-between px-4' : 'justify-center px-2'} h-16 border-b border-[#eae6f6] shrink-0`}>
+          {sidebarOpen && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-[0_2px_8px_rgba(74,58,167,0.35)]"
+                style={{ background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }}
+              >
+                T
+              </div>
+              <span className="text-[15px] font-semibold text-slate-800 truncate tracking-tight">ERP <span className="text-[#5A8DF9] font-medium">TIDS</span></span>
+            </div>
+          )}
+          <button
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            className="p-1.5 rounded-md text-[#5A8DF9] hover:bg-[#efecf9] hover:text-[#2f5ed0] transition-colors shrink-0"
+          >
+            <Menu size={18} />
+          </button>
+        </div>
+
+        {/* Nav */}
+        <nav className="flex-1 px-2.5 py-4 space-y-0.5 overflow-y-auto">
+          {sidebarOpen && (
+            <p className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#a99fce]">Menu</p>
+          )}
+
+          {/* Dashboard is always available */}
+          {(() => {
+            const isActive = activeKey === '/';
+            return (
+              <Link
+                to="/"
+                title="Dashboard"
+                onClick={() => setActiveKey('/')}
+                className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
+                  isActive
+                    ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
+                    : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
+                }`}
+                style={isActive ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` } : undefined}
+              >
+                <Home size={18} strokeWidth={isActive ? 2.25 : 2} />
+                {sidebarOpen && <span>Dashboard</span>}
+              </Link>
+            );
+          })()}
+
+          {/* SuperAdmin: Users + Menus management */}
+          {superAdmin && [
+            { to: '/users', label: 'Users', Icon: Users },
+            { to: '/menus', label: 'Menus', Icon: Settings },
+          ].map(({ to, label, Icon }) => {
+            const isActive = activeKey === to;
+            return (
+              <Link
+                key={to}
+                to={to}
+                title={label}
+                onClick={() => setActiveKey(to)}
+                className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
+                  isActive
+                    ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
+                    : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
+                }`}
+                style={isActive ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` } : undefined}
+              >
+                <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
+                {sidebarOpen && <span>{label}</span>}
+              </Link>
+            );
+          })}
+
+          {/* Standard users: their assigned ADM_MENU tree (parents + sub-menus).
+              SuperAdmin sees only Dashboard + Administration. */}
+          {!superAdmin && tree.map(node => renderNode(node, 0))}
+        </nav>
+
+        {/* Footer */}
+        <div className="p-2.5 border-t border-[#eae6f6] shrink-0">
+          <button
+            onClick={handleLogout}
+            title="Logout"
+            className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 w-full text-sm text-slate-600 hover:bg-red-50 hover:text-red-600 rounded-lg transition-colors`}
+          >
+            <LogOut size={18} />
+            {sidebarOpen && <span>Logout</span>}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Header */}
+        <header className="flex justify-between items-center px-6 h-16 border-b border-slate-200/70 bg-white/90 backdrop-blur-sm shrink-0">
+          <h2 className="text-base font-semibold text-slate-800 tracking-tight">
+            {location.pathname === '/users' ? 'User Management'
+              : location.pathname === '/menus' ? 'Menu Permissions'
+              : 'Dashboard'}
+          </h2>
+          <div className="flex items-center gap-3">
+            <div className="text-right leading-tight hidden sm:block">
+              <p className="text-sm font-medium text-slate-700">{userId}</p>
+              <p className="text-xs text-slate-400">{superAdmin ? 'Administrator' : 'User'}</p>
+            </div>
+            <div
+              className="h-9 w-9 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-sm ring-2 ring-white"
+              style={{ background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }}
+            >
+              {initials}
+            </div>
+          </div>
+        </header>
+
+        {/* Content Area */}
+        <main
+          className="flex-1 overflow-auto p-6"
+          style={{ background: 'linear-gradient(180deg, #f8fafd 0%, #f3f6fc 100%)' }}
+        >
+          <div className="mx-auto max-w-7xl h-full">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}

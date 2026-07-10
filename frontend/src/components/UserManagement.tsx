@@ -1,0 +1,540 @@
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Users, UserPlus, Search, Loader2, RefreshCw, Pencil, X, Building2, MapPin,
+  ShieldCheck, Lock, Check, Plus, Layers,
+} from 'lucide-react';
+import {
+  fetchGroups, fetchUsersByGroup, fetchCompanyOptions, fetchDivisions, fetchLocations, fetchUser, createUser, updateUser,
+  type Group, type UserRow, type CompanyOpt, type SaveUser,
+} from '../lib/users';
+
+type DivOpt = { code: string; name: string };
+type LocOpt = { code: string; name: string };
+
+const ACCENT = '#2a54c0';
+const ACCENT_LIGHT = '#6a96f7';
+const GRADIENT = `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})`;
+
+type EditTarget = { mode: 'new' } | { mode: 'edit'; userId: string } | null;
+
+const emptyForm = (groupId: string): SaveUser => ({
+  userId: '', userDesc: '', groupId, password: '', emailId: '', telNo: '', telExtn: '', faxNo: '', empCode: '',
+  sessions: 1, rptSessions: 1,
+  frozen: false, forceChangePwd: false, allowChangePwd: false, isSuperAdmin: false,
+  companies: [], divisions: [], locations: [],
+});
+
+export default function UserManagement() {
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [groupId, setGroupId] = useState('');
+  const [users, setUsers] = useState<UserRow[]>([]);
+  const [search, setSearch] = useState('');
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [companyOpts, setCompanyOpts] = useState<CompanyOpt[]>([]);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
+
+  const [edit, setEdit] = useState<EditTarget>(null);
+
+  const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
+
+  useEffect(() => {
+    fetchGroups().then(g => { setGroups(g); if (g.length) setGroupId(g[0].id); }).catch(e => setError(e.message));
+    fetchCompanyOptions().then(setCompanyOpts).catch(() => {});
+  }, []);
+
+  const loadUsers = useCallback(async () => {
+    if (!groupId) { setUsers([]); return; }
+    setLoadingUsers(true); setError('');
+    try { setUsers(await fetchUsersByGroup(groupId)); }
+    catch (e) { setError((e as Error).message); setUsers([]); }
+    finally { setLoadingUsers(false); }
+  }, [groupId]);
+
+  useEffect(() => { loadUsers(); }, [loadUsers]);
+
+  const filtered = useMemo(
+    () => users.filter(u => `${u.userId} ${u.userDesc} ${u.emailId ?? ''}`.toLowerCase().includes(search.toLowerCase())),
+    [users, search],
+  );
+
+  const selectedGroup = groups.find(g => g.id === groupId);
+
+  return (
+    <div className="flex flex-col h-full gap-5">
+      {/* Header */}
+      <div className="flex flex-wrap justify-between items-center gap-4">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-800 leading-tight tracking-tight">User Management</h1>
+          <p className="text-sm text-slate-500">Manage user groups, users, and their company &amp; location access.</p>
+        </div>
+        <button
+          onClick={() => setEdit({ mode: 'new' })}
+          disabled={!groupId}
+          className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all enabled:text-white enabled:shadow-md enabled:hover:shadow-lg enabled:hover:-translate-y-px disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+          style={groupId ? { background: GRADIENT } : undefined}
+        >
+          <UserPlus size={16} /> Create User
+        </button>
+      </div>
+
+      {error && <div className="px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>}
+
+      <div className="flex flex-1 gap-5 min-h-0 flex-col lg:flex-row">
+        {/* Left · Groups */}
+        <div className="lg:w-[280px] shrink-0 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-slate-100 flex items-center gap-2">
+            <Layers size={16} className="text-slate-400" />
+            <h3 className="text-sm font-semibold text-slate-700">User Groups</h3>
+            <span className="ml-auto text-xs text-slate-400">{groups.length}</span>
+          </div>
+          <div className="flex-1 overflow-auto p-2 space-y-1">
+            {groups.length === 0 && <p className="text-sm text-slate-400 text-center py-8">No groups.</p>}
+            {groups.map(g => {
+              const active = groupId === g.id;
+              return (
+                <button
+                  key={g.id}
+                  onClick={() => setGroupId(g.id)}
+                  className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-all ${active ? 'shadow-sm' : 'hover:bg-slate-50'}`}
+                  style={active ? { background: 'linear-gradient(135deg, rgba(106,150,247,0.14), rgba(42,84,192,0.07))' } : undefined}
+                >
+                  <div
+                    className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${active ? 'text-white shadow-sm' : 'bg-slate-100 text-slate-500'}`}
+                    style={active ? { background: GRADIENT } : undefined}
+                  >
+                    <Users size={15} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className={`text-sm truncate ${active ? 'font-medium text-slate-900' : 'text-slate-700'}`}>{g.name}</div>
+                    <div className="text-xs text-slate-400">ID: {g.id}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right · Users table */}
+        <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
+          <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-100">
+            <h3 className="text-sm font-semibold text-slate-700">
+              {selectedGroup ? `Users · ${selectedGroup.name}` : 'Users'}
+            </h3>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={search} onChange={e => setSearch(e.target.value)} placeholder="Search users…"
+                  className="w-44 pl-8 pr-3 py-1.5 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
+                />
+              </div>
+              <button onClick={loadUsers} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600 transition-colors">
+                <RefreshCw size={15} className={loadingUsers ? 'animate-spin' : ''} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto">
+            {loadingUsers ? (
+              <div className="flex items-center justify-center py-16 text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
+            ) : filtered.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-16 gap-2 text-center">
+                <Users size={28} className="text-slate-300" />
+                <p className="text-sm text-slate-400">No users in this group.</p>
+              </div>
+            ) : (
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-slate-50/90 backdrop-blur-sm text-xs uppercase tracking-wide text-slate-400">
+                  <tr>
+                    <th className="text-left font-medium px-5 py-2.5">User</th>
+                    <th className="text-left font-medium px-3 py-2.5 hidden md:table-cell">Email</th>
+                    <th className="text-left font-medium px-3 py-2.5">Status</th>
+                    <th className="px-5 py-2.5"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.map(u => (
+                    <tr key={u.userId} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-3">
+                          <div className="h-8 w-8 rounded-lg flex items-center justify-center text-xs font-semibold text-white shrink-0" style={{ background: GRADIENT }}>
+                            {u.userDesc.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-medium text-slate-800 truncate flex items-center gap-1.5">
+                              {u.userDesc}
+                              {u.isSuperAdmin && <ShieldCheck size={13} className="text-[#2a54c0]" />}
+                            </div>
+                            <div className="text-xs text-slate-400">{u.userId}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-slate-500 hidden md:table-cell">{u.emailId || '—'}</td>
+                      <td className="px-3 py-3">
+                        {u.frozen
+                          ? <span className="px-2 py-0.5 rounded-full text-xs bg-red-50 text-red-600 border border-red-100">Frozen</span>
+                          : <span className="px-2 py-0.5 rounded-full text-xs bg-emerald-50 text-emerald-600 border border-emerald-100">Active</span>}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <button
+                          onClick={() => setEdit({ mode: 'edit', userId: u.userId })}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 border border-slate-200 hover:border-[#6a96f7] hover:text-[#2a54c0] transition-all"
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {edit && (
+        <UserFormModal
+          target={edit}
+          groups={groups}
+          defaultGroupId={groupId}
+          companyOpts={companyOpts}
+          onClose={() => setEdit(null)}
+          onSaved={(msg) => { setEdit(null); flash('ok', msg); loadUsers(); }}
+          onError={(msg) => flash('err', msg)}
+        />
+      )}
+
+      {toast && (
+        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ───────────────────────── Create / Edit modal ─────────────────────────
+function UserFormModal({
+  target, groups, defaultGroupId, companyOpts, onClose, onSaved, onError,
+}: {
+  target: Exclude<EditTarget, null>;
+  groups: Group[];
+  defaultGroupId: string;
+  companyOpts: CompanyOpt[];
+  onClose: () => void;
+  onSaved: (msg: string) => void;
+  onError: (msg: string) => void;
+}) {
+  const isEdit = target.mode === 'edit';
+  const [form, setForm] = useState<SaveUser>(emptyForm(defaultGroupId));
+  const [loading, setLoading] = useState(isEdit);
+  const [saving, setSaving] = useState(false);
+  const [locInput, setLocInput] = useState('');
+
+  useEffect(() => {
+    if (target.mode === 'edit') {
+      fetchUser(target.userId)
+        .then(d => setForm({
+          userId: d.userId, userDesc: d.userDesc, groupId: d.groupId, password: '',
+          emailId: d.emailId ?? '', telNo: d.telNo ?? '', telExtn: d.telExtn ?? '', faxNo: d.faxNo ?? '',
+          empCode: d.empCode ?? '', sessions: d.sessions ?? 1, rptSessions: d.rptSessions ?? 1,
+          frozen: d.frozen, forceChangePwd: d.forceChangePwd, allowChangePwd: d.allowChangePwd,
+          isSuperAdmin: d.isSuperAdmin, companies: d.companies, divisions: d.divisions ?? [], locations: d.locations,
+        }))
+        .catch(e => onError((e as Error).message))
+        .finally(() => setLoading(false));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [divInputs, setDivInputs] = useState<Record<string, string>>({});
+  const [divOpts, setDivOpts] = useState<Record<string, DivOpt[]>>({});
+  const [locOpts, setLocOpts] = useState<LocOpt[]>([]);
+
+  useEffect(() => { fetchLocations().then(setLocOpts).catch(() => setLocOpts([])); }, []);
+
+  // Load the division master for each selected company (once).
+  useEffect(() => {
+    form.companies.forEach(code => {
+      if (divOpts[code] === undefined) {
+        fetchDivisions(code)
+          .then(list => setDivOpts(p => ({ ...p, [code]: list })))
+          .catch(() => setDivOpts(p => ({ ...p, [code]: [] })));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.companies]);
+
+  const set = <K extends keyof SaveUser>(k: K, v: SaveUser[K]) => setForm(f => ({ ...f, [k]: v }));
+  const toggleCompany = (code: string) =>
+    setForm(f => f.companies.includes(code)
+      ? { ...f, companies: f.companies.filter(c => c !== code), divisions: f.divisions.filter(d => d.compCode !== code) }
+      : { ...f, companies: [...f.companies, code] });
+  const addDivision = (compCode: string) => {
+    const divnCode = (divInputs[compCode] ?? '').trim();
+    if (!divnCode) return;
+    setForm(f => f.divisions.some(d => d.compCode === compCode && d.divnCode === divnCode)
+      ? f
+      : { ...f, divisions: [...f.divisions, { compCode, divnCode }] });
+    setDivInputs(p => ({ ...p, [compCode]: '' }));
+  };
+  const divName = (compCode: string, divnCode: string) =>
+    divOpts[compCode]?.find(d => d.code === divnCode)?.name ?? divnCode;
+  const removeDivision = (compCode: string, divnCode: string) =>
+    setForm(f => ({ ...f, divisions: f.divisions.filter(d => !(d.compCode === compCode && d.divnCode === divnCode)) }));
+  const addLocation = () => {
+    const code = locInput.trim();
+    if (code && !form.locations.includes(code)) set('locations', [...form.locations, code]);
+    setLocInput('');
+  };
+  const removeLocation = (code: string) => set('locations', form.locations.filter(l => l !== code));
+  const locName = (code: string) => locOpts.find(o => o.code === code)?.name ?? code;
+
+  const submit = async () => {
+    if (!form.userId.trim()) return onError('User ID is required.');
+    if (!form.userDesc.trim()) return onError('User name is required.');
+    if (!isEdit && !form.password) return onError('Password is required for a new user.');
+    setSaving(true);
+    try {
+      const r = isEdit ? await updateUser(form.userId, form) : await createUser(form);
+      onSaved(r.message);
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all';
+  const label = 'text-xs font-medium text-slate-500 mb-1 block';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden">
+        {/* Modal header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 text-white" style={{ background: GRADIENT }}>
+          <div>
+            <h2 className="text-base font-semibold">{isEdit ? 'Edit User' : 'Create User'}</h2>
+            <p className="text-xs text-white/80">{isEdit ? form.userId : 'Add a new user and assign access'}</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/20 transition-colors"><X size={18} /></button>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-20 text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
+        ) : (
+          <div className="flex-1 overflow-auto p-6 space-y-6">
+            {/* Section 1 · User Details */}
+            <section>
+              <SectionTitle icon={<Users size={14} />} title="User Details" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={label}>User ID *</label>
+                  <input className={field} value={form.userId} disabled={isEdit} maxLength={10}
+                    onChange={e => set('userId', e.target.value.toUpperCase())} placeholder="e.g. JSMITH" />
+                </div>
+                <div>
+                  <label className={label}>User Name *</label>
+                  <input className={field} value={form.userDesc} maxLength={30}
+                    onChange={e => set('userDesc', e.target.value)} placeholder="Full name" />
+                </div>
+                <div>
+                  <label className={label}>User Group *</label>
+                  <select className={field} value={form.groupId} onChange={e => set('groupId', e.target.value)}>
+                    {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({g.id})</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className={label}>Email</label>
+                  <input className={field} value={form.emailId} maxLength={50}
+                    onChange={e => set('emailId', e.target.value)} placeholder="name@company.com" />
+                </div>
+                <div>
+                  <label className={label}>No. of Sessions</label>
+                  <input className={field} type="number" min={0} value={form.sessions ?? 0}
+                    onChange={e => set('sessions', Number(e.target.value))} />
+                </div>
+                <div>
+                  <label className={label}>Report Sessions</label>
+                  <input className={field} type="number" min={0} value={form.rptSessions ?? 0}
+                    onChange={e => set('rptSessions', Number(e.target.value))} />
+                </div>
+                <div>
+                  <label className={label}>Phone</label>
+                  <input className={field} value={form.telNo} maxLength={15}
+                    onChange={e => set('telNo', e.target.value)} placeholder="Telephone" />
+                </div>
+                <div>
+                  <label className={label}>Ext No.</label>
+                  <input className={field} value={form.telExtn} maxLength={5}
+                    onChange={e => set('telExtn', e.target.value)} placeholder="Extension" />
+                </div>
+                <div>
+                  <label className={label}>Fax No.</label>
+                  <input className={field} value={form.faxNo} maxLength={15}
+                    onChange={e => set('faxNo', e.target.value)} placeholder="Fax" />
+                </div>
+                <div>
+                  <label className={label}>Employee Code</label>
+                  <input className={field} value={form.empCode} maxLength={6}
+                    onChange={e => set('empCode', e.target.value)} placeholder="EMP code" />
+                </div>
+                <div>
+                  <label className={label}><Lock size={11} className="inline mr-1" />{isEdit ? 'New Password' : 'Password *'}</label>
+                  <input className={field} type="password" value={form.password}
+                    onChange={e => set('password', e.target.value)} placeholder={isEdit ? 'Leave blank to keep' : 'Set password'} />
+                </div>
+              </div>
+
+              {/* Flags */}
+              <div className="flex flex-wrap gap-x-6 gap-y-2 mt-3 pt-3 border-t border-slate-100">
+                <Toggle label="Force User to Change Password" checked={form.forceChangePwd} onChange={v => set('forceChangePwd', v)} />
+                <Toggle label="Allowed to Change Password" checked={form.allowChangePwd} onChange={v => set('allowChangePwd', v)} />
+                <Toggle label="Freeze User" checked={form.frozen} onChange={v => set('frozen', v)} />
+                <Toggle label="Super Admin" checked={form.isSuperAdmin} onChange={v => set('isSuperAdmin', v)} />
+              </div>
+            </section>
+
+            {/* Section 2 · Company & Division Details */}
+            <section>
+              <SectionTitle icon={<Building2 size={14} />} title="User Company & Division Details"
+                hint={`${form.companies.length} companies`} />
+              {companyOpts.length === 0 ? (
+                <p className="text-sm text-slate-400">No companies available.</p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-auto pr-1">
+                  {companyOpts.map(c => {
+                    const on = form.companies.includes(c.code);
+                    const divs = form.divisions.filter(d => d.compCode === c.code);
+                    return (
+                      <div key={c.code} className={`rounded-lg border transition-all ${on ? 'border-[#6a96f7]/50 bg-[#6a96f7]/[0.04]' : 'border-slate-200'}`}>
+                        <button type="button" onClick={() => toggleCompany(c.code)} className="w-full flex items-center gap-2.5 p-2.5 text-left">
+                          <span className={`h-4 w-4 rounded flex items-center justify-center border shrink-0 ${on ? 'border-transparent text-white' : 'border-slate-300'}`} style={on ? { background: ACCENT } : undefined}>
+                            {on && <Check size={11} strokeWidth={3} />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="text-sm text-slate-700 block truncate">{c.name}</span>
+                            <span className="text-xs text-slate-400">{c.code}</span>
+                          </span>
+                          {on && divs.length > 0 && (
+                            <span className="text-xs text-[#2a54c0] font-medium">{divs.length} div.</span>
+                          )}
+                        </button>
+
+                        {/* Divisions for this company (only when selected) */}
+                        {on && (
+                          <div className="px-2.5 pb-2.5 pt-0.5 ml-6 border-t border-slate-100/80">
+                            <div className="flex items-center gap-1.5 mt-2 mb-1.5 text-[11px] font-medium text-slate-400">
+                              <Layers size={11} /> Divisions
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 mb-1.5">
+                              {divs.length === 0 && <span className="text-xs text-slate-400">No divisions.</span>}
+                              {divs.map(d => (
+                                <span key={d.divnCode} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md text-xs bg-white border border-slate-200 text-slate-700">
+                                  <b className="font-medium">{d.divnCode}</b>
+                                  <span className="text-slate-400">· {divName(c.code, d.divnCode)}</span>
+                                  <button type="button" onClick={() => removeDivision(c.code, d.divnCode)} className="text-slate-400 hover:text-red-500"><X size={11} /></button>
+                                </span>
+                              ))}
+                            </div>
+                            {(() => {
+                              const opts = divOpts[c.code];
+                              const available = (opts ?? []).filter(o => !divs.some(d => d.divnCode === o.code));
+                              return (
+                                <div className="flex gap-1.5">
+                                  <select
+                                    value={divInputs[c.code] ?? ''}
+                                    onChange={e => setDivInputs(p => ({ ...p, [c.code]: e.target.value }))}
+                                    className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/10"
+                                  >
+                                    <option value="">
+                                      {opts === undefined ? 'Loading divisions…' : available.length === 0 ? 'No more divisions' : 'Select division…'}
+                                    </option>
+                                    {available.map(o => <option key={o.code} value={o.code}>{o.code} · {o.name}</option>)}
+                                  </select>
+                                  <button type="button" onClick={() => addDivision(c.code)} disabled={!divInputs[c.code]}
+                                    className="shrink-0 px-2.5 rounded-md text-xs font-medium text-white flex items-center gap-1 disabled:opacity-50" style={{ background: GRADIENT }}>
+                                    <Plus size={12} /> Add
+                                  </button>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Section 3 · Location Details */}
+            <section>
+              <SectionTitle icon={<MapPin size={14} />} title="User Location Details"
+                hint={`${form.locations.length} assigned`} />
+              {(() => {
+                const available = locOpts.filter(o => !form.locations.includes(o.code));
+                return (
+                  <div className="flex gap-2 mb-2">
+                    <select className={field} value={locInput} onChange={e => setLocInput(e.target.value)}>
+                      <option value="">
+                        {locOpts.length === 0 ? 'Loading locations…' : available.length === 0 ? 'No more locations' : 'Select location…'}
+                      </option>
+                      {available.map(o => <option key={o.code} value={o.code}>{o.code} · {o.name}</option>)}
+                    </select>
+                    <button type="button" onClick={addLocation} disabled={!locInput}
+                      className="shrink-0 px-3 rounded-lg text-sm font-medium text-white flex items-center gap-1 disabled:opacity-50" style={{ background: GRADIENT }}>
+                      <Plus size={15} /> Add
+                    </button>
+                  </div>
+                );
+              })()}
+              <div className="flex flex-wrap gap-2">
+                {form.locations.length === 0 && <span className="text-sm text-slate-400">No locations assigned.</span>}
+                {form.locations.map(l => (
+                  <span key={l} className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg text-sm bg-slate-100 text-slate-700">
+                    <b className="font-medium">{l}</b>
+                    <span className="text-slate-400">· {locName(l)}</span>
+                    <button onClick={() => removeLocation(l)} className="text-slate-400 hover:text-red-500"><X size={13} /></button>
+                  </span>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Footer */}
+        <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
+          <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">Cancel</button>
+          <button onClick={submit} disabled={saving}
+            className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
+            {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+            {isEdit ? 'Save Changes' : 'Create User'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ icon, title, hint }: { icon: React.ReactNode; title: string; hint?: string }) {
+  return (
+    <div className="flex items-center gap-2 mb-3">
+      <span className="h-6 w-6 rounded-md bg-[#6a96f7]/10 text-[#2a54c0] flex items-center justify-center">{icon}</span>
+      <h4 className="text-sm font-semibold text-slate-700">{title}</h4>
+      {hint && <span className="ml-auto text-xs text-slate-400">{hint}</span>}
+    </div>
+  );
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-2 text-sm text-slate-600">
+      <span className={`w-9 h-5 rounded-full transition-colors relative ${checked ? '' : 'bg-slate-300'}`} style={checked ? { background: ACCENT } : undefined}>
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${checked ? 'left-4' : 'left-0.5'}`} />
+      </span>
+      {label}
+    </button>
+  );
+}
