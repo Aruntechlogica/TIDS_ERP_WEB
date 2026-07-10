@@ -1,6 +1,6 @@
 // Shared auth/menu helpers for the app shell.
 
-export const API_BASE = 'http://localhost:5084';
+export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:5084';
 
 export function getToken(): string | null {
   return localStorage.getItem('erp_token') ?? sessionStorage.getItem('erp_token');

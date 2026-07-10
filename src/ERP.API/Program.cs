@@ -27,10 +27,14 @@ builder.Services.AddControllers(options =>
 // ── OpenAPI / Scalar ──────────────────────────────────────────
 builder.Services.AddOpenApi();
 
-// ── CORS for React / Vite dev server ─────────────────────────
+// ── CORS: origins come from Cors:AllowedOrigins in configuration ──
+var allowedOrigins = builder.Configuration
+    .GetSection("Cors:AllowedOrigins")
+    .Get<string[]>() ?? Array.Empty<string>();
+
 builder.Services.AddCors(options =>
     options.AddPolicy("CorsPolicy", p =>
-        p.WithOrigins("http://localhost:5173", "http://localhost:5174", "http://localhost:3000")
+        p.WithOrigins(allowedOrigins)
          .AllowAnyHeader()
          .AllowAnyMethod()
          .AllowCredentials()));

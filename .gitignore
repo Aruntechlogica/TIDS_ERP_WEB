@@ -14,6 +14,5 @@ node_modules/
 # ── Secrets — never commit these ──────────────────
 appsettings.Production.json
 appsettings.Local.json
-.env
-.env.*
-!.env.example
+.env.local
+.env.*.local
