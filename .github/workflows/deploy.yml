@@ -1,0 +1,60 @@
+name: Deploy to TECHIIS
+
+# Run automatically on every push to main, and allow a manual run from the Actions tab.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+
+    # Paths are defined once here so the copy steps can never drift onto another app's folder.
+    env:
+      API_DIR: C:\inetpub\tids-erp-api
+      WEB_DIR: C:\inetpub\tids-erp-web
+      API_OUT: ${{ github.workspace }}\out\api
+
+    steps:
+      # 1. Pull the pushed commit onto the server.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. Put Node into the runner's private tool cache (no system-wide install on the server).
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # 3. Build the React frontend. Vite reads frontend/.env.production automatically.
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      # 4. Publish the .NET API to a folder inside the workspace.
+      - name: Publish API
+        run: dotnet publish src/ERP.API/ERP.API.csproj -c Release -o "${{ env.API_OUT }}"
+
+      # 5. Take the API offline so IIS releases the DLLs (you cannot overwrite a running DLL).
+      - name: Stop API
+        run: '"stopping for deploy" | Out-File -FilePath "${{ env.API_DIR }}\app_offline.htm" -Encoding utf8'
+
+      # 6. Copy API files. No /MIR, so nothing outside the source is deleted.
+      #    /XF protects app_offline.htm and appsettings.Production.json (the server-only secrets file).
+      - name: Copy API
+        run: |
+          robocopy "${{ env.API_OUT }}" "${{ env.API_DIR }}" /E /XF app_offline.htm appsettings.Production.json
+          if ($LASTEXITCODE -lt 8) { exit 0 } else { exit $LASTEXITCODE }
+
+      # 7. Bring the API back online.
+      - name: Start API
+        run: Remove-Item "${{ env.API_DIR }}\app_offline.htm" -ErrorAction SilentlyContinue
+
+      # 8. Copy the frontend. Static files, so no offline dance needed.
+      - name: Copy frontend
+        run: |
+          robocopy "${{ github.workspace }}\frontend\dist" "${{ env.WEB_DIR }}" /E
+          if ($LASTEXITCODE -lt 8) { exit 0 } else { exit $LASTEXITCODE }

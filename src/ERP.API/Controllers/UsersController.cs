@@ -10,7 +10,7 @@ using ERP.Domain.Entities;
 
 namespace ERP.API.Controllers;
 
-[Authorize]
+[Authorize(Policy = "SuperAdmin")]
 [ApiController]
 [Route("api/[controller]")]
 public class UsersController : ControllerBase

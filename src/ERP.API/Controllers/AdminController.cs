@@ -10,7 +10,7 @@ using System.Collections.Generic;
 
 namespace ERP.API.Controllers;
 
-[Authorize]
+[Authorize(Policy = "SuperAdmin")]
 [ApiController]
 [Route("api/[controller]")]
 public class AdminController : ControllerBase

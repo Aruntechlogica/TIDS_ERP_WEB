@@ -39,17 +39,4 @@ public class AuthController : ControllerBase
         }
     }
 
-    public class GeneratePasswordRequest
-    {
-        public string PlainTextPassword { get; set; } = string.Empty;
-    }
-
-    [AllowAnonymous]
-    [HttpPost("generate-password")]
-    public IActionResult GeneratePassword([FromBody] GeneratePasswordRequest request)
-    {
-        // This is a developer utility to generate BCrypt hashes for the USER_PWD_WEB column.
-        var hash = _authService.GeneratePasswordHash(request.PlainTextPassword);
-        return Ok(new { PlainText = request.PlainTextPassword, Hash = hash });
-    }
 }

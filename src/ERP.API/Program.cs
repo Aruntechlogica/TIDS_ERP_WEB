@@ -24,6 +24,10 @@ builder.Services.AddControllers(options =>
     options.Filters.Add(new Microsoft.AspNetCore.Mvc.Authorization.AuthorizeFilter(policy));
 });
 
+// Gate user- and permission-administration behind the IsSuperAdmin JWT claim.
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("SuperAdmin", p => p.RequireClaim("IsSuperAdmin", "true"));
+
 // ── OpenAPI / Scalar ──────────────────────────────────────────
 builder.Services.AddOpenApi();
 
