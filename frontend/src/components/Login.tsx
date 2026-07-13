@@ -318,7 +318,7 @@ export default function App() {
                         Authenticating…
                       </>
                     ) : success ? (
-                      '✓ Signed In'
+                      '✓ Login Successful — deployed via pipeline 🚀'
                     ) : (
                       <>
                         Sign In to TIDS ERP
