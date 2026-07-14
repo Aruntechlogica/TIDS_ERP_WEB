@@ -7,6 +7,7 @@ import {
   fetchGroups, fetchUsersByGroup, fetchCompanyOptions, fetchDivisions, fetchLocations, fetchUser, createUser, updateUser,
   type Group, type UserRow, type CompanyOpt, type SaveUser,
 } from '../lib/users';
+import SearchableSelect from './SearchableSelect';
 
 type DivOpt = { code: string; name: string };
 type LocOpt = { code: string; name: string };
@@ -230,6 +231,7 @@ function UserFormModal({
   const [form, setForm] = useState<SaveUser>(emptyForm(defaultGroupId));
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState<'details' | 'companies' | 'locations'>('details');
   const [locInput, setLocInput] = useState('');
 
   useEffect(() => {
@@ -292,9 +294,14 @@ function UserFormModal({
   const locName = (code: string) => locOpts.find(o => o.code === code)?.name ?? code;
 
   const submit = async () => {
-    if (!form.userId.trim()) return onError('User ID is required.');
-    if (!form.userDesc.trim()) return onError('User name is required.');
-    if (!isEdit && !form.password) return onError('Password is required for a new user.');
+    // Required fields all live on the Details tab — jump back there so the user
+    // can see the field the error refers to.
+    const invalid =
+      (!form.userId.trim() && 'User ID is required.') ||
+      (!form.userDesc.trim() && 'User name is required.') ||
+      (!isEdit && !form.password && 'Password is required for a new user.');
+    if (invalid) { setTab('details'); return onError(invalid); }
+
     setSaving(true);
     try {
       const r = isEdit ? await updateUser(form.userId, form) : await createUser(form);
@@ -309,6 +316,12 @@ function UserFormModal({
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all';
   const label = 'text-xs font-medium text-slate-500 mb-1 block';
 
+  const TABS = [
+    { key: 'details'   as const, label: 'User Details',        icon: <Users size={14} />,     count: null },
+    { key: 'companies' as const, label: 'Company & Division',  icon: <Building2 size={14} />, count: form.companies.length },
+    { key: 'locations' as const, label: 'Locations',           icon: <MapPin size={14} />,    count: form.locations.length },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden">
@@ -321,12 +334,41 @@ function UserFormModal({
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/20 transition-colors"><X size={18} /></button>
         </div>
 
+        {/* Tab bar */}
+        {!loading && (
+          <div className="flex px-2 pt-2 gap-1 border-b border-slate-100 bg-slate-50/60 shrink-0">
+            {TABS.map(t => {
+              const active = tab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTab(t.key)}
+                  className={`relative flex items-center gap-2 px-4 py-2.5 text-sm rounded-t-lg transition-all ${
+                    active ? 'bg-white text-[#2a54c0] font-medium shadow-[0_-1px_0_0_#e2e8f0_inset]' : 'text-slate-500 hover:text-slate-700 hover:bg-white/60'
+                  }`}
+                >
+                  <span className={active ? 'text-[#2a54c0]' : 'text-slate-400'}>{t.icon}</span>
+                  {t.label}
+                  {t.count !== null && t.count > 0 && (
+                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${active ? 'bg-[#6a96f7]/15 text-[#2a54c0]' : 'bg-slate-200 text-slate-500'}`}>
+                      {t.count}
+                    </span>
+                  )}
+                  {active && <span className="absolute left-0 right-0 -bottom-px h-0.5" style={{ background: GRADIENT }} />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {loading ? (
-          <div className="flex items-center justify-center py-20 text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
+          <div className="h-[440px] flex items-center justify-center text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
         ) : (
-          <div className="flex-1 overflow-auto p-6 space-y-6">
-            {/* Section 1 · User Details */}
-            <section>
+          // Fixed height so the modal doesn't resize when switching tabs.
+          <div className="h-[440px] max-h-[calc(90vh-215px)] overflow-auto p-6">
+            {/* Tab 1 · User Details */}
+            <section className={tab === 'details' ? '' : 'hidden'}>
               <SectionTitle icon={<Users size={14} />} title="User Details" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -341,9 +383,13 @@ function UserFormModal({
                 </div>
                 <div>
                   <label className={label}>User Group *</label>
-                  <select className={field} value={form.groupId} onChange={e => set('groupId', e.target.value)}>
-                    {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({g.id})</option>)}
-                  </select>
+                  <SearchableSelect
+                    value={form.groupId}
+                    onChange={v => set('groupId', v)}
+                    options={groups.map(g => ({ value: g.id, label: g.name, hint: g.id }))}
+                    placeholder="Select group…"
+                    emptyText="No groups"
+                  />
                 </div>
                 <div>
                   <label className={label}>Email</label>
@@ -396,14 +442,14 @@ function UserFormModal({
               </div>
             </section>
 
-            {/* Section 2 · Company & Division Details */}
-            <section>
+            {/* Tab 2 · Company & Division Details */}
+            <section className={tab === 'companies' ? '' : 'hidden'}>
               <SectionTitle icon={<Building2 size={14} />} title="User Company & Division Details"
                 hint={`${form.companies.length} companies`} />
               {companyOpts.length === 0 ? (
                 <p className="text-sm text-slate-400">No companies available.</p>
               ) : (
-                <div className="space-y-2 max-h-72 overflow-auto pr-1">
+                <div className="space-y-2">
                   {companyOpts.map(c => {
                     const on = form.companies.includes(c.code);
                     const divs = form.divisions.filter(d => d.compCode === c.code);
@@ -443,16 +489,15 @@ function UserFormModal({
                               const available = (opts ?? []).filter(o => !divs.some(d => d.divnCode === o.code));
                               return (
                                 <div className="flex gap-1.5">
-                                  <select
+                                  <SearchableSelect
+                                    className="flex-1"
+                                    size="sm"
                                     value={divInputs[c.code] ?? ''}
-                                    onChange={e => setDivInputs(p => ({ ...p, [c.code]: e.target.value }))}
-                                    className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/10"
-                                  >
-                                    <option value="">
-                                      {opts === undefined ? 'Loading divisions…' : available.length === 0 ? 'No more divisions' : 'Select division…'}
-                                    </option>
-                                    {available.map(o => <option key={o.code} value={o.code}>{o.code} · {o.name}</option>)}
-                                  </select>
+                                    onChange={v => setDivInputs(p => ({ ...p, [c.code]: v }))}
+                                    options={available.map(o => ({ value: o.code, label: o.name, hint: o.code }))}
+                                    placeholder={opts === undefined ? 'Loading divisions…' : 'Select division…'}
+                                    emptyText={opts === undefined ? 'Loading…' : 'No more divisions'}
+                                  />
                                   <button type="button" onClick={() => addDivision(c.code)} disabled={!divInputs[c.code]}
                                     className="shrink-0 px-2.5 rounded-md text-xs font-medium text-white flex items-center gap-1 disabled:opacity-50" style={{ background: GRADIENT }}>
                                     <Plus size={12} /> Add
@@ -469,20 +514,22 @@ function UserFormModal({
               )}
             </section>
 
-            {/* Section 3 · Location Details */}
-            <section>
+            {/* Tab 3 · Location Details */}
+            <section className={tab === 'locations' ? '' : 'hidden'}>
               <SectionTitle icon={<MapPin size={14} />} title="User Location Details"
                 hint={`${form.locations.length} assigned`} />
               {(() => {
                 const available = locOpts.filter(o => !form.locations.includes(o.code));
                 return (
                   <div className="flex gap-2 mb-2">
-                    <select className={field} value={locInput} onChange={e => setLocInput(e.target.value)}>
-                      <option value="">
-                        {locOpts.length === 0 ? 'Loading locations…' : available.length === 0 ? 'No more locations' : 'Select location…'}
-                      </option>
-                      {available.map(o => <option key={o.code} value={o.code}>{o.code} · {o.name}</option>)}
-                    </select>
+                    <SearchableSelect
+                      className="flex-1"
+                      value={locInput}
+                      onChange={setLocInput}
+                      options={available.map(o => ({ value: o.code, label: o.name, hint: o.code }))}
+                      placeholder={locOpts.length === 0 ? 'Loading locations…' : 'Select location…'}
+                      emptyText={locOpts.length === 0 ? 'Loading…' : 'No more locations'}
+                    />
                     <button type="button" onClick={addLocation} disabled={!locInput}
                       className="shrink-0 px-3 rounded-lg text-sm font-medium text-white flex items-center gap-1 disabled:opacity-50" style={{ background: GRADIENT }}>
                       <Plus size={15} /> Add

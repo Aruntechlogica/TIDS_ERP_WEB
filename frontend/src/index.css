@@ -292,6 +292,7 @@ body {
   position: absolute;
   border-radius: 50%;
   animation: float-blob 20s infinite alternate ease-in-out;
+  will-change: transform;
 }
 
 .blob-1 {
@@ -334,6 +335,7 @@ body {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.05);
+  will-change: transform;
 }
 
 .glass-circle {
@@ -933,6 +935,29 @@ body {
 
 @media (min-width: 1280px) {
   .hero-title { font-size: 3.25rem; }
+}
+
+/* ── Performance: respect users/devices that prefer less motion ──
+   Some machines (integrated GPUs, older office PCs) stutter on the
+   continuous blur+float effects. When the OS signals reduced motion,
+   stop the looping animations and drop the per-frame backdrop-filter. */
+@media (prefers-reduced-motion: reduce) {
+  .mesh-blob,
+  .glass-circle,
+  .glass-card,
+  .glass-pill,
+  .orbit,
+  .orbit-node,
+  .ai-core,
+  .core-pulse,
+  .stat-card,
+  .ai-robot-glow {
+    animation: none !important;
+  }
+  .glass-geometry > div {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -24,6 +24,7 @@ public interface IApplicationDbContext
     DbSet<AdmGroupMenu> AdmGroupMenus { get; }
     DbSet<AdmGroupMenuComp> AdmGroupMenuComps { get; }
     DbSet<AdmUserMenu> AdmUserMenus { get; }
+    DbSet<AdmUserFavMenu> AdmUserFavMenus { get; }
     DbSet<AdmUserComp> AdmUserComps { get; }
     DbSet<AdmUserCompDivision> AdmUserCompDivisions { get; }
     DbSet<AdmUserLocation> AdmUserLocations { get; }

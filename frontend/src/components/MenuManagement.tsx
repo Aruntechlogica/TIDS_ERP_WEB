@@ -1,12 +1,31 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   FolderTree, Layers, Users, Save, Loader2, RefreshCw, Check, ChevronRight,
-  MousePointerClick, ListTree,
+  MousePointerClick, ListTree, X, ShieldCheck,
+  Plus, Pencil, Trash2, Eye, Printer, Mail, Download,
 } from 'lucide-react';
 import {
   fetchMenuTree, fetchMenuGroups, fetchGroupMenus, saveGroupMenus,
-  type MenuNode, type MenuGroup,
+  fetchGroupPermissions, saveMenuPermissions,
+  type MenuNode, type MenuGroup, type MenuPermission,
 } from '../lib/menus';
+
+// The 7 GM_ALLOW_* flags, in the order the legacy Windows screen shows them.
+type PermKey = 'insert' | 'update' | 'delete' | 'view' | 'print' | 'mail' | 'export';
+const PERM_FIELDS: { key: PermKey; label: string; icon: typeof Plus }[] = [
+  { key: 'insert', label: 'Allow Insert', icon: Plus },
+  { key: 'update', label: 'Allow Update', icon: Pencil },
+  { key: 'delete', label: 'Allow Delete', icon: Trash2 },
+  { key: 'view',   label: 'Allow View',   icon: Eye },
+  { key: 'print',  label: 'Allow Print',  icon: Printer },
+  { key: 'mail',   label: 'Allow Mail',   icon: Mail },
+  { key: 'export', label: 'Allow Export', icon: Download },
+];
+
+const emptyPerm = (menuId: string): MenuPermission => ({
+  menuId, insert: false, update: false, delete: false,
+  view: false, print: false, mail: false, export: false,
+});
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -19,6 +38,12 @@ export default function MenuManagement() {
   const [mainId, setMainId] = useState('');            // focused main menu ('' = all)
   const [assigned, setAssigned] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
+
+  // Per-menu permission flags for the selected group, keyed by menuId.
+  const [perms, setPerms] = useState<Map<string, MenuPermission>>(new Map());
+  const [selectedMenu, setSelectedMenu] = useState<MenuNode | null>(null);
+  const [draftPerm, setDraftPerm] = useState<MenuPermission | null>(null);
+  const [savingPerm, setSavingPerm] = useState(false);
 
   const [loadingTree, setLoadingTree] = useState(true);
   const [loadingAssigned, setLoadingAssigned] = useState(false);
@@ -55,19 +80,52 @@ export default function MenuManagement() {
     return out;
   }, [childrenOf]);
 
-  // Load the selected group's assigned menus.
+  // Load the selected group's assigned menus + their permission flags.
   const loadAssigned = useCallback(async () => {
-    if (!groupId) { setAssigned(new Set()); return; }
+    if (!groupId) { setAssigned(new Set()); setPerms(new Map()); return; }
     setLoadingAssigned(true); setError('');
     try {
-      const ids = await fetchGroupMenus(groupId);
+      const [ids, permList] = await Promise.all([
+        fetchGroupMenus(groupId),
+        fetchGroupPermissions(groupId),
+      ]);
       setAssigned(new Set(ids));
+      setPerms(new Map(permList.map(p => [p.menuId, p])));
       setDirty(false);
     } catch (e) { setError((e as Error).message); }
     finally { setLoadingAssigned(false); }
   }, [groupId]);
 
   useEffect(() => { loadAssigned(); }, [loadAssigned]);
+
+  // Close the permission drawer whenever the group changes.
+  useEffect(() => { setSelectedMenu(null); setDraftPerm(null); }, [groupId]);
+
+  // Open the permission drawer for a menu.
+  const openPerms = (node: MenuNode) => {
+    setSelectedMenu(node);
+    setDraftPerm({ ...(perms.get(node.id) ?? emptyPerm(node.id)) });
+  };
+
+  const togglePerm = (key: PermKey) =>
+    setDraftPerm(p => (p ? { ...p, [key]: !p[key] } : p));
+
+  const handleSavePerm = async () => {
+    if (!groupId || !selectedMenu || !draftPerm) return;
+    setSavingPerm(true);
+    try {
+      await saveMenuPermissions(groupId, selectedMenu.id, draftPerm);
+      setPerms(prev => new Map(prev).set(selectedMenu.id, draftPerm));
+      // Granting/revoking View is what makes the menu assigned.
+      setAssigned(prev => {
+        const next = new Set(prev);
+        draftPerm.view ? next.add(selectedMenu.id) : next.delete(selectedMenu.id);
+        return next;
+      });
+      flash('ok', `Permissions saved for ${selectedMenu.name}`);
+    } catch (e) { flash('err', (e as Error).message); }
+    finally { setSavingPerm(false); }
+  };
 
   const isOn = (id: string) => assigned.has(id);
 
@@ -101,28 +159,53 @@ export default function MenuManagement() {
   const centerMains = mainId ? mains.filter(m => m.id === mainId) : mains;
   const assignedCount = assigned.size;
 
-  // Render a menu node + its subtree with checkboxes.
+  // Render a menu node + its subtree.
+  // The checkbox toggles assignment; clicking the name opens its permissions.
   const renderNode = (node: MenuNode, depth: number): React.ReactNode => {
     const kids = childrenOf.get(node.id) ?? [];
     const on = isOn(node.id);
+    const active = selectedMenu?.id === node.id;
+    const p = perms.get(node.id);
+    const grantCount = p
+      ? PERM_FIELDS.filter(f => p[f.key]).length
+      : 0;
+
     return (
       <div key={node.id}>
-        <button
-          type="button"
-          onClick={() => toggleNode(node.id)}
-          className={`w-full flex items-center gap-2.5 py-2 pr-2 rounded-lg text-left transition-all ${on ? 'bg-[#6a96f7]/[0.07]' : 'hover:bg-slate-50'}`}
+        <div
+          className={`w-full flex items-center gap-2.5 py-2 pr-2 rounded-lg transition-all ${
+            active ? 'ring-2 ring-[#6a96f7]/60 bg-[#6a96f7]/[0.10]' : on ? 'bg-[#6a96f7]/[0.07]' : 'hover:bg-slate-50'
+          }`}
           style={{ paddingLeft: `${8 + depth * 20}px` }}
         >
-          <span className={`h-4.5 w-4.5 rounded flex items-center justify-center border shrink-0 ${on ? 'border-transparent text-white' : 'border-slate-300'}`}
-            style={{ width: 18, height: 18, ...(on ? { background: ACCENT } : {}) }}>
+          <button
+            type="button"
+            onClick={() => toggleNode(node.id)}
+            title={on ? 'Remove from group' : 'Assign to group'}
+            className={`h-4.5 w-4.5 rounded flex items-center justify-center border shrink-0 ${on ? 'border-transparent text-white' : 'border-slate-300 hover:border-slate-400'}`}
+            style={{ width: 18, height: 18, ...(on ? { background: ACCENT } : {}) }}
+          >
             {on && <Check size={12} strokeWidth={3} />}
-          </span>
-          {kids.length > 0
-            ? <ListTree size={15} className={on ? 'text-[#2a54c0]' : 'text-slate-400'} />
-            : <ChevronRight size={14} className="text-slate-300" />}
-          <span className={`text-sm truncate ${on ? 'font-medium text-slate-800' : 'text-slate-600'}`}>{node.name}</span>
-          <span className="ml-auto text-[10px] text-slate-300 font-mono shrink-0">{node.id}</span>
-        </button>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openPerms(node)}
+            title="Manage permissions"
+            className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+          >
+            {kids.length > 0
+              ? <ListTree size={15} className={on ? 'text-[#2a54c0]' : 'text-slate-400'} />
+              : <ChevronRight size={14} className="text-slate-300" />}
+            <span className={`text-sm truncate ${on ? 'font-medium text-slate-800' : 'text-slate-600'}`}>{node.name}</span>
+            {grantCount > 0 && (
+              <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#6a96f7]/15 text-[#2a54c0]">
+                {grantCount}/7
+              </span>
+            )}
+            <span className="ml-auto text-[10px] text-slate-300 font-mono shrink-0">{node.id}</span>
+          </button>
+        </div>
         {kids.map(k => renderNode(k, depth + 1))}
       </div>
     );
@@ -262,8 +345,73 @@ export default function MenuManagement() {
         </div>
       </div>
 
+      {/* ── Slide-in permissions drawer (ADM_GROUP_MENU GM_ALLOW_* flags) ── */}
+      {selectedMenu && draftPerm && (
+        <>
+          <div
+            className="fixed inset-0 bg-slate-900/20 z-40"
+            onClick={() => { setSelectedMenu(null); setDraftPerm(null); }}
+          />
+          <aside className="fixed top-0 right-0 h-full w-[340px] bg-white z-50 shadow-2xl border-l border-slate-200 flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-start gap-3">
+              <span className="h-9 w-9 rounded-lg flex items-center justify-center text-white shrink-0" style={{ background: GRADIENT }}>
+                <ShieldCheck size={17} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-slate-800 truncate">{selectedMenu.name}</h3>
+                <p className="text-xs text-slate-400 font-mono">{selectedMenu.id} · {selectedGroup?.name}</p>
+              </div>
+              <button
+                onClick={() => { setSelectedMenu(null); setDraftPerm(null); }}
+                className="text-slate-400 hover:text-slate-600 shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto p-4 space-y-1">
+              {PERM_FIELDS.map(({ key, label, icon: Icon }) => {
+                const checked = draftPerm[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => togglePerm(key)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${checked ? 'bg-[#6a96f7]/[0.10]' : 'hover:bg-slate-50'}`}
+                  >
+                    <span className={`h-[18px] w-[18px] rounded flex items-center justify-center border shrink-0 ${checked ? 'border-transparent text-white' : 'border-slate-300'}`}
+                      style={checked ? { background: ACCENT } : undefined}>
+                      {checked && <Check size={12} strokeWidth={3} />}
+                    </span>
+                    <Icon size={15} className={checked ? 'text-[#2a54c0]' : 'text-slate-400'} />
+                    <span className={`text-sm ${checked ? 'font-medium text-slate-800' : 'text-slate-600'}`}>{label}</span>
+                  </button>
+                );
+              })}
+
+              <p className="text-xs text-slate-400 pt-3 px-1 leading-relaxed">
+                Turning off <strong>Allow View</strong> hides this menu from the group.
+                The record is kept — permissions are never deleted.
+              </p>
+            </div>
+
+            <div className="p-4 border-t border-slate-100">
+              <button
+                onClick={handleSavePerm}
+                disabled={savingPerm}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-white shadow-md transition-all hover:shadow-lg disabled:opacity-60"
+                style={{ background: GRADIENT }}
+              >
+                {savingPerm ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                {savingPerm ? 'Saving…' : 'Save Permissions'}
+              </button>
+            </div>
+          </aside>
+        </>
+      )}
+
       {toast && (
-        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>
+        <div className={`fixed bottom-6 right-6 z-[60] px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>
           {toast.msg}
         </div>
       )}

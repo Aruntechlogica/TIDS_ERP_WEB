@@ -1,7 +1,10 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
-import { useState, useEffect, useMemo, type ReactNode, type CSSProperties } from 'react';
+import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, Star, X, type LucideIcon } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, type MenuItem } from '../lib/auth';
+import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
+import { routeForMenu } from '../lib/menuRoutes';
+import MenuSearch from './MenuSearch';
 
 // Active pill: a touch darker than the login button gradient.
 const ACCENT = '#2a54c0';
@@ -33,6 +36,7 @@ function hrefFor(m: MenuItem): string {
 export default function MainLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [menus, setMenus] = useState<MenuItem[]>([]);
+  const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const location = useLocation();
   // Which nav item shows the active blue highlight. Defaults to the current
@@ -52,7 +56,27 @@ export default function MainLayout() {
   // Load the user's allowed menus + sub-menus (backend mirrors frmMain.vb LoadCacheMenus).
   useEffect(() => {
     fetchMyMenus().then(setMenus).catch(() => setMenus([]));
+    fetchFavorites().then(setFavorites).catch(() => setFavorites([]));
   }, []);
+
+  const isPinned = useCallback(
+    (menuId: string) => favorites.some(f => f.menuId === menuId),
+    [favorites],
+  );
+
+  // Pin/unpin. Optimistic: update the UI first, roll back if the call fails.
+  const toggleFavorite = async (menuId: string, name: string) => {
+    const pinned = isPinned(menuId);
+    const snapshot = favorites;
+    setFavorites(pinned
+      ? favorites.filter(f => f.menuId !== menuId)
+      : [...favorites, { menuId, name, seqNo: favorites.length + 1 }]);
+    try {
+      pinned ? await unpinMenu(menuId) : await pinMenu(menuId, name);
+    } catch {
+      setFavorites(snapshot);   // revert on failure
+    }
+  };
 
   // Build the ADM_MENU hierarchy: roots (MENU_PARENT_ID = '*') and their nested sub-menus.
   const tree = useMemo<MenuNode[]>(() => {
@@ -102,10 +126,25 @@ export default function MainLayout() {
             {sidebarOpen && (isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />)}
           </div>
         ) : (
-          <Link to={href} className={rowClass} style={rowStyle} title={node.menuScrName} onClick={() => setActiveKey(node.menuId)}>
-            <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
-            {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
-          </Link>
+          <div className={`${rowClass} group`} style={rowStyle}>
+            <Link to={href} className="flex items-center gap-3 flex-1 min-w-0" title={node.menuScrName} onClick={() => setActiveKey(node.menuId)}>
+              <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
+              {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
+            </Link>
+            {sidebarOpen && (
+              <button
+                onClick={e => { e.preventDefault(); e.stopPropagation(); toggleFavorite(node.menuId, node.menuScrName); }}
+                title={isPinned(node.menuId) ? 'Remove from favourites' : 'Add to favourites'}
+                className={`shrink-0 p-0.5 rounded transition-all ${
+                  isPinned(node.menuId)
+                    ? 'text-amber-400'
+                    : `opacity-0 group-hover:opacity-100 ${isActive ? 'text-white/70 hover:text-white' : 'text-slate-300 hover:text-amber-400'}`
+                }`}
+              >
+                <Star size={14} fill={isPinned(node.menuId) ? 'currentColor' : 'none'} />
+              </button>
+            )}
+          </div>
         )}
         {hasChildren && isOpen && sidebarOpen && (
           <div className="mt-0.5 space-y-0.5">
@@ -146,6 +185,55 @@ export default function MainLayout() {
 
         {/* Nav */}
         <nav className="flex-1 px-2.5 py-4 space-y-0.5 overflow-y-auto">
+
+          {/* ── Favourites (pinned menus) ── */}
+          {favorites.length > 0 && (
+            <div className="mb-3 pb-3 border-b border-[#eae6f6]">
+              {sidebarOpen && (
+                <p className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#a99fce] flex items-center gap-1.5">
+                  <Star size={11} className="text-amber-400" fill="currentColor" />
+                  Favourites
+                </p>
+              )}
+              <div className="space-y-0.5">
+                {favorites.map(f => {
+                  const isActive = activeKey === f.menuId;
+                  const path = routeForMenu(f.menuId, f.name);
+                  return (
+                    <div
+                      key={f.menuId}
+                      className={`group flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
+                        isActive
+                          ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
+                          : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
+                      }`}
+                      style={isActive ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` } : undefined}
+                    >
+                      <Link
+                        to={path ?? '#'}
+                        title={path ? f.name : `${f.name} (screen not available yet)`}
+                        onClick={() => setActiveKey(f.menuId)}
+                        className={`flex items-center gap-3 flex-1 min-w-0 ${path ? '' : 'cursor-not-allowed opacity-60'}`}
+                      >
+                        <Star size={16} className="shrink-0 text-amber-400" fill="currentColor" />
+                        {sidebarOpen && <span className="flex-1 truncate">{f.name}</span>}
+                      </Link>
+                      {sidebarOpen && (
+                        <button
+                          onClick={e => { e.preventDefault(); e.stopPropagation(); toggleFavorite(f.menuId, f.name); }}
+                          title="Remove from favourites"
+                          className={`shrink-0 p-0.5 rounded opacity-0 group-hover:opacity-100 transition-all ${isActive ? 'text-white/70 hover:text-white' : 'text-slate-300 hover:text-red-500'}`}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {sidebarOpen && (
             <p className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#a99fce]">Menu</p>
           )}
@@ -218,11 +306,14 @@ export default function MainLayout() {
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Header */}
         <header className="flex justify-between items-center px-6 h-16 border-b border-slate-200/70 bg-white/90 backdrop-blur-sm shrink-0">
-          <h2 className="text-base font-semibold text-slate-800 tracking-tight">
-            {location.pathname === '/users' ? 'User Management'
-              : location.pathname === '/menus' ? 'Menu Permissions'
-              : 'Dashboard'}
-          </h2>
+          <div className="flex items-center gap-4 min-w-0">
+            <h2 className="text-base font-semibold text-slate-800 tracking-tight shrink-0">
+              {location.pathname === '/users' ? 'User Management'
+                : location.pathname === '/menus' ? 'Menu Permissions'
+                : 'Dashboard'}
+            </h2>
+            <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} />
+          </div>
           <div className="flex items-center gap-3">
             <div className="text-right leading-tight hidden sm:block">
               <p className="text-sm font-medium text-slate-700">{userId}</p>

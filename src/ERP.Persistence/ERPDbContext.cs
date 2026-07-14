@@ -36,6 +36,7 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<AdmGroupMenu> AdmGroupMenus => Set<AdmGroupMenu>();
     public DbSet<AdmGroupMenuComp> AdmGroupMenuComps => Set<AdmGroupMenuComp>();
     public DbSet<AdmUserMenu> AdmUserMenus => Set<AdmUserMenu>();
+    public DbSet<AdmUserFavMenu> AdmUserFavMenus => Set<AdmUserFavMenu>();
     public DbSet<AdmUserComp> AdmUserComps => Set<AdmUserComp>();
     public DbSet<AdmUserCompDivision> AdmUserCompDivisions => Set<AdmUserCompDivision>();
     public DbSet<AdmUserLocation> AdmUserLocations => Set<AdmUserLocation>();
@@ -233,6 +234,17 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.HasKey(e => new { e.GroupId, e.MenuId });
             entity.Property(e => e.GroupId).HasColumnName("GM_GROUP_ID");
             entity.Property(e => e.MenuId).HasColumnName("GM_MENU_ID");
+            entity.Property(e => e.AllowInsert).HasColumnName("GM_ALLOW_INST").HasMaxLength(1);
+            entity.Property(e => e.AllowUpdate).HasColumnName("GM_ALLOW_UPDT").HasMaxLength(1);
+            entity.Property(e => e.AllowDelete).HasColumnName("GM_ALLOW_DELT").HasMaxLength(1);
+            entity.Property(e => e.AllowView).HasColumnName("GM_ALLOW_VIEW").HasMaxLength(1);
+            entity.Property(e => e.AllowPrint).HasColumnName("GM_ALLOW_PRNT").HasMaxLength(1);
+            entity.Property(e => e.AllowMail).HasColumnName("GM_ALLOW_MAIL").HasMaxLength(1);
+            entity.Property(e => e.AllowExport).HasColumnName("GM_ALLOW_EXPT").HasMaxLength(1);
+            entity.Property(e => e.CrUid).HasColumnName("GM_CR_UID");
+            entity.Property(e => e.CrDt).HasColumnName("GM_CR_DT");
+            entity.Property(e => e.UpdUid).HasColumnName("GM_UPD_UID");
+            entity.Property(e => e.UpdDt).HasColumnName("GM_UPD_DT");
         });
 
         builder.Entity<AdmGroupMenuComp>(entity =>
@@ -297,6 +309,21 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.MenuDesc).HasColumnName("UM_MENU_DESC");
             entity.Property(e => e.DeleteYn).HasColumnName("UM_DELETE_YN");
             entity.Property(e => e.FrzFlag).HasColumnName("UM_FRZ_FLAG");
+        });
+
+        // Web-ERP favourites — its own table, so the legacy ADM_USER_MENU is untouched.
+        builder.Entity<AdmUserFavMenu>(entity =>
+        {
+            entity.ToTable("ADM_USER_FAV_MENU");
+            entity.HasKey(e => new { e.UserId, e.MenuId });
+            entity.Property(e => e.UserId).HasColumnName("UF_USER_ID");
+            entity.Property(e => e.MenuId).HasColumnName("UF_MENU_ID");
+            entity.Property(e => e.SeqNo).HasColumnName("UF_SEQ_NO");
+            entity.Property(e => e.DeleteYn).HasColumnName("UF_DELETE_YN").HasMaxLength(1);
+            entity.Property(e => e.CrUid).HasColumnName("UF_CR_UID");
+            entity.Property(e => e.CrDt).HasColumnName("UF_CR_DT");
+            entity.Property(e => e.UpdUid).HasColumnName("UF_UPD_UID");
+            entity.Property(e => e.UpdDt).HasColumnName("UF_UPD_DT");
         });
     }
 

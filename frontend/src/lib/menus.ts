@@ -25,3 +25,24 @@ export const saveGroupMenus = (groupId: string, menuIds: string[]) =>
     method: 'POST',
     body: JSON.stringify({ menuIds }),
   });
+
+// ── Per-menu operation permissions (ADM_GROUP_MENU GM_ALLOW_* flags) ──
+export interface MenuPermission {
+  menuId: string;
+  insert: boolean;
+  update: boolean;
+  delete: boolean;
+  view: boolean;
+  print: boolean;
+  mail: boolean;
+  export: boolean;
+}
+
+export const fetchGroupPermissions = (groupId: string) =>
+  api<MenuPermission[]>(`/api/menus/groups/${encodeURIComponent(groupId)}/permissions`);
+
+export const saveMenuPermissions = (groupId: string, menuId: string, perm: MenuPermission) =>
+  api<{ message: string }>(
+    `/api/menus/groups/${encodeURIComponent(groupId)}/menus/${encodeURIComponent(menuId)}/permissions`,
+    { method: 'PUT', body: JSON.stringify(perm) },
+  );

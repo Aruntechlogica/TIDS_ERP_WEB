@@ -6,6 +6,7 @@ import {
   fetchCompanies, fetchUsersByCompany, fetchAllMenus, fetchPermissions, savePermissions,
   type Company, type AdminUser, type Menu,
 } from '../lib/admin';
+import SearchableSelect from './SearchableSelect';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -137,14 +138,13 @@ export default function AdminDashboard() {
           <div className="p-3 space-y-2.5 border-b border-slate-100">
             {/* Step 1: Company */}
             <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Company</label>
-            <select
+            <SearchableSelect
               value={compCode}
-              onChange={e => onCompanyChange(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
-            >
-              <option value="">Select a company…</option>
-              {companies.map(c => <option key={c.id} value={c.id}>{c.name} ({c.id})</option>)}
-            </select>
+              onChange={onCompanyChange}
+              options={companies.map(c => ({ value: c.id, label: c.name, hint: c.id }))}
+              placeholder="Select a company…"
+              emptyText="No companies"
+            />
 
             {/* Step 2: user search */}
             <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">User</label>

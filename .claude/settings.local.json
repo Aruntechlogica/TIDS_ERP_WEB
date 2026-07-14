@@ -20,7 +20,8 @@
       "Bash(grep -c \"linear-gradient\\(to left, \\\\${ACCENT_LIGHT}\" src/components/MainLayout.tsx)",
       "Bash(openssl rand *)",
       "Read(//dev/**)",
-      "Bash(dotnet user-secrets *)"
+      "Bash(dotnet user-secrets *)",
+      "Bash(npm run *)"
     ]
   }
 }
