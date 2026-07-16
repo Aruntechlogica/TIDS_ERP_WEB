@@ -13,7 +13,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  if (!res.ok) throw new Error(`${init?.method ?? 'GET'} ${path} failed (${res.status})`);
+  if (!res.ok) {
+    // Surface the server's validation message (e.g. "Menu 'X' already exists.").
+    const body = await res.text().catch(() => '');
+    throw new Error(body || `${init?.method ?? 'GET'} ${path} failed (${res.status})`);
+  }
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
@@ -24,6 +28,43 @@ export const saveGroupMenus = (groupId: string, menuIds: string[]) =>
   api<{ message: string; count: number }>(`/api/menus/groups/${encodeURIComponent(groupId)}/menus`, {
     method: 'POST',
     body: JSON.stringify({ menuIds }),
+  });
+
+// ── Menu Entry (General tab) — mirrors the legacy desktop ERPMenu screen ──
+// Action types (from frmMain.vb): M = Menu (container), C = Form/command,
+// R = Report, N = None. 'R' and 'N' are excluded from the navigation tree.
+export const ACTION_TYPES = [
+  { value: 'M', label: 'Menu', hint: 'Container / parent node' },
+  { value: 'C', label: 'Form', hint: 'Opens a screen' },
+  { value: 'R', label: 'Report', hint: 'Hidden from the tree' },
+  { value: 'N', label: 'None', hint: 'Hidden from the tree' },
+] as const;
+
+export interface MenuEntry {
+  isRoot: boolean;
+  menuId: string;
+  menuScrName: string;
+  menuActionType: string | null;
+  menuAction: string | null;
+  menuParentId: string | null;
+  menuRemarks: string | null;
+  menuDispSeqNo: number | null;
+  menuHelpText1: string | null;
+  menuHelpText2: string | null;
+  menuWebAction: string | null;
+  menuWebAcess: string | null;
+}
+
+export const fetchMenuEntry = (menuId: string) =>
+  api<MenuEntry>(`/api/menus/${encodeURIComponent(menuId)}`);
+
+export const createMenu = (entry: MenuEntry) =>
+  api<MenuEntry>('/api/menus', { method: 'POST', body: JSON.stringify(entry) });
+
+export const updateMenu = (menuId: string, entry: MenuEntry) =>
+  api<MenuEntry>(`/api/menus/${encodeURIComponent(menuId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(entry),
   });
 
 // ── Per-menu operation permissions (ADM_GROUP_MENU GM_ALLOW_* flags) ──

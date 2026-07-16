@@ -37,6 +37,7 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<AdmGroupMenuComp> AdmGroupMenuComps => Set<AdmGroupMenuComp>();
     public DbSet<AdmUserMenu> AdmUserMenus => Set<AdmUserMenu>();
     public DbSet<AdmUserFavMenu> AdmUserFavMenus => Set<AdmUserFavMenu>();
+    public DbSet<AdmUserCredential> AdmUserCredentials => Set<AdmUserCredential>();
     public DbSet<AdmUserComp> AdmUserComps => Set<AdmUserComp>();
     public DbSet<AdmUserCompDivision> AdmUserCompDivisions => Set<AdmUserCompDivision>();
     public DbSet<AdmUserLocation> AdmUserLocations => Set<AdmUserLocation>();
@@ -168,6 +169,12 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.CompCode).HasColumnName("COMP_CODE");
             entity.Property(e => e.CompName).HasColumnName("COMP_NAME");
             entity.Property(e => e.ClientId).HasColumnName("CLIENT_ID");
+            entity.Property(e => e.CompShortName).HasColumnName("COMP_SHORT_NAME");
+            entity.Property(e => e.CompNameInAr).HasColumnName("COMP_NAME_IN_AR");
+            entity.Property(e => e.CompAdd1).HasColumnName("COMP_ADD_1");
+            entity.Property(e => e.CompVatNo).HasColumnName("COMP_VAT_NO");
+            entity.Property(e => e.CompBackgndColor).HasColumnName("COMP_BACKGND_COLOR");
+            entity.Property(e => e.CompFrzFlag).HasColumnName("COMP_FRZ_FLAG");
         });
 
         builder.Entity<FmDivision>(entity =>
@@ -210,6 +217,16 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.MenuDispSeqNo).HasColumnName("MENU_DISP_SEQ_NO");
             entity.Property(e => e.MenuBigYn).HasColumnName("MENU_BIG_YN");
             entity.Property(e => e.MenuOthersYn).HasColumnName("MENU_OTHERS_YN");
+            entity.Property(e => e.MenuWebAcess).HasColumnName("MENU_WEB_ACCES");
+            entity.Property(e => e.MenuHelpText1).HasColumnName("MENU_HELP_TEXT_1");
+            entity.Property(e => e.MenuHelpText2).HasColumnName("MENU_HELP_TEXT_2");
+            entity.Property(e => e.MenuRemarks).HasColumnName("MENU_REMARKS");
+            entity.Property(e => e.MenuWebAction).HasColumnName("MENU_WEB_ACTION");
+            entity.Property(e => e.MenuFrzFlag).HasColumnName("MENU_FRZ_FLAG");
+            entity.Property(e => e.MenuCrUid).HasColumnName("MENU_CR_UID");
+            entity.Property(e => e.MenuCrDt).HasColumnName("MENU_CR_DT");
+            entity.Property(e => e.MenuUpdUid).HasColumnName("MENU_UPD_UID");
+            entity.Property(e => e.MenuUpdDt).HasColumnName("MENU_UPD_DT");
             // LEVEL is an Oracle CONNECT BY pseudocolumn, not a real column — computed in memory.
             entity.Ignore(e => e.MenuLevel);
             // MENU_ICO is a BLOB; not needed for the menu list.
@@ -309,6 +326,25 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.MenuDesc).HasColumnName("UM_MENU_DESC");
             entity.Property(e => e.DeleteYn).HasColumnName("UM_DELETE_YN");
             entity.Property(e => e.FrzFlag).HasColumnName("UM_FRZ_FLAG");
+        });
+
+        // Passwordless sign-in credentials (WebAuthn / Windows Hello).
+        builder.Entity<AdmUserCredential>(entity =>
+        {
+            entity.ToTable("ADM_USER_CREDENTIAL");
+            entity.HasKey(e => e.CredentialId);
+            entity.Property(e => e.CredentialId).HasColumnName("UC_CRED_ID");
+            entity.Property(e => e.UserId).HasColumnName("UC_USER_ID");
+            entity.Property(e => e.CompCode).HasColumnName("UC_COMP_CODE");
+            entity.Property(e => e.PublicKey).HasColumnName("UC_PUBLIC_KEY");
+            entity.Property(e => e.SignCount).HasColumnName("UC_SIGN_COUNT");
+            entity.Property(e => e.Aaguid).HasColumnName("UC_AAGUID");
+            entity.Property(e => e.DeviceName).HasColumnName("UC_DEVICE_NAME");
+            entity.Property(e => e.CredType).HasColumnName("UC_CRED_TYPE");
+            entity.Property(e => e.DeleteYn).HasColumnName("UC_DELETE_YN").HasMaxLength(1);
+            entity.Property(e => e.CrUid).HasColumnName("UC_CR_UID");
+            entity.Property(e => e.CrDt).HasColumnName("UC_CR_DT");
+            entity.Property(e => e.LastUsedDt).HasColumnName("UC_LAST_USED_DT");
         });
 
         // Web-ERP favourites — its own table, so the legacy ADM_USER_MENU is untouched.

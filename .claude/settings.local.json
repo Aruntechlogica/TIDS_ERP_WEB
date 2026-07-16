@@ -21,7 +21,32 @@
       "Bash(openssl rand *)",
       "Read(//dev/**)",
       "Bash(dotnet user-secrets *)",
-      "Bash(npm run *)"
+      "Bash(npm run *)",
+      "Bash(git mv *)",
+      "Bash(dotnet nuget *)",
+      "Bash(dotnet add *)",
+      "Bash(rm -f src/ERP.API/approvals.db*)",
+      "Bash(timeout 40 dotnet run --project src/ERP.API/ERP.API.csproj -c Release --no-build)",
+      "Bash(wait)",
+      "Bash(timeout 35 dotnet run --project src/ERP.API/ERP.API.csproj -c Release --no-build)",
+      "Bash(powershell -Command 'Get-Process dotnet -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -lt \\(Get-Date\\).AddSeconds\\(-5\\) } | Stop-Process -Force -ErrorAction SilentlyContinue')",
+      "Bash(ASPNETCORE_URLS=\"http://127.0.0.1:5199\" timeout 35 dotnet run --project src/ERP.API/ERP.API.csproj -c Release --no-build)",
+      "Bash(powershell -Command 'Get-NetTCPConnection -LocalPort 5084 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }')",
+      "Bash(timeout 35 dotnet run --project src/ERP.API/ERP.API.csproj -c Release --no-build --urls \"http://127.0.0.1:5210\")",
+      "Bash(powershell -Command 'Get-NetTCPConnection -LocalPort 5084,5210 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }')",
+      "Bash(powershell -Command \"Get-Process dotnet,ERP.API -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,StartTime\")",
+      "Bash(dotnet restore *)",
+      "Bash(powershell -Command ' *)",
+      "Bash(curl -s -o /dev/null -w \"fast-report: HTTP %{http_code}\\\\n\" --max-time 8 https://nuget.fast-report.com/api/v3/index.json)",
+      "Bash(ls \"D:/DESKTOP/ARUN/ERPMenu_new/ERPMenu/ERPMenu\" 2>/dev/null | head -20 || echo \"PATH NOT ACCESSIBLE\")",
+      "Bash([ -d \"$BASE\" ])",
+      "Bash(echo \"=== dir exists. files ===\")",
+      "Bash(find /d/DESKTOP/ARUN/ERPMenu_new/ERPMenu/ERPMenu -maxdepth 2 -type f '\\(' -name *.vb -o -name *.frm '\\)')",
+      "Bash(echo \"=== search ARUN folder for ADM_MENU insert/update \\(menu maintenance form\\) ===\" *)",
+      "Read(//tmp/**)",
+      "Bash(sed -i '1i using System.Collections.Generic;' P.cs)",
+      "Bash(cd /tmp)",
+      "Bash(rm -rf fido2test)"
     ]
   }
 }

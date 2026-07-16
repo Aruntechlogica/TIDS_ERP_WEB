@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Search, CornerDownLeft, Lock, LayoutGrid } from 'lucide-react';
 import type { MenuItem } from '../lib/auth';
@@ -123,7 +124,7 @@ export default function MenuSearch({ menus, superAdmin, onNavigate }: Props) {
       {/* Header trigger */}
       <button
         onClick={() => setOpen(true)}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-slate-400 hover:border-slate-300 hover:bg-white transition-all text-sm w-56"
+        className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 text-slate-400 hover:border-slate-300 hover:bg-white transition-all text-sm w-full"
       >
         <Search size={14} className="shrink-0" />
         <span className="flex-1 text-left">Search menus…</span>
@@ -132,7 +133,9 @@ export default function MenuSearch({ menus, superAdmin, onNavigate }: Props) {
         </kbd>
       </button>
 
-      {open && (
+      {/* Portaled: the app header uses backdrop-blur, which creates a stacking
+          context that would otherwise trap this overlay behind page content. */}
+      {open && createPortal(
         <div
           className="fixed inset-0 z-[100] bg-slate-900/40 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
           onClick={() => setOpen(false)}
@@ -213,7 +216,8 @@ export default function MenuSearch({ menus, superAdmin, onNavigate }: Props) {
               <span className="ml-auto">{results.length} result{results.length === 1 ? '' : 's'}</span>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

@@ -1,10 +1,14 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, Star, X, type LucideIcon } from 'lucide-react';
+import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, Star, X, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, type MenuItem } from '../lib/auth';
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
 import { routeForMenu } from '../lib/menuRoutes';
 import MenuSearch from './MenuSearch';
+import CompanySwitcher from './CompanySwitcher';
+import ApprovalsBell from './ApprovalsBell';
+import AskErp from './AskErp';
+import ProfileDialog from './ProfileDialog';
 
 // Active pill: a touch darker than the login button gradient.
 const ACCENT = '#2a54c0';
@@ -38,6 +42,7 @@ export default function MainLayout() {
   const [menus, setMenus] = useState<MenuItem[]>([]);
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [profileOpen, setProfileOpen] = useState(false);
   const location = useLocation();
   // Which nav item shows the active blue highlight. Defaults to the current
   // route ('/' → Dashboard) and updates to whatever menu the user clicks.
@@ -54,10 +59,16 @@ export default function MainLayout() {
   };
 
   // Load the user's allowed menus + sub-menus (backend mirrors frmMain.vb LoadCacheMenus).
-  useEffect(() => {
+  // Menus are scoped to the active company (ADM_GROUP_MENU_COMP) via the token's
+  // CompCode claim, so this re-runs whenever the user switches company.
+  const loadMenus = useCallback(() => {
     fetchMyMenus().then(setMenus).catch(() => setMenus([]));
-    fetchFavorites().then(setFavorites).catch(() => setFavorites([]));
   }, []);
+
+  useEffect(() => {
+    loadMenus();
+    fetchFavorites().then(setFavorites).catch(() => setFavorites([]));
+  }, [loadMenus]);
 
   const isPinned = useCallback(
     (menuId: string) => favorites.some(f => f.menuId === menuId),
@@ -259,6 +270,21 @@ export default function MainLayout() {
             );
           })()}
 
+          {/* Approval Center — available to everyone */}
+          {(() => {
+            const isActive = activeKey === '/approvals';
+            return (
+              <Link to="/approvals" title="Approvals" onClick={() => setActiveKey('/approvals')}
+                className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
+                  isActive ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]' : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
+                }`}
+                style={isActive ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` } : undefined}>
+                <ShieldCheck size={18} strokeWidth={isActive ? 2.25 : 2} />
+                {sidebarOpen && <span>Approvals</span>}
+              </Link>
+            );
+          })()}
+
           {/* SuperAdmin: Users + Menus management */}
           {superAdmin && [
             { to: '/users', label: 'Users', Icon: Users },
@@ -306,25 +332,36 @@ export default function MainLayout() {
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Header */}
         <header className="flex justify-between items-center px-6 h-16 border-b border-slate-200/70 bg-white/90 backdrop-blur-sm shrink-0">
-          <div className="flex items-center gap-4 min-w-0">
-            <h2 className="text-base font-semibold text-slate-800 tracking-tight shrink-0">
-              {location.pathname === '/users' ? 'User Management'
-                : location.pathname === '/menus' ? 'Menu Permissions'
-                : 'Dashboard'}
-            </h2>
-            <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} />
+          {/* Search grows to fill the header instead of leaving dead space. */}
+          <div className="flex items-center gap-3 flex-1 min-w-0 mr-3">
+            <div className="flex-1 min-w-0">
+              <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} />
+            </div>
+            {/* Natural-language questions over live data, answered on-premises. */}
+            <AskErp />
           </div>
-          <div className="flex items-center gap-3">
-            <div className="text-right leading-tight hidden sm:block">
-              <p className="text-sm font-medium text-slate-700">{userId}</p>
-              <p className="text-xs text-slate-400">{superAdmin ? 'Administrator' : 'User'}</p>
-            </div>
-            <div
-              className="h-9 w-9 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-sm ring-2 ring-white"
-              style={{ background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }}
-            >
-              {initials}
-            </div>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Items awaiting this user's approval. */}
+            <ApprovalsBell />
+            <span className="hidden sm:block w-px h-8 bg-slate-200" />
+            {/* Active company — switching re-issues the token and reloads menus. */}
+            <CompanySwitcher onSwitched={loadMenus} />
+            <span className="hidden sm:block w-px h-8 bg-slate-200" />
+            {/* Profile — opens the sign-in methods (face / fingerprint) dialog. */}
+            <button type="button" title="My profile & sign-in methods"
+              onClick={() => setProfileOpen(true)}
+              className="flex items-center gap-3 rounded-lg px-1 py-1 hover:bg-slate-100 transition-colors">
+              <div className="text-right leading-tight hidden sm:block">
+                <p className="text-sm font-medium text-slate-700">{userId}</p>
+                <p className="text-xs text-slate-400">{superAdmin ? 'Administrator' : 'User'}</p>
+              </div>
+              <div
+                className="h-9 w-9 rounded-full text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-sm ring-2 ring-white"
+                style={{ background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }}
+              >
+                {initials}
+              </div>
+            </button>
           </div>
         </header>
 
@@ -338,6 +375,13 @@ export default function MainLayout() {
           </div>
         </main>
       </div>
+
+      {/* Profile & sign-in methods (face / fingerprint) */}
+      <ProfileDialog
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        onLogout={() => { setProfileOpen(false); handleLogout(); }}
+      />
     </div>
   );
 }

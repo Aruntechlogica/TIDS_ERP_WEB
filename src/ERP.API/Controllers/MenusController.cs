@@ -61,6 +61,172 @@ public class MenusController : ControllerBase
         return Ok(menus);
     }
 
+    // ── Create a new menu (ADM_MENU). SuperAdmin only. ──────────────────
+    [Authorize(Policy = "SuperAdmin")]
+    [HttpPost]
+    public async Task<IActionResult> CreateMenu([FromBody] CreateMenuRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.MenuId)) return BadRequest("Menu ID is required.");
+        if (string.IsNullOrWhiteSpace(req.MenuScrName)) return BadRequest("Screen name is required.");
+
+        var menuId = req.MenuId.Trim().ToUpperInvariant();
+
+        // Duplicate check without AnyAsync (Oracle renders its boolean result as a
+        // bare FALSE literal → ORA-00904). Null-check a fetched id instead.
+        var existing = await _context.AdmMenus
+            .Where(m => m.MenuId == menuId).Select(m => m.MenuId).FirstOrDefaultAsync();
+        if (existing != null) return Conflict($"A menu with ID '{menuId}' already exists.");
+
+        // A blank/omitted parent means a top-level menu ('*' in the legacy schema).
+        var parentId = string.IsNullOrWhiteSpace(req.MenuParentId) ? "*" : req.MenuParentId.Trim();
+        if (parentId != "*")
+        {
+            var parentExists = await _context.AdmMenus
+                .Where(m => m.MenuId == parentId).Select(m => m.MenuId).FirstOrDefaultAsync();
+            if (parentExists == null) return BadRequest($"Parent menu '{parentId}' does not exist.");
+        }
+
+        _context.AdmMenus.Add(new AdmMenu
+        {
+            MenuId = menuId,
+            MenuScrName = req.MenuScrName.Trim(),
+            MenuParentId = parentId,
+            MenuAction = string.IsNullOrWhiteSpace(req.MenuAction) ? null : req.MenuAction.Trim(),
+            MenuActionType = string.IsNullOrWhiteSpace(req.MenuActionType) ? "F" : req.MenuActionType.Trim(),
+            MenuDispSeqNo = req.MenuDispSeqNo,
+            MenuBigYn = "N",
+            MenuOthersYn = "N",
+        });
+        await _context.SaveChangesAsync(default);
+
+        return Ok(new { id = menuId, name = req.MenuScrName.Trim(), parentId = parentId == "*" ? null : parentId });
+    }
+
+    // ── Single menu (for the Menu Entry form) ───────────────────────────
+    [HttpGet("{menuId}")]
+    public async Task<IActionResult> GetMenu(string menuId)
+    {
+        var m = await _context.AdmMenus.FirstOrDefaultAsync(x => x.MenuId == menuId);
+        return m is null ? NotFound() : Ok(ToEntryDto(m));
+    }
+
+    // ── Create a menu (Menu Entry · General tab) ────────────────────────
+    [HttpPost]
+    public async Task<IActionResult> CreateMenu([FromBody] MenuEntryDto dto)
+    {
+        var error = Validate(dto, isNew: true);
+        if (error != null) return BadRequest(error);
+
+        var id = dto.MenuId.Trim().ToUpperInvariant();
+
+        // Avoid AnyAsync — the Oracle provider renders its boolean result as a
+        // bare FALSE literal (ORA-00904). Null-check a fetched id instead.
+        var existing = await _context.AdmMenus
+            .Where(x => x.MenuId == id).Select(x => x.MenuId).FirstOrDefaultAsync();
+        if (existing != null) return Conflict($"Menu '{id}' already exists.");
+
+        var parentId = ResolveParentId(dto);
+        if (parentId != "*")
+        {
+            var parent = await _context.AdmMenus
+                .Where(x => x.MenuId == parentId).Select(x => x.MenuId).FirstOrDefaultAsync();
+            if (parent == null) return BadRequest($"Parent menu '{parentId}' does not exist.");
+        }
+
+        var menu = new AdmMenu
+        {
+            MenuId = id,
+            MenuScrName = dto.MenuScrName.Trim(),
+            MenuActionType = dto.MenuActionType,
+            MenuAction = dto.MenuAction,
+            MenuParentId = parentId,
+            MenuDispSeqNo = dto.MenuDispSeqNo ?? 1,
+            MenuRemarks = dto.MenuRemarks,
+            MenuHelpText1 = dto.MenuHelpText1,
+            MenuHelpText2 = dto.MenuHelpText2,
+            MenuWebAction = dto.MenuWebAction,
+            MenuWebAcess = dto.MenuWebAcess ?? "N",
+            MenuBigYn = "N",
+            MenuOthersYn = "N",
+            MenuFrzFlag = "N",
+            MenuCrUid = _currentUser.UserId ?? "SYSTEM",
+            MenuCrDt = DateTime.Now,
+        };
+
+        _context.AdmMenus.Add(menu);
+        await _context.SaveChangesAsync(default);
+        return Ok(ToEntryDto(menu));
+    }
+
+    // ── Update a menu. The Menu ID is the key and is never changed. ──────
+    [HttpPut("{menuId}")]
+    public async Task<IActionResult> UpdateMenu(string menuId, [FromBody] MenuEntryDto dto)
+    {
+        var error = Validate(dto, isNew: false);
+        if (error != null) return BadRequest(error);
+
+        var menu = await _context.AdmMenus.FirstOrDefaultAsync(x => x.MenuId == menuId);
+        if (menu is null) return NotFound();
+
+        var parentId = ResolveParentId(dto);
+        if (parentId == menuId) return BadRequest("A menu cannot be its own parent.");
+        if (parentId != "*")
+        {
+            var parent = await _context.AdmMenus
+                .Where(x => x.MenuId == parentId).Select(x => x.MenuId).FirstOrDefaultAsync();
+            if (parent == null) return BadRequest($"Parent menu '{parentId}' does not exist.");
+        }
+
+        menu.MenuScrName = dto.MenuScrName.Trim();
+        menu.MenuActionType = dto.MenuActionType;
+        menu.MenuAction = dto.MenuAction;
+        menu.MenuParentId = parentId;
+        menu.MenuDispSeqNo = dto.MenuDispSeqNo ?? menu.MenuDispSeqNo;
+        menu.MenuRemarks = dto.MenuRemarks;
+        menu.MenuHelpText1 = dto.MenuHelpText1;
+        menu.MenuHelpText2 = dto.MenuHelpText2;
+        menu.MenuWebAction = dto.MenuWebAction;
+        if (dto.MenuWebAcess != null) menu.MenuWebAcess = dto.MenuWebAcess;
+        menu.MenuUpdUid = _currentUser.UserId ?? "SYSTEM";
+        menu.MenuUpdDt = DateTime.Now;
+
+        await _context.SaveChangesAsync(default);
+        return Ok(ToEntryDto(menu));
+    }
+
+    // "Is Root?" maps to the legacy sentinel parent '*' (see frmMain.vb: START WITH MENU_PARENT_ID = '*').
+    private static string ResolveParentId(MenuEntryDto dto) =>
+        dto.IsRoot ? "*" : (dto.MenuParentId ?? "").Trim().ToUpperInvariant();
+
+    private static string? Validate(MenuEntryDto dto, bool isNew)
+    {
+        if (isNew && string.IsNullOrWhiteSpace(dto.MenuId)) return "Menu ID is required.";
+        if (isNew && dto.MenuId.Trim().Length > 10) return "Menu ID cannot exceed 10 characters.";
+        if (string.IsNullOrWhiteSpace(dto.MenuScrName)) return "Screen Name is required.";
+        if (dto.MenuScrName.Trim().Length > 50) return "Screen Name cannot exceed 50 characters.";
+        if (string.IsNullOrWhiteSpace(dto.MenuActionType)) return "Action Type is required.";
+        if (!new[] { "M", "C", "R", "N" }.Contains(dto.MenuActionType)) return "Invalid Action Type.";
+        if (!dto.IsRoot && string.IsNullOrWhiteSpace(dto.MenuParentId))
+            return "Menu Parent Id is required (or tick Is Root).";
+        return null;
+    }
+
+    private static MenuEntryDto ToEntryDto(AdmMenu m) => new()
+    {
+        MenuId = m.MenuId,
+        MenuScrName = m.MenuScrName,
+        MenuActionType = m.MenuActionType,
+        MenuAction = m.MenuAction,
+        MenuParentId = m.MenuParentId,
+        IsRoot = m.MenuParentId == "*",
+        MenuDispSeqNo = m.MenuDispSeqNo,
+        MenuRemarks = m.MenuRemarks,
+        MenuHelpText1 = m.MenuHelpText1,
+        MenuHelpText2 = m.MenuHelpText2,
+        MenuWebAction = m.MenuWebAction,
+        MenuWebAcess = m.MenuWebAcess,
+    };
+
     // ── Menu groups (master), with assigned-menu count ──────────────────
     [HttpGet("groups")]
     public async Task<IActionResult> GetGroups()
@@ -198,6 +364,37 @@ public class MenusController : ControllerBase
 public class SaveGroupMenusRequest
 {
     public List<string> MenuIds { get; set; } = new();
+}
+
+/// <summary>
+/// The Menu Entry "General" tab (mirrors the legacy desktop ERPMenu screen).
+/// Action types follow frmMain.vb: M = Menu (container), C = Form/command,
+/// R = Report, N = None. 'R' and 'N' are excluded from the navigation tree.
+/// </summary>
+public class MenuEntryDto
+{
+    public bool IsRoot { get; set; }
+    public string MenuId { get; set; } = string.Empty;
+    public string MenuScrName { get; set; } = string.Empty;
+    public string? MenuActionType { get; set; }
+    public string? MenuAction { get; set; }
+    public string? MenuParentId { get; set; }
+    public string? MenuRemarks { get; set; }
+    public int? MenuDispSeqNo { get; set; }
+    public string? MenuHelpText1 { get; set; }
+    public string? MenuHelpText2 { get; set; }
+    public string? MenuWebAction { get; set; }
+    public string? MenuWebAcess { get; set; }
+}
+
+public class CreateMenuRequest
+{
+    public string MenuId { get; set; } = string.Empty;
+    public string MenuScrName { get; set; } = string.Empty;
+    public string? MenuParentId { get; set; }
+    public string? MenuAction { get; set; }
+    public string? MenuActionType { get; set; }
+    public int? MenuDispSeqNo { get; set; }
 }
 
 public class MenuPermissionDto

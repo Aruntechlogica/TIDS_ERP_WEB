@@ -4,6 +4,7 @@ import MainLayout from './components/MainLayout'
 import Dashboard from './components/Dashboard'
 import UserManagement from './components/UserManagement'
 import MenuManagement from './components/MenuManagement'
+import Approvals from './components/Approvals'
 import { getToken, isSuperAdmin } from './lib/auth'
 
 // Blocks access to app pages until the user has logged in.
@@ -24,6 +25,7 @@ export default function App() {
         <Route element={<RequireAuth />}>
           <Route element={<MainLayout />}>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/approvals" element={<Approvals />} />
             <Route element={<RequireSuperAdmin />}>
               <Route path="/users" element={<UserManagement />} />
               <Route path="/menus" element={<MenuManagement />} />

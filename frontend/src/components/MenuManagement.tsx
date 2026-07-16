@@ -2,8 +2,9 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   FolderTree, Layers, Users, Save, Loader2, RefreshCw, Check, ChevronRight,
   MousePointerClick, ListTree, X, ShieldCheck,
-  Plus, Pencil, Trash2, Eye, Printer, Mail, Download,
+  Plus, Pencil, Trash2, Eye, Printer, Mail, Download, FileCog,
 } from 'lucide-react';
+import MenuEntryForm from './MenuEntryForm';
 import {
   fetchMenuTree, fetchMenuGroups, fetchGroupMenus, saveGroupMenus,
   fetchGroupPermissions, saveMenuPermissions,
@@ -44,6 +45,11 @@ export default function MenuManagement() {
   const [selectedMenu, setSelectedMenu] = useState<MenuNode | null>(null);
   const [draftPerm, setDraftPerm] = useState<MenuPermission | null>(null);
   const [savingPerm, setSavingPerm] = useState(false);
+
+  // Menu Entry form (create / edit an ADM_MENU row).
+  const [entryForm, setEntryForm] = useState<
+    { mode: 'create'; parentId: string | null } | { mode: 'edit'; menuId: string } | null
+  >(null);
 
   const [loadingTree, setLoadingTree] = useState(true);
   const [loadingAssigned, setLoadingAssigned] = useState(false);
@@ -205,6 +211,24 @@ export default function MenuManagement() {
             )}
             <span className="ml-auto text-[10px] text-slate-300 font-mono shrink-0">{node.id}</span>
           </button>
+
+          {/* Menu Entry actions — mirrors the legacy desktop screen. */}
+          <button
+            type="button"
+            onClick={() => setEntryForm({ mode: 'edit', menuId: node.id })}
+            title="Edit this menu"
+            className="shrink-0 p-1 rounded text-slate-300 hover:text-[#2a54c0] hover:bg-white transition-colors"
+          >
+            <Pencil size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setEntryForm({ mode: 'create', parentId: node.id })}
+            title={`Add a sub-menu under “${node.name}”`}
+            className="shrink-0 p-1 rounded text-slate-300 hover:text-[#2a54c0] hover:bg-white transition-colors"
+          >
+            <Plus size={14} />
+          </button>
         </div>
         {kids.map(k => renderNode(k, depth + 1))}
       </div>
@@ -219,6 +243,14 @@ export default function MenuManagement() {
           <h1 className="text-xl font-semibold text-slate-800 leading-tight tracking-tight">Menu Management</h1>
           <p className="text-sm text-slate-500">Assign main menus &amp; sub-menus to a menu group.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <button
+          onClick={() => setEntryForm({ mode: 'create', parentId: null })}
+          title="Create a new top-level menu"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white hover:border-slate-300 transition-all"
+        >
+          <FileCog size={16} /> New Menu
+        </button>
         <button
           onClick={handleSave}
           disabled={!groupId || saving || !dirty}
@@ -228,6 +260,7 @@ export default function MenuManagement() {
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
           {saving ? 'Saving…' : dirty ? 'Save Changes' : 'Saved'}
         </button>
+        </div>
       </div>
 
       {error && <div className="px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>}
@@ -408,6 +441,22 @@ export default function MenuManagement() {
             </div>
           </aside>
         </>
+      )}
+
+      {/* Menu Entry form — create / edit an ADM_MENU row */}
+      {entryForm && (
+        <MenuEntryForm
+          mode={entryForm.mode}
+          menuId={entryForm.mode === 'edit' ? entryForm.menuId : undefined}
+          parentId={entryForm.mode === 'create' ? entryForm.parentId : undefined}
+          onClose={() => setEntryForm(null)}
+          onSaved={msg => {
+            setEntryForm(null);
+            flash('ok', msg);
+            // Reload the tree so the new/renamed menu appears in place.
+            fetchMenuTree().then(setTree).catch(() => {});
+          }}
+        />
       )}
 
       {toast && (

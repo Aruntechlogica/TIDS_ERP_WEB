@@ -8,6 +8,7 @@
     <Project Path="src/ERP.Infrastructure/ERP.Infrastructure.csproj" />
     <Project Path="src/ERP.Persistence/ERP.Persistence.csproj" />
     <Project Path="src/ERP.SharedKernel/ERP.SharedKernel.csproj" />
+    <Project Path="src/ERP.Workflows/ERP.Workflows.csproj" />
   </Folder>
   <Folder Name="/src/Modules/Sales/">
     <Project Path="src/Modules/Sales/ERP.Modules.Sales.Domain/ERP.Modules.Sales.Domain.csproj" />

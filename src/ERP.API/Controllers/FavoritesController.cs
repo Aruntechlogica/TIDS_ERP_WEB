@@ -72,8 +72,13 @@ public class FavoritesController : ControllerBase
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
         if (string.IsNullOrWhiteSpace(req.MenuId)) return BadRequest("MenuId is required.");
 
-        var menuExists = await _context.AdmMenus.AnyAsync(m => m.MenuId == req.MenuId);
-        if (!menuExists) return NotFound("Menu not found.");
+        // Avoid AnyAsync — the Oracle provider renders its boolean result as a bare
+        // FALSE literal (ORA-00904). Fetch the id and null-check instead.
+        var foundMenuId = await _context.AdmMenus
+            .Where(m => m.MenuId == req.MenuId)
+            .Select(m => m.MenuId)
+            .FirstOrDefaultAsync();
+        if (foundMenuId == null) return NotFound("Menu not found.");
 
         var now = DateTime.Now;
         var rows = await _context.AdmUserFavMenus.Where(x => x.UserId == userId).ToListAsync();

@@ -134,7 +134,13 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Create([FromBody] SaveUserRequest req)
     {
         if (string.IsNullOrWhiteSpace(req.UserId)) return BadRequest("User ID is required.");
-        if (await _context.AdmUsers.AnyAsync(x => x.UserId == req.UserId))
+        // Avoid AnyAsync — the Oracle provider renders its boolean result as a bare
+        // FALSE literal (ORA-00904). Null-check a fetched id instead.
+        var dupId = await _context.AdmUsers
+            .Where(x => x.UserId == req.UserId)
+            .Select(x => x.UserId)
+            .FirstOrDefaultAsync();
+        if (dupId != null)
             return Conflict("A user with this ID already exists.");
         if (string.IsNullOrEmpty(req.Password)) return BadRequest("Password is required.");
 

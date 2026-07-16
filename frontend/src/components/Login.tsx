@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { API_BASE } from '../lib/auth'
+import {
+  signInWithBiometrics, isWebAuthnSupported,
+  biometricUnavailableReason, friendlyWebAuthnError,
+} from '../lib/webauthn'
 import '../index.css'
 
 // ── SVG Icons ─────────────────────────────────────────────────
@@ -70,9 +74,42 @@ export default function App() {
   const usernameRef = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
 
+  // Face / fingerprint sign-in. The button is always shown when the browser has
+  // the API at all — clicking it explains *why* it can't be used, rather than
+  // the option silently not existing.
+  const [bioBusy, setBioBusy] = useState(false)
+  const [bioNote, setBioNote] = useState('')          // gentle, non-blocking guidance
+  const bioSupported = isWebAuthnSupported()
+
   useEffect(() => {
     usernameRef.current?.focus()
   }, [])
+
+  const handleBiometric = async () => {
+    setError(''); setBioNote('')
+
+    // Explain the common blockers before prompting.
+    const reason = await biometricUnavailableReason()
+    if (reason) { setBioNote(reason); return }
+
+    if (!username.trim()) {
+      setBioNote('Enter your username first, then use face or fingerprint.')
+      usernameRef.current?.focus()
+      return
+    }
+
+    setBioBusy(true)
+    try {
+      const token = await signInWithBiometrics(username.trim())
+      if (remember) localStorage.setItem('erp_token', token)
+      else sessionStorage.setItem('erp_token', token)
+      setSuccess(true)
+      setTimeout(() => navigate('/', { replace: true }), 800)
+    } catch (e) {
+      const msg = friendlyWebAuthnError(e)
+      if (msg) setBioNote(msg)          // null = user cancelled; stay quiet
+    } finally { setBioBusy(false) }
+  }
 
   const validate = () => {
     if (!username.trim()) return 'Username or email is required.'
@@ -328,6 +365,44 @@ export default function App() {
                   </span>
                 </button>
               </form>
+
+              {/* Face / fingerprint. Always offered when the browser has the API —
+                  clicking explains any blocker instead of the option vanishing. */}
+              {bioSupported && (
+                <>
+                  <div className="bio-divider"><span>or</span></div>
+                  <button
+                    type="button"
+                    className="btn-biometric"
+                    onClick={handleBiometric}
+                    disabled={bioBusy || loading || success}
+                  >
+                    {bioBusy ? (
+                      <><div className="spinner" /> Waiting for Windows Hello…</>
+                    ) : (
+                      <>
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 11a2 2 0 0 0-2 2v1a2 2 0 0 0 4 0v-1a2 2 0 0 0-2-2Z"/>
+                          <path d="M6.5 9a5.5 5.5 0 0 1 11 0v5a5.5 5.5 0 0 1-.4 2"/>
+                          <path d="M3 9a9 9 0 0 1 18 0v5"/>
+                          <path d="M9 20a9 9 0 0 0 6-2"/>
+                        </svg>
+                        Sign in with Face or Fingerprint
+                      </>
+                    )}
+                  </button>
+
+                  {/* Guidance, not a failure — the user still has their password. */}
+                  {bioNote && (
+                    <div className="bio-note">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
+                      </svg>
+                      <span>{bioNote}</span>
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* Footer */}
               <div className="form-footer">

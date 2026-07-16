@@ -61,7 +61,7 @@ public class MenuController : ControllerBase
         // Pull the full menu tree once (equivalent to the CONNECT BY set in VB) and
         // exclude non-menu / report entries the same way the legacy query does.
         var allMenus = (await _context.AdmMenus.ToListAsync())
-            .Where(m => m.MenuActionType != "N" && m.MenuActionType != "R")
+            .Where(m => m.MenuActionType != "N" && m.MenuActionType != "R" && m.MenuWebAcess == "Y")
             .ToList();
 
         // LEVEL is a CONNECT BY pseudocolumn in the legacy query; compute the depth in memory.
@@ -95,11 +95,19 @@ public class MenuController : ControllerBase
             .Select(uc => uc.CompCode)
             .ToListAsync();
 
+        // The active company comes from the signed CompCode claim (set when the
+        // user picks a company). Scope the menus to it, but only if the user
+        // really belongs to it. With no active company, fall back to all of theirs.
+        var activeComp = User.FindFirst("CompCode")?.Value;
+        var scopedComps = !string.IsNullOrEmpty(activeComp) && userComps.Contains(activeComp)
+            ? new List<string> { activeComp }
+            : userComps;
+
         List<string> assignedIds;
-        if (userComps.Count > 0)
+        if (scopedComps.Count > 0)
         {
             assignedIds = await _context.AdmGroupMenuComps
-                .Where(gmc => gmc.GroupId == user.UserGroupId && userComps.Contains(gmc.CompCode))
+                .Where(gmc => gmc.GroupId == user.UserGroupId && scopedComps.Contains(gmc.CompCode))
                 .Select(gmc => gmc.MenuId)
                 .Distinct()
                 .ToListAsync();

@@ -3,6 +3,7 @@ using ERP.Persistence;
 using ERP.Infrastructure;
 using ERP.Modules.Sales.Infrastructure;
 using ERP.Modules.Purchase.Infrastructure;
+using ERP.Workflows;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +16,37 @@ builder.Services.AddInfrastructure(builder.Configuration);
 // ── Register Modules ────────────────────────────────────────
 builder.Services.AddSalesModule(builder.Configuration);
 builder.Services.AddPurchaseModule(builder.Configuration);
+
+// ── Workflow engine (Elsa) — isolated, persists to its own SQLite store ──
+builder.Services.AddErpWorkflows(builder.Configuration);
+
+// ── "Ask your ERP" — natural language over live data via a local LM Studio model ──
+builder.Services.AddHttpClient("ai");
+builder.Services.AddScoped<ERP.API.Ai.IAiAssistant, ERP.API.Ai.AiAssistant>();
+
+// ── Passwordless sign-in (WebAuthn / Windows Hello face + fingerprint) ──
+// ServerDomain/Origins must match the site the browser loads. WebAuthn requires HTTPS.
+builder.Services.AddFido2(options =>
+{
+    options.ServerDomain = builder.Configuration["WebAuthn:ServerDomain"] ?? "localhost";
+    options.ServerName = builder.Configuration["WebAuthn:ServerName"] ?? "TIDS ERP";
+    options.Origins = (builder.Configuration.GetSection("WebAuthn:Origins").Get<string[]>()
+                       ?? new[] { "https://localhost:5173" }).ToHashSet();
+});
+
+// WebAuthn challenges must survive the begin → complete round-trip.
+// The frontend and API share a host and differ only by port, which is still
+// "same-site", so Lax works — and unlike SameSite=None it does not require
+// HTTPS. That lets face/fingerprint work on http://localhost during development.
+builder.Services.AddDistributedMemoryCache();
+builder.Services.AddSession(o =>
+{
+    o.IdleTimeout = TimeSpan.FromMinutes(5);
+    o.Cookie.HttpOnly = true;
+    o.Cookie.IsEssential = true;
+    o.Cookie.SameSite = SameSiteMode.Lax;
+    o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+});
 
 builder.Services.AddControllers(options =>
 {
@@ -45,6 +77,9 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+// Ensure the Approval Center's SQLite store exists.
+await app.Services.InitApprovalsStoreAsync();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -52,7 +87,9 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors("CorsPolicy");
+app.UseSession();              // must precede auth — WebAuthn challenges live here
 app.UseAuthentication();
 app.UseAuthorization();
+
 app.MapControllers();
 app.Run();
