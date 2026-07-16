@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <!-- Approval Center persistence. Uses the EF Core 10 SQLite provider to match
+       the rest of the solution (Microsoft.EntityFrameworkCore 10.0.9).
+       NOTE: Elsa packages were removed — Elsa 3.5.3 dragged in an EF Core 8/9
+       SQLite provider that is binary-incompatible with EF Core 10
+       (MissingMethodException at query time). Re-add Elsa only when a build
+       targeting EF Core 10 is available. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.9" />
+  </ItemGroup>
+
+</Project>
