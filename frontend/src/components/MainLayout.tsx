@@ -204,6 +204,7 @@ export default function MainLayout() {
                 <p className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#a99fce] flex items-center gap-1.5">
                   <Star size={11} className="text-amber-400" fill="currentColor" />
                   Favourites
+                  <span className="ml-auto text-[10px]">{favorites.length}</span>
                 </p>
               )}
               <div className="space-y-0.5">
@@ -213,7 +214,7 @@ export default function MainLayout() {
                   return (
                     <div
                       key={f.menuId}
-                      className={`group flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
+                      className={`group relative flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all cursor-pointer ${
                         isActive
                           ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
                           : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
@@ -222,18 +223,28 @@ export default function MainLayout() {
                     >
                       <Link
                         to={path ?? '#'}
-                        title={path ? f.name : `${f.name} (screen not available yet)`}
-                        onClick={() => setActiveKey(f.menuId)}
-                        className={`flex items-center gap-3 flex-1 min-w-0 ${path ? '' : 'cursor-not-allowed opacity-60'}`}
+                        title={path ? f.name : `${f.name} — this screen isn’t built yet`}
+                        onClick={e => { if (!path) e.preventDefault(); else setActiveKey(f.menuId); }}
+                        className={`flex items-center gap-3 flex-1 min-w-0 ${path ? '' : 'cursor-default'}`}
                       >
+                        {/* Gold star marks a favourite in every state; the row itself
+                            is styled exactly like a normal menu item. */}
                         <Star size={16} className="shrink-0 text-amber-400" fill="currentColor" />
                         {sidebarOpen && <span className="flex-1 truncate">{f.name}</span>}
+                        {/* Unbuilt screens get a quiet dot, not a washed-out row. */}
+                        {sidebarOpen && !path && (
+                          <span className={`shrink-0 h-1.5 w-1.5 rounded-full ${isActive ? 'bg-white/50' : 'bg-slate-300'}`}
+                            title="Screen not available yet" />
+                        )}
                       </Link>
+                      {/* Floated so the row keeps the exact padding of a normal menu item. */}
                       {sidebarOpen && (
                         <button
                           onClick={e => { e.preventDefault(); e.stopPropagation(); toggleFavorite(f.menuId, f.name); }}
                           title="Remove from favourites"
-                          className={`shrink-0 p-0.5 rounded opacity-0 group-hover:opacity-100 transition-all ${isActive ? 'text-white/70 hover:text-white' : 'text-slate-300 hover:text-red-500'}`}
+                          className={`absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md opacity-0 group-hover:opacity-100 transition-all ${
+                            isActive ? 'text-white/70 hover:text-white hover:bg-white/20' : 'text-slate-400 hover:text-red-500 hover:bg-white'
+                          }`}
                         >
                           <X size={13} />
                         </button>
