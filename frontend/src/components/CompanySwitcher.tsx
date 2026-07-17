@@ -23,6 +23,8 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState<string | null>(null);
+  /** True until a company has been chosen — the picker can't be dismissed. */
+  const [mustChoose, setMustChoose] = useState(false);
   const [query, setQuery] = useState('');
   const [err, setErr] = useState('');
 
@@ -37,11 +39,12 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
     document.documentElement.style.setProperty('--company-accent', companyColor(c));
   }, []);
 
-  // Load the user's companies; auto-select when there's no active company yet.
+  // Load the user's companies. Nothing is auto-selected: if the token carries no
+  // company yet (i.e. straight after login), the picker opens and must be answered.
   useEffect(() => {
     let cancelled = false;
     fetchMyCompanies()
-      .then(async ({ active: serverActive, companies: list }) => {
+      .then(({ active: serverActive, companies: list }) => {
         if (cancelled) return;
         setCompanies(list);
 
@@ -50,17 +53,10 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
 
         if (valid) {
           setActive(valid);
-          const c = list.find(x => x.compCode === valid)!;
-          apply(c);
+          apply(list.find(x => x.compCode === valid)!);
         } else if (list.length > 0) {
-          // No company on the token yet → default to the first one.
-          try {
-            await selectCompany(list[0].compCode);
-            if (cancelled) return;
-            setActive(list[0].compCode);
-            apply(list[0]);
-            onSwitched(list[0]);
-          } catch (e) { if (!cancelled) setErr((e as Error).message); }
+          setMustChoose(true);   // no company on the token — force an explicit pick
+          setOpen(true);
         }
       })
       .catch(e => !cancelled && setErr((e as Error).message))
@@ -76,6 +72,7 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
       await selectCompany(c.compCode);   // re-issues the company-scoped token
       setActive(c.compCode);
       apply(c);
+      setMustChoose(false);
       setOpen(false);
       onSwitched(c);                     // shell reloads company-scoped menus
     } catch (e) { setErr((e as Error).message); }
@@ -106,24 +103,26 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
         onClick={() => !single && setOpen(true)}
         disabled={single}
         title={activeCompany ? `${activeCompany.name} (${activeCompany.compCode})` : 'Select company'}
-        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl border transition-all ${
-          single ? 'cursor-default border-transparent' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
+        className={`w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl border transition-all ${
+          single ? 'cursor-default' : 'hover:shadow-sm'
         }`}
-        style={{ background: `${accent}0F` }}
+        style={{ background: `${accent}12`, borderColor: `${accent}40` }}
       >
         <span className="h-7 w-7 rounded-lg flex items-center justify-center text-white text-[10px] font-bold shrink-0 shadow-sm"
           style={{ background: accent }}>
           {activeCompany ? initials(activeCompany) : <Building2 size={13} />}
         </span>
         {!collapsed && (
-          <span className="min-w-0 text-left leading-tight">
-            <span className="block text-[13px] font-medium text-slate-800 truncate max-w-[260px]">
+          <span className="min-w-0 flex-1 text-left leading-tight">
+            <span className="block text-[13px] font-medium text-slate-800 truncate">
               {activeCompany?.shortName || activeCompany?.name || 'Select company'}
             </span>
-            <span className="block text-[10px] font-mono text-slate-400">{activeCompany?.compCode}</span>
+            <span className="block text-[10px] font-mono" style={{ color: accent }}>
+              {activeCompany?.compCode}
+            </span>
           </span>
         )}
-        {!single && !collapsed && <ChevronDown size={14} className="text-slate-400 shrink-0" />}
+        {!single && !collapsed && <ChevronDown size={14} className="shrink-0" style={{ color: accent }} />}
       </button>
 
       {/* ── Switcher ──
@@ -132,7 +131,7 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
           behind the page content. */}
       {open && createPortal(
         <div className="fixed inset-0 z-[90] bg-slate-900/40 backdrop-blur-sm flex items-start justify-center pt-[10vh] px-4"
-          onClick={() => setOpen(false)}>
+          onClick={() => !mustChoose && setOpen(false)}>
           <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[75vh]"
             onClick={e => e.stopPropagation()}>
             {/* Header */}
@@ -141,10 +140,19 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
                 <Building2 size={17} />
               </span>
               <div className="min-w-0 flex-1">
-                <h2 className="text-sm font-semibold text-slate-800">Switch Company</h2>
-                <p className="text-xs text-slate-400">Menus and data change to match the company you pick.</p>
+                <h2 className="text-sm font-semibold text-slate-800">
+                  {mustChoose ? 'Choose your company' : 'Switch Company'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {mustChoose
+                    ? 'Select the company you want to work in to continue.'
+                    : 'Menus and data change to match the company you pick.'}
+                </p>
               </div>
-              <button onClick={() => setOpen(false)} className="text-slate-400 hover:text-slate-600 shrink-0"><X size={18} /></button>
+              {/* No escape hatch until a company is chosen. */}
+              {!mustChoose && (
+                <button onClick={() => setOpen(false)} className="text-slate-400 hover:text-slate-600 shrink-0"><X size={18} /></button>
+              )}
             </div>
 
             {companies.length > 6 && (

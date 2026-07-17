@@ -129,11 +129,49 @@ public class UsersController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Mirrors the ADM_USER constraints so callers get a clear message instead
+    /// of a raw ORA-01400 (NOT NULL) or ORA-12899 (value too large).
+    /// </summary>
+    private static string? Validate(SaveUserRequest req, bool isNew)
+    {
+        if (isNew)
+        {
+            if (string.IsNullOrWhiteSpace(req.UserId)) return "User ID is required.";
+            if (req.UserId.Trim().Length > 10) return "User ID cannot exceed 10 characters.";
+        }
+
+        // USER_DESC VARCHAR2(30) NOT NULL
+        if (string.IsNullOrWhiteSpace(req.UserDesc)) return "User name is required.";
+        if (req.UserDesc.Trim().Length > 30) return "User name cannot exceed 30 characters.";
+
+        // USER_GROUP_ID VARCHAR2(5) NOT NULL
+        if (string.IsNullOrWhiteSpace(req.GroupId)) return "User group is required.";
+        if (req.GroupId.Trim().Length > 5) return "User group is invalid.";
+
+        // USER_PWD VARCHAR2(50) NOT NULL — the legacy column stores it as typed.
+        if (isNew && string.IsNullOrEmpty(req.Password)) return "Password is required.";
+        if (!string.IsNullOrEmpty(req.Password) && req.Password.Length > 50)
+            return "Password cannot exceed 50 characters.";
+
+        if (req.EmailId?.Length > 50) return "Email cannot exceed 50 characters.";
+        if (req.TelNo?.Length > 15) return "Phone cannot exceed 15 characters.";
+        if (req.TelExtn?.Length > 5) return "Extension cannot exceed 5 characters.";
+        if (req.FaxNo?.Length > 15) return "Fax cannot exceed 15 characters.";
+        if (req.EmpCode?.Length > 6) return "Employee code cannot exceed 6 characters.";
+        if (req.Sessions is < 0) return "No. of sessions cannot be negative.";
+        if (req.RptSessions is < 0) return "Report sessions cannot be negative.";
+
+        return null;
+    }
+
     // ── Create user ─────────────────────────────────────────────
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] SaveUserRequest req)
     {
-        if (string.IsNullOrWhiteSpace(req.UserId)) return BadRequest("User ID is required.");
+        var invalid = Validate(req, isNew: true);
+        if (invalid != null) return BadRequest(invalid);
+
         // Avoid AnyAsync — the Oracle provider renders its boolean result as a bare
         // FALSE literal (ORA-00904). Null-check a fetched id instead.
         var dupId = await _context.AdmUsers
@@ -142,7 +180,10 @@ public class UsersController : ControllerBase
             .FirstOrDefaultAsync();
         if (dupId != null)
             return Conflict("A user with this ID already exists.");
-        if (string.IsNullOrEmpty(req.Password)) return BadRequest("Password is required.");
+
+        var groupOk = await _context.AdmGroups
+            .Where(g => g.GroupId == req.GroupId).Select(g => g.GroupId).FirstOrDefaultAsync();
+        if (groupOk == null) return BadRequest($"User group '{req.GroupId}' does not exist.");
 
         var uid = _currentUser.UserId ?? "SYSTEM";
         var now = DateTime.Now;
@@ -160,7 +201,7 @@ public class UsersController : ControllerBase
             UserSession = req.Sessions ?? 0,
             UserRptSession = req.RptSessions ?? 0,
             UserPwd = req.Password,                              // legacy plain column (NOT NULL)
-            UserPwdWeb = _auth.GeneratePasswordHash(req.Password), // web bcrypt hash
+            UserTidsPwd = _auth.GeneratePasswordHash(req.Password), // web bcrypt hash
             UserFrzFlag = req.Frozen ? "Y" : "N",
             UserChangePwdFlag = req.ForceChangePwd ? "Y" : "N",
             UserAskPasswdFlag = req.AllowChangePwd ? "Y" : "N",
@@ -182,8 +223,16 @@ public class UsersController : ControllerBase
     [HttpPut("{userId}")]
     public async Task<IActionResult> Update(string userId, [FromBody] SaveUserRequest req)
     {
+        // Password is optional on update (blank = keep existing).
+        var invalid = Validate(req, isNew: false);
+        if (invalid != null) return BadRequest(invalid);
+
         var user = await _context.AdmUsers.FirstOrDefaultAsync(x => x.UserId == userId);
         if (user == null) return NotFound();
+
+        var groupOk = await _context.AdmGroups
+            .Where(g => g.GroupId == req.GroupId).Select(g => g.GroupId).FirstOrDefaultAsync();
+        if (groupOk == null) return BadRequest($"User group '{req.GroupId}' does not exist.");
 
         var uid = _currentUser.UserId ?? "SYSTEM";
         var now = DateTime.Now;
@@ -207,8 +256,9 @@ public class UsersController : ControllerBase
         if (!string.IsNullOrEmpty(req.Password))
         {
             user.UserPwd = req.Password;
-            user.UserPwdWeb = _auth.GeneratePasswordHash(req.Password);
+            user.UserTidsPwd = _auth.GeneratePasswordHash(req.Password);
             user.UserLastPwdChgDt = now;
+            user.UserPwdWeb = null;   // retire the old hash once the new one is set
         }
 
         // Replace company + location assignments.

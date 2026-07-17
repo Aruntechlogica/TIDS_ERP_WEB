@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   FolderTree, Layers, Users, Save, Loader2, RefreshCw, Check, ChevronRight,
   MousePointerClick, ListTree, X, ShieldCheck,
-  Plus, Pencil, Trash2, Eye, Printer, Mail, Download, FileCog,
+  Plus, Pencil, Trash2, Eye, Printer, Mail, Download,
 } from 'lucide-react';
 import MenuEntryForm from './MenuEntryForm';
 import {
@@ -107,10 +107,14 @@ export default function MenuManagement() {
   // Close the permission drawer whenever the group changes.
   useEffect(() => { setSelectedMenu(null); setDraftPerm(null); }, [groupId]);
 
-  // Open the permission drawer for a menu.
-  const openPerms = (node: MenuNode) => {
+  // Open the permission drawer for a menu. `justAssigned` seeds View = true,
+  // matching the backend's least-privilege default for a newly-ticked menu.
+  const openPerms = (node: MenuNode, justAssigned = false) => {
     setSelectedMenu(node);
-    setDraftPerm({ ...(perms.get(node.id) ?? emptyPerm(node.id)) });
+    const existing = perms.get(node.id);
+    setDraftPerm(existing
+      ? { ...existing }
+      : { ...emptyPerm(node.id), view: justAssigned });
   };
 
   const togglePerm = (key: PermKey) =>
@@ -135,8 +139,9 @@ export default function MenuManagement() {
 
   const isOn = (id: string) => assigned.has(id);
 
-  // Toggle a node and its whole subtree together.
-  const toggleNode = (id: string) => {
+  // Toggle a node and its whole subtree together. Returns true when it was
+  // switched ON, so the caller can offer its permissions straight away.
+  const toggleNode = (id: string): boolean => {
     const affected = [id, ...descendants(id)];
     const turnOn = !isOn(id);
     setAssigned(prev => {
@@ -145,6 +150,7 @@ export default function MenuManagement() {
       return next;
     });
     setDirty(true);
+    return turnOn;
   };
 
   const handleSave = async () => {
@@ -186,8 +192,12 @@ export default function MenuManagement() {
         >
           <button
             type="button"
-            onClick={() => toggleNode(node.id)}
-            title={on ? 'Remove from group' : 'Assign to group'}
+            onClick={() => {
+              // Assigning a menu immediately raises its permissions, so the
+              // admin can say what the group may do with it.
+              if (toggleNode(node.id)) openPerms(node, true);
+            }}
+            title={on ? 'Remove from group' : 'Assign to group & set permissions'}
             className={`h-4.5 w-4.5 rounded flex items-center justify-center border shrink-0 ${on ? 'border-transparent text-white' : 'border-slate-300 hover:border-slate-400'}`}
             style={{ width: 18, height: 18, ...(on ? { background: ACCENT } : {}) }}
           >
@@ -221,14 +231,18 @@ export default function MenuManagement() {
           >
             <Pencil size={13} />
           </button>
-          <button
-            type="button"
-            onClick={() => setEntryForm({ mode: 'create', parentId: node.id })}
-            title={`Add a sub-menu under “${node.name}”`}
-            className="shrink-0 p-1 rounded text-slate-300 hover:text-[#2a54c0] hover:bg-white transition-colors"
-          >
-            <Plus size={14} />
-          </button>
+          {/* Only a container menu (MENU_ACTION_TYPE = 'M') can hold sub-menus;
+              forms and reports are leaves, so they get no "add" action. */}
+          {node.actionType === 'M' && (
+            <button
+              type="button"
+              onClick={() => setEntryForm({ mode: 'create', parentId: node.id })}
+              title={`Add a sub-menu under “${node.name}”`}
+              className="shrink-0 p-1 rounded text-slate-300 hover:text-[#2a54c0] hover:bg-white transition-colors"
+            >
+              <Plus size={14} />
+            </button>
+          )}
         </div>
         {kids.map(k => renderNode(k, depth + 1))}
       </div>
@@ -244,13 +258,6 @@ export default function MenuManagement() {
           <p className="text-sm text-slate-500">Assign main menus &amp; sub-menus to a menu group.</p>
         </div>
         <div className="flex items-center gap-2">
-        <button
-          onClick={() => setEntryForm({ mode: 'create', parentId: null })}
-          title="Create a new top-level menu"
-          className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white hover:border-slate-300 transition-all"
-        >
-          <FileCog size={16} /> New Menu
-        </button>
         <button
           onClick={handleSave}
           disabled={!groupId || saving || !dirty}
@@ -272,6 +279,16 @@ export default function MenuManagement() {
             <FolderTree size={16} className="text-slate-400" />
             <h3 className="text-sm font-semibold text-slate-700">Main Menus</h3>
             <span className="ml-auto text-xs text-slate-400">{mains.length}</span>
+            {/* Creates a top-level menu (parent = '*'). Sub-menus are added from
+                the "+" on a container row in the tree. */}
+            <button
+              onClick={() => setEntryForm({ mode: 'create', parentId: null })}
+              title="New main menu"
+              className="shrink-0 flex items-center justify-center h-6 w-6 rounded-md text-white shadow-sm hover:shadow transition-all"
+              style={{ background: GRADIENT }}
+            >
+              <Plus size={14} />
+            </button>
           </div>
           <div className="flex-1 overflow-auto p-2 space-y-1">
             {loadingTree ? (
@@ -449,6 +466,7 @@ export default function MenuManagement() {
           mode={entryForm.mode}
           menuId={entryForm.mode === 'edit' ? entryForm.menuId : undefined}
           parentId={entryForm.mode === 'create' ? entryForm.parentId : undefined}
+          nameOf={id => tree.find(n => n.id === id)?.name}
           onClose={() => setEntryForm(null)}
           onSaved={msg => {
             setEntryForm(null);

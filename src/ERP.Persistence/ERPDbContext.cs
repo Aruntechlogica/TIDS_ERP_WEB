@@ -152,6 +152,7 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.UserPosAdm).HasColumnName("USER_POS_ADM").HasMaxLength(1).HasDefaultValue("N");
             entity.Property(e => e.UserRowVer).HasColumnName("USER_ROW_VER");
             entity.Property(e => e.UserPwdWeb).HasColumnName("USER_PWD_WEB").HasMaxLength(1000);
+            entity.Property(e => e.UserTidsPwd).HasColumnName("USER_TIDS_PWD").HasMaxLength(1000);
             entity.Property(e => e.UserIsSuperAdmin).HasColumnName("USER_IS_SUPER_ADMIN").HasMaxLength(1);
         });
 

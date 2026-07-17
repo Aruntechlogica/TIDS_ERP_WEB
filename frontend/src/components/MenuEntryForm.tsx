@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { X, Save, Loader2, FileCog } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { X, Save, Loader2, FileCog, FolderTree, CornerDownRight, AlertTriangle } from 'lucide-react';
 import {
   fetchMenuEntry, createMenu, updateMenu, ACTION_TYPES, type MenuEntry,
 } from '../lib/menus';
@@ -28,11 +28,13 @@ interface Props {
   /** create: pre-fills Menu Parent Id. edit: the menu to load. */
   menuId?: string;
   parentId?: string | null;
+  /** Resolves a menu id to its screen name, so the parent is shown by name. */
+  nameOf?: (id: string) => string | undefined;
   onClose: () => void;
   onSaved: (msg: string) => void;
 }
 
-export default function MenuEntryForm({ mode, menuId, parentId, onClose, onSaved }: Props) {
+export default function MenuEntryForm({ mode, menuId, parentId, nameOf, onClose, onSaved }: Props) {
   const isEdit = mode === 'edit';
   const [form, setForm] = useState<MenuEntry>(blank(parentId ?? null));
   const [loading, setLoading] = useState(isEdit);
@@ -41,6 +43,12 @@ export default function MenuEntryForm({ mode, menuId, parentId, onClose, onSaved
 
   const set = <K extends keyof MenuEntry>(k: K, v: MenuEntry[K]) =>
     setForm(f => ({ ...f, [k]: v }));
+
+  // Resolve the parent's screen name from the tree as the user types.
+  const parentName = useMemo(() => {
+    const pid = (form.menuParentId ?? '').trim();
+    return pid && !form.isRoot ? nameOf?.(pid) : undefined;
+  }, [form.menuParentId, form.isRoot, nameOf]);
 
   useEffect(() => {
     if (!isEdit || !menuId) return;
@@ -94,14 +102,47 @@ export default function MenuEntryForm({ mode, menuId, parentId, onClose, onSaved
           <div className="flex-1 overflow-auto p-6 space-y-4">
             {err && <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{err}</div>}
 
-            {/* Is Root */}
-            <label className="flex items-center gap-2.5 cursor-pointer">
-              <input type="checkbox" checked={form.isRoot}
-                onChange={e => set('isRoot', e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" />
-              <span className="text-sm text-slate-700">Is Root ?</span>
-              <span className="text-xs text-slate-400">(top-level menu — parent becomes <code className="font-mono">*</code>)</span>
-            </label>
+            {/* ── Where this menu sits ── */}
+            <div className="rounded-xl border border-[#6a96f7]/30 bg-[#6a96f7]/[0.06] p-3 space-y-3">
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input type="checkbox" checked={form.isRoot}
+                  onChange={e => set('isRoot', e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" />
+                <span className="text-sm font-medium text-slate-700">Is Root ?</span>
+                <span className="text-xs text-slate-400">(top-level menu — parent becomes <code className="font-mono">*</code>)</span>
+              </label>
+
+              {form.isRoot ? (
+                <div className="flex items-center gap-2 text-sm text-slate-600">
+                  <FolderTree size={15} className="text-[#2a54c0] shrink-0" />
+                  <span>This will be a <b>main menu</b> at the top level.</span>
+                </div>
+              ) : (
+                <div>
+                  {/* Name first — confirm you're adding under the right menu
+                      before dealing with the ID. */}
+                  <p className="flex items-center gap-1.5 mb-1.5 text-xs">
+                    {parentName ? (
+                      <>
+                        <CornerDownRight size={12} className="text-[#2a54c0] shrink-0" />
+                        <span className="text-slate-500">Adding under</span>
+                        <b className="text-slate-700">{parentName}</b>
+                      </>
+                    ) : (form.menuParentId ?? '').trim() ? (
+                      <>
+                        <AlertTriangle size={12} className="text-amber-500 shrink-0" />
+                        <span className="text-amber-600">No menu found with this ID.</span>
+                      </>
+                    ) : (
+                      <span className="text-slate-400">Enter the parent menu’s ID, or tick “Is Root”.</span>
+                    )}
+                  </p>
+                  <label className={label}>Menu Parent Id *</label>
+                  <input className={field} value={form.menuParentId ?? ''} maxLength={10}
+                    onChange={e => set('menuParentId', e.target.value.toUpperCase())} placeholder="e.g. MSTRS" />
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -148,36 +189,14 @@ export default function MenuEntryForm({ mode, menuId, parentId, onClose, onSaved
             </div>
 
             <div>
-              <label className={label}>Action</label>
-              <input className={field} value={form.menuAction ?? ''} maxLength={60}
-                onChange={e => set('menuAction', e.target.value)} placeholder="e.g. PerfumeMonde.frmSalesManMaster" />
-            </div>
-
-            <div>
-              <label className={label}>Menu Parent Id {form.isRoot ? '' : '*'}</label>
-              <input className={field} value={form.isRoot ? '*' : (form.menuParentId ?? '')}
-                maxLength={10} disabled={form.isRoot}
-                onChange={e => set('menuParentId', e.target.value.toUpperCase())} placeholder="e.g. MSTRS" />
-            </div>
-
-            <div>
               <label className={label}>Menu Description</label>
               <input className={field} value={form.menuRemarks ?? ''} maxLength={250}
                 onChange={e => set('menuRemarks', e.target.value)} />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={label}>Help Text - 1</label>
-                <input className={field} value={form.menuHelpText1 ?? ''} maxLength={100}
-                  onChange={e => set('menuHelpText1', e.target.value)} />
-              </div>
-              <div>
-                <label className={label}>Help Text - 2</label>
-                <input className={field} value={form.menuHelpText2 ?? ''} maxLength={100}
-                  onChange={e => set('menuHelpText2', e.target.value)} />
-              </div>
-            </div>
+            {/* Action and Help Text 1/2 are intentionally not shown. Their values
+                stay in `form` (loaded from the server) and are sent back
+                unchanged, so editing a menu never wipes existing data. */}
           </div>
         )}
 

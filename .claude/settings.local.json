@@ -46,7 +46,8 @@
       "Read(//tmp/**)",
       "Bash(sed -i '1i using System.Collections.Generic;' P.cs)",
       "Bash(cd /tmp)",
-      "Bash(rm -rf fido2test)"
+      "Bash(rm -rf fido2test)",
+      "mcp__visualize__show_widget"
     ]
   }
 }

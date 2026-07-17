@@ -35,21 +35,23 @@ public class AuthService : IAuthService
         if (user.UserFrzFlag == "Y")
             throw new UnauthorizedAccessException("Account is frozen.");
 
-        // For legacy plain text or newly hashed passwords
-        // Ideally all are hashed. If it's a test environment or you want a backdoor plain text check for transition:
-        // if (user.UserPwdWeb != password && !BCrypt.Net.BCrypt.Verify(password, user.UserPwdWeb))
-        
-        // BCrypt Verification
+        // The web password hash lives in USER_TIDS_PWD. Users created before the
+        // move still have theirs in USER_PWD_WEB, so fall back to it — otherwise
+        // every existing user would be locked out.
+        var storedHash = !string.IsNullOrWhiteSpace(user.UserTidsPwd)
+            ? user.UserTidsPwd
+            : user.UserPwdWeb;
+
         bool isPasswordValid = false;
         try
         {
-            isPasswordValid = BCrypt.Net.BCrypt.Verify(password, user.UserPwdWeb);
+            isPasswordValid = BCrypt.Net.BCrypt.Verify(password, storedHash);
         }
         catch (Exception)
         {
-            // If the hash is not a valid BCrypt string, it throws. 
-            // Fallback to strict plain text check for legacy transition (Optional)
-            if (user.UserPwdWeb == password)
+            // Not a valid BCrypt string — fall back to a strict plain-text
+            // comparison for un-migrated legacy rows.
+            if (storedHash == password)
             {
                 isPasswordValid = true;
             }

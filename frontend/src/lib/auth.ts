@@ -2,9 +2,33 @@
 
 export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:5084';
 
+const REMEMBER_KEY = 'erp_remember_user';
+
 export function getToken(): string | null {
-  return localStorage.getItem('erp_token') ?? sessionStorage.getItem('erp_token');
+  const token = localStorage.getItem('erp_token') ?? sessionStorage.getItem('erp_token');
+  if (!token) return null;
+  // An expired token would otherwise keep the app "logged in" while every API
+  // call 401s. Treat it as signed out and clear it.
+  if (isTokenExpired(token)) { clearToken(); return null; }
+  return token;
 }
+
+export function clearToken(): void {
+  localStorage.removeItem('erp_token');
+  sessionStorage.removeItem('erp_token');
+}
+
+/** True once the JWT's `exp` has passed. */
+export function isTokenExpired(token: string): boolean {
+  const exp = decodeJwt(token).exp;
+  if (typeof exp !== 'number') return false;   // no exp claim — let the API decide
+  return Date.now() >= exp * 1000;
+}
+
+// ── "Remember me": persist the username so it's pre-filled next visit ──
+export const getRememberedUser = () => localStorage.getItem(REMEMBER_KEY);
+export const setRememberedUser = (userId: string) => localStorage.setItem(REMEMBER_KEY, userId);
+export const clearRememberedUser = () => localStorage.removeItem(REMEMBER_KEY);
 
 // Decode a JWT payload (no verification — just to read claims client-side).
 export function decodeJwt(token: string): Record<string, unknown> {

@@ -57,6 +57,8 @@ public class MenusController : ControllerBase
                 name = m.MenuScrName,
                 parentId = (m.MenuParentId == "*" ? null : m.MenuParentId),
                 level = Level(m),
+                // 'M' = container (can hold sub-menus); 'C' = form; 'R'/'N' are excluded above.
+                actionType = m.MenuActionType,
             });
         return Ok(menus);
     }

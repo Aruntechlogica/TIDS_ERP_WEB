@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { API_BASE } from '../lib/auth'
+import { API_BASE, getRememberedUser, setRememberedUser, clearRememberedUser } from '../lib/auth'
 import {
   signInWithBiometrics, isWebAuthnSupported,
   biometricUnavailableReason, friendlyWebAuthnError,
@@ -81,8 +81,16 @@ export default function App() {
   const [bioNote, setBioNote] = useState('')          // gentle, non-blocking guidance
   const bioSupported = isWebAuthnSupported()
 
+  // Pre-fill the remembered username and focus the password instead.
   useEffect(() => {
-    usernameRef.current?.focus()
+    const saved = getRememberedUser()
+    if (saved) {
+      setUsername(saved)
+      setRemember(true)
+      requestAnimationFrame(() => document.getElementById('password')?.focus())
+    } else {
+      usernameRef.current?.focus()
+    }
   }, [])
 
   const handleBiometric = async () => {
@@ -101,8 +109,13 @@ export default function App() {
     setBioBusy(true)
     try {
       const token = await signInWithBiometrics(username.trim())
-      if (remember) localStorage.setItem('erp_token', token)
-      else sessionStorage.setItem('erp_token', token)
+      if (remember) {
+        localStorage.setItem('erp_token', token)
+        setRememberedUser(username.trim())
+      } else {
+        sessionStorage.setItem('erp_token', token)
+        clearRememberedUser()
+      }
       setSuccess(true)
       setTimeout(() => navigate('/', { replace: true }), 800)
     } catch (e) {
@@ -137,8 +150,13 @@ export default function App() {
       if (res.ok) {
         const data = await res.json()
         const token: string = data.token ?? data.Token
-        if (remember) localStorage.setItem('erp_token', token)
-        else sessionStorage.setItem('erp_token', token)
+        if (remember) {
+          localStorage.setItem('erp_token', token)
+          setRememberedUser(username.trim())     // pre-fill it next time
+        } else {
+          sessionStorage.setItem('erp_token', token)
+          clearRememberedUser()
+        }
 
         // Everyone lands on the Dashboard; SuperAdmins get Users/Menus in the sidebar.
         setSuccess(true)

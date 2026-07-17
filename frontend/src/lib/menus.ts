@@ -1,7 +1,14 @@
 // API helpers for the Menu Management module.
 import { API_BASE, getToken } from './auth';
 
-export interface MenuNode { id: string; name: string; parentId: string | null; level: number }
+export interface MenuNode {
+  id: string;
+  name: string;
+  parentId: string | null;
+  level: number;
+  /** 'M' = container menu (can hold sub-menus), 'C' = form/screen. */
+  actionType: string | null;
+}
 export interface MenuGroup { id: string; name: string; count: number }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {

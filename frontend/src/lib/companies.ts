@@ -56,14 +56,52 @@ export function getActiveCompCode(): string | null {
   } catch { return null; }
 }
 
-/** A stable accent colour for a company: its own colour, or derived from its code. */
-export function companyColor(c: Company): string {
-  const raw = (c.color ?? '').trim();
-  if (/^#[0-9a-f]{6}$/i.test(raw)) return raw;
-  if (/^#[0-9a-f]{3}$/i.test(raw)) return raw;
-  // Deterministic fallback so each company still looks distinct.
-  const palette = ['#2a54c0', '#0891b2', '#7c3aed', '#c026d3', '#059669', '#ea580c', '#dc2626', '#0284c7'];
+// ── Colour helpers ────────────────────────────────────────────────
+const PALETTE = ['#2a54c0', '#0891b2', '#7c3aed', '#c026d3', '#059669', '#ea580c', '#dc2626', '#0284c7'];
+
+/** '#abc' → '#aabbcc'. Returns null when not a hex colour. */
+function normalizeHex(raw: string): string | null {
+  const s = raw.trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(s)) return ('#' + s.slice(1).split('').map(ch => ch + ch).join('')).toLowerCase();
+  return null;
+}
+
+const toRgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+const toHex = (rgb: number[]) => '#' + rgb.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+
+/** Perceived brightness, 0 (black) → 1 (white). */
+const luminance = ([r, g, b]: number[]) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+/** Deterministic colour from the company code — distinct and always readable. */
+function fallbackColor(compCode: string): string {
   let hash = 0;
-  for (const ch of c.compCode) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return palette[hash % palette.length];
+  for (const ch of compCode) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[hash % PALETTE.length];
+}
+
+/**
+ * A stable accent colour for a company.
+ *
+ * Uses COMP_BACKGND_COLOR when it's a usable hex value, but that column often
+ * holds very pale colours (they were background tints in the desktop app). We
+ * render white text on this colour, so anything too light is darkened until it
+ * is legible — keeping the company's hue rather than discarding it.
+ */
+export function companyColor(c: Company): string {
+  const hex = normalizeHex(c.color ?? '');
+  if (!hex) return fallbackColor(c.compCode);
+
+  let rgb = toRgb(hex);
+
+  // Near-white/grey carries no hue worth keeping — use a vivid fallback instead.
+  const [r, g, b] = rgb;
+  const isGreyish = Math.max(r, g, b) - Math.min(r, g, b) < 12;
+  if (luminance(rgb) > 0.9 || (isGreyish && luminance(rgb) > 0.6)) return fallbackColor(c.compCode);
+
+  // Darken until white text on it is comfortably readable.
+  let guard = 0;
+  while (luminance(rgb) > 0.55 && guard++ < 20) rgb = rgb.map(v => v * 0.85) as [number, number, number];
+
+  return toHex(rgb);
 }

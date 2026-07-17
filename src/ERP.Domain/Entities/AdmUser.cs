@@ -32,6 +32,11 @@ public class AdmUser
     public string? UserPriceList { get; set; }
     public string? UserPosAdm { get; set; }
     public decimal? UserRowVer { get; set; }
+    /// <summary>Legacy web password hash (USER_PWD_WEB). Read-only fallback —
+    /// new hashes are written to <see cref="UserTidsPwd"/>.</summary>
     public string? UserPwdWeb { get; set; }
+
+    /// <summary>Current web password hash (USER_TIDS_PWD, BCrypt).</summary>
+    public string? UserTidsPwd { get; set; }
     public string? UserIsSuperAdmin { get; set; }
 }

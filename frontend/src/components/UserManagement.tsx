@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Users, UserPlus, Search, Loader2, RefreshCw, Pencil, X, Building2, MapPin,
-  ShieldCheck, Lock, Check, Plus, Layers,
+  ShieldCheck, Lock, Check, Plus, Layers, AlertTriangle,
 } from 'lucide-react';
 import {
   fetchGroups, fetchUsersByGroup, fetchCompanyOptions, fetchDivisions, fetchLocations, fetchUser, createUser, updateUser,
@@ -40,7 +40,8 @@ export default function UserManagement() {
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
 
   useEffect(() => {
-    fetchGroups().then(g => { setGroups(g); if (g.length) setGroupId(g[0].id); }).catch(e => setError(e.message));
+    // No group is pre-selected — the user picks one deliberately.
+    fetchGroups().then(setGroups).catch(e => setError(e.message));
     fetchCompanyOptions().then(setCompanyOpts).catch(() => {});
   }, []);
 
@@ -139,6 +140,12 @@ export default function UserManagement() {
           <div className="flex-1 overflow-auto">
             {loadingUsers ? (
               <div className="flex items-center justify-center py-16 text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
+            ) : !groupId ? (
+              <div className="flex flex-col items-center justify-center py-16 gap-2 text-center px-6">
+                <Layers size={28} className="text-slate-300" />
+                <p className="text-sm font-medium text-slate-600">No user group selected</p>
+                <p className="text-sm text-slate-400">Choose a group to see and manage its users.</p>
+              </div>
             ) : filtered.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 gap-2 text-center">
                 <Users size={28} className="text-slate-300" />
@@ -203,11 +210,12 @@ export default function UserManagement() {
           onClose={() => setEdit(null)}
           onSaved={(msg) => { setEdit(null); flash('ok', msg); loadUsers(); }}
           onError={(msg) => flash('err', msg)}
+          onRefresh={loadUsers}
         />
       )}
 
       {toast && (
-        <div className={`fixed bottom-6 right-6 px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>
+        <div className={`fixed bottom-6 right-6 z-[100] px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>
           {toast.msg}
         </div>
       )}
@@ -217,7 +225,7 @@ export default function UserManagement() {
 
 // ───────────────────────── Create / Edit modal ─────────────────────────
 function UserFormModal({
-  target, groups, defaultGroupId, companyOpts, onClose, onSaved, onError,
+  target, groups, defaultGroupId, companyOpts, onClose, onSaved, onError, onRefresh,
 }: {
   target: Exclude<EditTarget, null>;
   groups: Group[];
@@ -226,8 +234,19 @@ function UserFormModal({
   onClose: () => void;
   onSaved: (msg: string) => void;
   onError: (msg: string) => void;
+  /** Refresh the list without closing (used right after a create). */
+  onRefresh?: () => void;
 }) {
-  const isEdit = target.mode === 'edit';
+  // Company/Division and Locations attach to an existing USER_ID, so they can
+  // only be assigned once the user has actually been created. After a
+  // successful create the modal switches into edit mode and unlocks them.
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [justCreated, setJustCreated] = useState(false);
+  // Errors belong in the dialog — a toast behind the overlay can't be read.
+  const [err, setErr] = useState('');
+  // Per-field messages so the offending input is marked, not just the summary.
+  const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
+  const isEdit = target.mode === 'edit' || createdId !== null;
   const [form, setForm] = useState<SaveUser>(emptyForm(defaultGroupId));
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
@@ -268,7 +287,11 @@ function UserFormModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form.companies]);
 
-  const set = <K extends keyof SaveUser>(k: K, v: SaveUser[K]) => setForm(f => ({ ...f, [k]: v }));
+  const set = <K extends keyof SaveUser>(k: K, v: SaveUser[K]) => {
+    setForm(f => ({ ...f, [k]: v }));
+    // Clear the red mark as soon as the user starts fixing that field.
+    setFieldErr(prev => (prev[k as string] ? { ...prev, [k as string]: '' } : prev));
+  };
   const toggleCompany = (code: string) =>
     setForm(f => f.companies.includes(code)
       ? { ...f, companies: f.companies.filter(c => c !== code), divisions: f.divisions.filter(d => d.compCode !== code) }
@@ -296,18 +319,44 @@ function UserFormModal({
   const submit = async () => {
     // Required fields all live on the Details tab — jump back there so the user
     // can see the field the error refers to.
-    const invalid =
-      (!form.userId.trim() && 'User ID is required.') ||
-      (!form.userDesc.trim() && 'User name is required.') ||
-      (!isEdit && !form.password && 'Password is required for a new user.');
-    if (invalid) { setTab('details'); return onError(invalid); }
+    // Mirrors the ADM_USER column limits, so the user is told before the server
+    // rejects it. The backend re-validates — this is convenience, not the gate.
+    const fe: Record<string, string> = {};
+    if (!form.userId.trim()) fe.userId = 'User ID is required.';
+    else if (form.userId.trim().length > 10) fe.userId = 'Maximum 10 characters.';
+
+    if (!form.userDesc.trim()) fe.userDesc = 'User name is required.';
+    else if (form.userDesc.trim().length > 30) fe.userDesc = 'Maximum 30 characters.';
+
+    if (!form.groupId) fe.groupId = 'User group is required.';
+
+    if (!isEdit && !form.password) fe.password = 'Password is required.';
+    else if (form.password && form.password.length > 50) fe.password = 'Maximum 50 characters.';
+
+    setFieldErr(fe);
+    if (Object.keys(fe).length > 0) {
+      setTab('details');                          // every required field lives here
+      setErr('');                                 // the red fields say it themselves
+      onError(Object.values(fe)[0]);              // surfaced outside the dialog
+      return;
+    }
 
     setSaving(true);
+    setErr('');
     try {
-      const r = isEdit ? await updateUser(form.userId, form) : await createUser(form);
-      onSaved(r.message);
+      if (isEdit) {
+        const r = await updateUser(form.userId, form);
+        onSaved(r.message);                 // done — close
+      } else {
+        await createUser(form);
+        // Stay open: unlock the assignment tabs and move the user straight on.
+        setCreatedId(form.userId);
+        setJustCreated(true);
+        setTab('companies');
+        onRefresh?.();                      // refresh the list behind the modal
+      }
     } catch (e) {
-      onError((e as Error).message);
+      setErr((e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -316,10 +365,24 @@ function UserFormModal({
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all';
   const label = 'text-xs font-medium text-slate-500 mb-1 block';
 
+  /** Red border for a field that failed validation. */
+  const fieldCls = (key: string) =>
+    fieldErr[key]
+      ? `${field} border-red-400 bg-red-50/40 focus:border-red-500 focus:ring-red-500/10`
+      : field;
+
+  /** Inline message under a field. */
+  const FieldError = ({ name }: { name: string }) =>
+    fieldErr[name]
+      ? <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600">
+          <AlertTriangle size={11} />{fieldErr[name]}
+        </span>
+      : null;
+
   const TABS = [
-    { key: 'details'   as const, label: 'User Details',        icon: <Users size={14} />,     count: null },
-    { key: 'companies' as const, label: 'Company & Division',  icon: <Building2 size={14} />, count: form.companies.length },
-    { key: 'locations' as const, label: 'Locations',           icon: <MapPin size={14} />,    count: form.locations.length },
+    { key: 'details'   as const, label: 'User Details',        icon: <Users size={14} />,     count: null,                   locked: false },
+    { key: 'companies' as const, label: 'Company & Division',  icon: <Building2 size={14} />, count: form.companies.length,  locked: !isEdit },
+    { key: 'locations' as const, label: 'Locations',           icon: <MapPin size={14} />,    count: form.locations.length,  locked: !isEdit },
   ];
 
   return (
@@ -343,19 +406,25 @@ function UserFormModal({
                 <button
                   key={t.key}
                   type="button"
-                  onClick={() => setTab(t.key)}
+                  disabled={t.locked}
+                  onClick={() => !t.locked && setTab(t.key)}
+                  title={t.locked ? 'Create the user first — these are assigned to an existing user.' : undefined}
                   className={`relative flex items-center gap-2 px-4 py-2.5 text-sm rounded-t-lg transition-all ${
-                    active ? 'bg-white text-[#2a54c0] font-medium shadow-[0_-1px_0_0_#e2e8f0_inset]' : 'text-slate-500 hover:text-slate-700 hover:bg-white/60'
+                    t.locked ? 'text-slate-300 cursor-not-allowed'
+                      : active ? 'bg-white text-[#2a54c0] font-medium shadow-[0_-1px_0_0_#e2e8f0_inset]'
+                      : 'text-slate-500 hover:text-slate-700 hover:bg-white/60'
                   }`}
                 >
-                  <span className={active ? 'text-[#2a54c0]' : 'text-slate-400'}>{t.icon}</span>
+                  <span className={t.locked ? 'text-slate-300' : active ? 'text-[#2a54c0]' : 'text-slate-400'}>
+                    {t.locked ? <Lock size={13} /> : t.icon}
+                  </span>
                   {t.label}
-                  {t.count !== null && t.count > 0 && (
+                  {!t.locked && t.count !== null && t.count > 0 && (
                     <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${active ? 'bg-[#6a96f7]/15 text-[#2a54c0]' : 'bg-slate-200 text-slate-500'}`}>
                       {t.count}
                     </span>
                   )}
-                  {active && <span className="absolute left-0 right-0 -bottom-px h-0.5" style={{ background: GRADIENT }} />}
+                  {active && !t.locked && <span className="absolute left-0 right-0 -bottom-px h-0.5" style={{ background: GRADIENT }} />}
                 </button>
               );
             })}
@@ -367,29 +436,54 @@ function UserFormModal({
         ) : (
           // Fixed height so the modal doesn't resize when switching tabs.
           <div className="h-[440px] max-h-[calc(90vh-215px)] overflow-auto p-6">
+            {err && (
+              <div className="flex items-start gap-2.5 mb-4 px-3 py-2.5 rounded-lg bg-red-50 border border-red-200">
+                <AlertTriangle size={15} className="mt-0.5 shrink-0 text-red-600" />
+                <p className="text-sm text-red-700 flex-1">{err}</p>
+                <button onClick={() => setErr('')} className="shrink-0 text-red-400 hover:text-red-600">
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            {/* Confirms the create landed, and says what to do next. */}
+            {justCreated && (
+              <div className="flex items-start gap-2.5 mb-4 px-3 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                <Check size={15} className="mt-0.5 shrink-0 text-emerald-600" />
+                <p className="text-sm text-emerald-800">
+                  User <b>{createdId}</b> created. Now assign their companies, divisions and locations.
+                </p>
+              </div>
+            )}
+
             {/* Tab 1 · User Details */}
             <section className={tab === 'details' ? '' : 'hidden'}>
               <SectionTitle icon={<Users size={14} />} title="User Details" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className={label}>User ID *</label>
-                  <input className={field} value={form.userId} disabled={isEdit} maxLength={10}
+                  <input className={fieldCls('userId')} value={form.userId} disabled={isEdit} maxLength={10}
                     onChange={e => set('userId', e.target.value.toUpperCase())} placeholder="e.g. JSMITH" />
+                  <FieldError name="userId" />
                 </div>
                 <div>
                   <label className={label}>User Name *</label>
-                  <input className={field} value={form.userDesc} maxLength={30}
+                  <input className={fieldCls('userDesc')} value={form.userDesc} maxLength={30}
                     onChange={e => set('userDesc', e.target.value)} placeholder="Full name" />
+                  <FieldError name="userDesc" />
                 </div>
                 <div>
                   <label className={label}>User Group *</label>
-                  <SearchableSelect
-                    value={form.groupId}
-                    onChange={v => set('groupId', v)}
-                    options={groups.map(g => ({ value: g.id, label: g.name, hint: g.id }))}
-                    placeholder="Select group…"
-                    emptyText="No groups"
-                  />
+                  <div className={fieldErr.groupId ? 'rounded-lg ring-2 ring-red-400' : ''}>
+                    <SearchableSelect
+                      value={form.groupId}
+                      onChange={v => set('groupId', v)}
+                      options={groups.map(g => ({ value: g.id, label: g.name, hint: g.id }))}
+                      placeholder="Select group…"
+                      emptyText="No groups"
+                    />
+                  </div>
+                  <FieldError name="groupId" />
                 </div>
                 <div>
                   <label className={label}>Email</label>
@@ -428,8 +522,9 @@ function UserFormModal({
                 </div>
                 <div>
                   <label className={label}><Lock size={11} className="inline mr-1" />{isEdit ? 'New Password' : 'Password *'}</label>
-                  <input className={field} type="password" value={form.password}
+                  <input className={fieldCls('password')} type="password" value={form.password} maxLength={50}
                     onChange={e => set('password', e.target.value)} placeholder={isEdit ? 'Leave blank to keep' : 'Set password'} />
+                  <FieldError name="password" />
                 </div>
               </div>
 
@@ -553,7 +648,9 @@ function UserFormModal({
 
         {/* Footer */}
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
-          <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">Cancel</button>
+          <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">
+            {justCreated ? 'Done' : 'Cancel'}
+          </button>
           <button onClick={submit} disabled={saving}
             className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
             {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}

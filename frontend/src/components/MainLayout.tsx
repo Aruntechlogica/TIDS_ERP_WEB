@@ -1,7 +1,7 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, Star, X, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
-import { fetchMyMenus, isSuperAdmin, getUserId, type MenuItem } from '../lib/auth';
+import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from '../lib/auth';
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
 import { routeForMenu } from '../lib/menuRoutes';
 import MenuSearch from './MenuSearch';
@@ -53,8 +53,9 @@ export default function MainLayout() {
   const initials = userId.slice(0, 2).toUpperCase();
 
   const handleLogout = () => {
-    localStorage.removeItem('erp_token');
-    sessionStorage.removeItem('erp_token');
+    // Only the token goes — the remembered username survives, which is the
+    // whole point of "Remember me".
+    clearToken();
     navigate('/login', { replace: true });
   };
 
@@ -342,21 +343,23 @@ export default function MainLayout() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="flex justify-between items-center px-6 h-16 border-b border-slate-200/70 bg-white/90 backdrop-blur-sm shrink-0">
-          {/* Search grows to fill the header instead of leaving dead space. */}
-          <div className="flex items-center gap-3 flex-1 min-w-0 mr-3">
-            <div className="flex-1 min-w-0">
-              <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} />
-            </div>
+        {/* Search (fixed) · company (fills the gap) · actions (fixed). */}
+        <header className="grid grid-cols-[380px_1fr_auto] items-center gap-4 px-6 h-16 border-b border-slate-200/70 bg-white/90 backdrop-blur-sm shrink-0">
+          <div className="min-w-0">
+            <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} />
+          </div>
+
+          {/* Active company — switching re-issues the token and reloads menus. */}
+          <div className="min-w-0">
+            <CompanySwitcher onSwitched={loadMenus} />
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 justify-self-end">
             {/* Natural-language questions over live data, answered on-premises. */}
             <AskErp />
-          </div>
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <span className="hidden sm:block w-px h-8 bg-slate-200" />
             {/* Items awaiting this user's approval. */}
             <ApprovalsBell />
-            <span className="hidden sm:block w-px h-8 bg-slate-200" />
-            {/* Active company — switching re-issues the token and reloads menus. */}
-            <CompanySwitcher onSwitched={loadMenus} />
             <span className="hidden sm:block w-px h-8 bg-slate-200" />
             {/* Profile — opens the sign-in methods (face / fingerprint) dialog. */}
             <button type="button" title="My profile & sign-in methods"
