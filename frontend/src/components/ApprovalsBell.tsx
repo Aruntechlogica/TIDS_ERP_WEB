@@ -5,6 +5,11 @@ import { fetchInbox } from '../lib/approvals';
 
 const ACCENT = '#2a54c0';
 
+// The Approval Center's live store isn't provisioned on every environment yet
+// (see ApprovalsController). Until that's sorted, don't poll — a failed fetch
+// still logs a CORS/network error to the console even when caught in JS.
+const APPROVALS_ENABLED = false;
+
 /**
  * Live count of items awaiting the user's approval.
  * Refreshes on navigation and on a slow poll, so the badge stays honest
@@ -16,6 +21,7 @@ export default function ApprovalsBell() {
   const location = useLocation();
 
   const load = useCallback(() => {
+    if (!APPROVALS_ENABLED) return;
     fetchInbox()
       .then(list => setCount(list.length))
       .catch(() => setCount(0));   // stay silent — the bell is ambient, not critical
@@ -26,6 +32,7 @@ export default function ApprovalsBell() {
 
   // Slow background poll.
   useEffect(() => {
+    if (!APPROVALS_ENABLED) return;
     const id = setInterval(load, 60_000);
     return () => clearInterval(id);
   }, [load]);

@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection;
 using ERP.Application.Common.Interfaces;
 using ERP.Identity;
 using ERP.Persistence.Services;
-using ERP.Persistence.MultiTenancy;
 
 namespace ERP.Persistence;
 
@@ -16,20 +15,17 @@ public static class DependencyInjection
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection");
 
-        // Multi-tenancy switch: VPD/RLS mode when enabled, plain DB when not.
-        var tenancyOptions = new MultiTenancyOptions();
-        configuration.GetSection(MultiTenancyOptions.SectionName).Bind(tenancyOptions);
-        services.AddSingleton(tenancyOptions);
-        services.AddScoped<TenantConnectionInterceptor>();
-
-        services.AddDbContext<ERPDbContext>((sp, options) =>
+        services.AddDbContext<ERPDbContext>(options =>
             options.UseOracle(
                 connectionString,
-                b => b.MigrationsAssembly(typeof(ERPDbContext).Assembly.FullName))
-                   .AddInterceptors(sp.GetRequiredService<TenantConnectionInterceptor>()));
+                b => b.MigrationsAssembly(typeof(ERPDbContext).Assembly.FullName)));
 
         // Bind IApplicationDbContext interface to ERPDbContext
         services.AddScoped<IApplicationDbContext>(provider => provider.GetRequiredService<ERPDbContext>());
+
+        // Dapper for raw SQL — runs on the EF connection so it shares the same
+        // connection and any open transaction.
+        services.AddScoped<ISqlQuery, DapperSqlQuery>();
 
         // Wire ASP.NET Identity EF Core stores to our DbContext (avoids circular reference from ERP.Identity)
         services.AddIdentityCore<ApplicationUser>(options =>
