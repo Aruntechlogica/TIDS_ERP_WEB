@@ -115,7 +115,7 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
         {!collapsed && (
           <span className="min-w-0 flex-1 text-left leading-tight">
             <span className="block text-[13px] font-medium text-slate-800 truncate">
-              {activeCompany?.shortName || activeCompany?.name || 'Select company'}
+              {activeCompany?.name || 'Select company'}
             </span>
             <span className="block text-[10px] font-mono" style={{ color: accent }}>
               {activeCompany?.compCode}
@@ -192,10 +192,14 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-sm font-semibold text-slate-800 truncate">{c.shortName || c.name}</span>
+                              <span className="text-sm font-semibold text-slate-800 truncate">{c.name}</span>
                               {isActive && <Check size={14} style={{ color: col }} className="shrink-0" />}
                             </div>
-                            <p className="text-xs text-slate-500 truncate">{c.name}</p>
+                            {/* Short name is the secondary line; hidden when it
+                                would just repeat the full name above. */}
+                            {c.shortName && c.shortName !== c.name && (
+                              <p className="text-xs text-slate-500 truncate">{c.shortName}</p>
+                            )}
                             {c.nameAr && <p className="text-xs text-slate-400 truncate" dir="rtl">{c.nameAr}</p>}
 
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
