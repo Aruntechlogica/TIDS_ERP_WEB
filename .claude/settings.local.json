@@ -49,7 +49,9 @@
       "Bash(rm -rf fido2test)",
       "mcp__visualize__show_widget",
       "Bash(git check-ignore *)",
-      "Bash(echo \"EXIT:$?\")"
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(echo \"exit:$?\")",
+      "Bash(git add *)"
     ]
   }
 }
