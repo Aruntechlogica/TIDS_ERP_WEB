@@ -144,13 +144,17 @@ export default function SearchableSelect({
                     key={o.value}
                     type="button"
                     data-idx={i}
+                    title={o.hint ? `${o.label} · ${o.hint}` : o.label}
                     onMouseEnter={() => setCursor(i)}
                     onClick={() => pick(o)}
                     className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors ${
                       active ? 'bg-[#6a96f7]/10' : ''
                     }`}
                   >
-                    <span className={`min-w-0 flex-1 truncate ${isSel ? 'font-medium text-slate-800' : 'text-slate-600'}`}>
+                    {/* Wraps rather than truncates: the trigger is often narrow
+                        (side-by-side fields), but the open list can afford the
+                        extra line, and a clipped code is unreadable. */}
+                    <span className={`min-w-0 flex-1 break-words ${isSel ? 'font-medium text-slate-800' : 'text-slate-600'}`}>
                       {o.label}
                       {o.hint && <span className="text-slate-400"> · {o.hint}</span>}
                     </span>

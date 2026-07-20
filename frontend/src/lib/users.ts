@@ -41,6 +41,14 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const fetchGroups = () => api<Group[]>('/api/users/groups');
+export const createGroup = (g: { id: string; name: string }) =>
+  api<Group>('/api/users/groups', { method: 'POST', body: JSON.stringify(g) });
+// The GROUP_ID is the key, so only the name can change.
+export const updateGroup = (groupId: string, name: string) =>
+  api<Group>(`/api/users/groups/${encodeURIComponent(groupId)}`, {
+    method: 'PUT', body: JSON.stringify({ id: groupId, name }),
+  });
+
 export const fetchUsersByGroup = (groupId: string) => api<UserRow[]>(`/api/users/groups/${encodeURIComponent(groupId)}/users`);
 export const fetchCompanyOptions = () => api<CompanyOpt[]>('/api/users/companies');
 export const fetchDivisions = (compCode: string) => api<{ code: string; name: string }[]>(`/api/users/companies/${encodeURIComponent(compCode)}/divisions`);

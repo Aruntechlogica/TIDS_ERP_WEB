@@ -224,6 +224,16 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.MenuRemarks).HasColumnName("MENU_REMARKS");
             entity.Property(e => e.MenuWebAction).HasColumnName("MENU_WEB_ACTION");
             entity.Property(e => e.MenuFrzFlag).HasColumnName("MENU_FRZ_FLAG");
+            // Transaction linkage for Form menus. These columns do not exist yet —
+            // run db/ADM_MENU_TXN_COLUMNS.sql, then swap Ignore() for the mapping
+            // below to switch the feature on. Mapping them before the DDL runs makes
+            // EF emit them in every ADM_MENU SELECT, breaking all menu reads (ORA-00904).
+            entity.Ignore(e => e.MenuTxnModule);
+            entity.Ignore(e => e.MenuTxnType);
+            entity.Ignore(e => e.MenuTxnCode);
+            // entity.Property(e => e.MenuTxnModule).HasColumnName("MENU_TXN_MODULE").HasMaxLength(1);
+            // entity.Property(e => e.MenuTxnType).HasColumnName("MENU_TXN_TYPE").HasMaxLength(10);
+            // entity.Property(e => e.MenuTxnCode).HasColumnName("MENU_TXN_CODE").HasMaxLength(3);
             entity.Property(e => e.MenuCrUid).HasColumnName("MENU_CR_UID");
             entity.Property(e => e.MenuCrDt).HasColumnName("MENU_CR_DT");
             entity.Property(e => e.MenuUpdUid).HasColumnName("MENU_UPD_UID");

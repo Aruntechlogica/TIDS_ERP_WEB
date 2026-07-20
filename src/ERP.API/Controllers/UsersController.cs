@@ -37,6 +37,50 @@ public class UsersController : ControllerBase
         return Ok(groups);
     }
 
+    // ── Create a user group ─────────────────────────────────────
+    [HttpPost("groups")]
+    public async Task<IActionResult> CreateGroup([FromBody] GroupDto dto)
+    {
+        var error = ValidateGroup(dto, isNew: true);
+        if (error != null) return BadRequest(error);
+
+        var id = dto.Id.Trim().ToUpperInvariant();
+
+        // Avoid AnyAsync — Oracle renders its boolean result as a bare FALSE
+        // literal (ORA-00904). Null-check a fetched id instead.
+        var existing = await _context.AdmGroups
+            .Where(g => g.GroupId == id).Select(g => g.GroupId).FirstOrDefaultAsync();
+        if (existing != null) return Conflict($"A group with ID '{id}' already exists.");
+
+        _context.AdmGroups.Add(new AdmGroup { GroupId = id, GroupName = dto.Name.Trim() });
+        await _context.SaveChangesAsync(default);
+        return Ok(new { id, name = dto.Name.Trim() });
+    }
+
+    // ── Rename a user group. The GROUP_ID is the key and never changes. ──
+    [HttpPut("groups/{groupId}")]
+    public async Task<IActionResult> UpdateGroup(string groupId, [FromBody] GroupDto dto)
+    {
+        var error = ValidateGroup(dto, isNew: false);
+        if (error != null) return BadRequest(error);
+
+        var group = await _context.AdmGroups.FirstOrDefaultAsync(g => g.GroupId == groupId);
+        if (group is null) return NotFound();
+
+        group.GroupName = dto.Name.Trim();
+        await _context.SaveChangesAsync(default);
+        return Ok(new { id = group.GroupId, name = group.GroupName });
+    }
+
+    private static string? ValidateGroup(GroupDto dto, bool isNew)
+    {
+        if (isNew && string.IsNullOrWhiteSpace(dto.Id)) return "Group ID is required.";
+        if (isNew && dto.Id.Trim().Length > 5) return "Group ID cannot exceed 5 characters.";
+        if (string.IsNullOrWhiteSpace(dto.Name)) return "Group name is required.";
+        if (dto.Name.Trim().Length > 30) return "Group name cannot exceed 30 characters.";
+        return null;
+    }
+
     // ── Users within a group ────────────────────────────────────
     [HttpGet("groups/{groupId}/users")]
     public async Task<IActionResult> GetUsersByGroup(string groupId)
@@ -334,4 +378,11 @@ public class DivisionDto
 {
     public string CompCode { get; set; } = string.Empty;
     public string DivnCode { get; set; } = string.Empty;
+}
+
+/// <summary>A user group (ADM_GROUP). Id is the key and is set only on create.</summary>
+public class GroupDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
 }

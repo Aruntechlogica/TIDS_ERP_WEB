@@ -21,6 +21,12 @@ public class AdmMenu
     public string? MenuWebAction { get; set; }
     public string? MenuFrzFlag { get; set; }
 
+    // ── Transaction linkage (Form menus only; see db/ADM_MENU_TXN_COLUMNS.sql) ──
+    /// <summary>'F' = Finance, 'O' = Operation. Null for non-Form menus.</summary>
+    public string? MenuTxnModule { get; set; }
+    public string? MenuTxnType { get; set; }
+    public string? MenuTxnCode { get; set; }
+
     // ── Audit ──
     public string? MenuCrUid { get; set; }
     public DateTime? MenuCrDt { get; set; }

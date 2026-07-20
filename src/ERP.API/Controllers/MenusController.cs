@@ -23,11 +23,13 @@ public class MenusController : ControllerBase
 {
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserService _currentUser;
+    private readonly ISqlQuery _sql;
 
-    public MenusController(IApplicationDbContext context, ICurrentUserService currentUser)
+    public MenusController(IApplicationDbContext context, ICurrentUserService currentUser, ISqlQuery sql)
     {
         _context = context;
         _currentUser = currentUser;
+        _sql = sql;
     }
 
     // ── Full menu catalogue as a flat list (main + sub, with level) ─────
@@ -64,9 +66,12 @@ public class MenusController : ControllerBase
     }
 
     // ── Create a new menu (ADM_MENU). SuperAdmin only. ──────────────────
+    // Superseded by the Menu Entry POST below, which takes the full MenuEntryDto.
+    // Kept on its own route for any caller still posting the older shape — sharing
+    // the bare [HttpPost] with that action made every create 500 (AmbiguousMatchException).
     [Authorize(Policy = "SuperAdmin")]
-    [HttpPost]
-    public async Task<IActionResult> CreateMenu([FromBody] CreateMenuRequest req)
+    [HttpPost("quick")]
+    public async Task<IActionResult> CreateMenuQuick([FromBody] CreateMenuRequest req)
     {
         if (string.IsNullOrWhiteSpace(req.MenuId)) return BadRequest("Menu ID is required.");
         if (string.IsNullOrWhiteSpace(req.MenuScrName)) return BadRequest("Screen name is required.");
@@ -149,11 +154,14 @@ public class MenusController : ControllerBase
             MenuWebAction = dto.MenuWebAction,
             MenuWebAcess = dto.MenuWebAcess ?? "N",
             MenuBigYn = "N",
+            // (transaction fields applied below — they depend on the action type)
             MenuOthersYn = "N",
             MenuFrzFlag = "N",
             MenuCrUid = _currentUser.UserId ?? "SYSTEM",
             MenuCrDt = DateTime.Now,
         };
+
+        ApplyTxn(menu, dto);
 
         _context.AdmMenus.Add(menu);
         await _context.SaveChangesAsync(default);
@@ -189,6 +197,7 @@ public class MenusController : ControllerBase
         menu.MenuHelpText2 = dto.MenuHelpText2;
         menu.MenuWebAction = dto.MenuWebAction;
         if (dto.MenuWebAcess != null) menu.MenuWebAcess = dto.MenuWebAcess;
+        ApplyTxn(menu, dto);
         menu.MenuUpdUid = _currentUser.UserId ?? "SYSTEM";
         menu.MenuUpdDt = DateTime.Now;
 
@@ -200,6 +209,21 @@ public class MenusController : ControllerBase
     private static string ResolveParentId(MenuEntryDto dto) =>
         dto.IsRoot ? "*" : (dto.MenuParentId ?? "").Trim().ToUpperInvariant();
 
+    /// <summary>
+    /// Transaction linkage only means something for a Form ('C') menu. Changing a
+    /// menu to any other action type clears the stale values rather than leaving
+    /// them orphaned on the row.
+    /// </summary>
+    private static void ApplyTxn(AdmMenu menu, MenuEntryDto dto)
+    {
+        var isForm = dto.MenuActionType == "C";
+        menu.MenuTxnModule = isForm ? NormalizeModule(dto.MenuTxnModule) : null;
+        menu.MenuTxnType = isForm ? Blank(dto.MenuTxnType) : null;
+        menu.MenuTxnCode = isForm ? Blank(dto.MenuTxnCode) : null;
+
+        static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    }
+
     private static string? Validate(MenuEntryDto dto, bool isNew)
     {
         if (isNew && string.IsNullOrWhiteSpace(dto.MenuId)) return "Menu ID is required.";
@@ -210,6 +234,16 @@ public class MenusController : ControllerBase
         if (!new[] { "M", "C", "R", "N" }.Contains(dto.MenuActionType)) return "Invalid Action Type.";
         if (!dto.IsRoot && string.IsNullOrWhiteSpace(dto.MenuParentId))
             return "Menu Parent Id is required (or tick Is Root).";
+        // Transaction linkage is optional, but must be internally consistent when used.
+        if (dto.MenuActionType == "C" && !string.IsNullOrWhiteSpace(dto.MenuTxnModule))
+        {
+            if (NormalizeModule(dto.MenuTxnModule) == null)
+                return "Module must be Finance or Operation.";
+            if (string.IsNullOrWhiteSpace(dto.MenuTxnType))
+                return "Transaction Type is required when a module is selected.";
+        }
+        else if (dto.MenuActionType == "C" && !string.IsNullOrWhiteSpace(dto.MenuTxnType))
+            return "Select a module (Finance or Operation) for the transaction type.";
         return null;
     }
 
@@ -227,7 +261,50 @@ public class MenusController : ControllerBase
         MenuHelpText2 = m.MenuHelpText2,
         MenuWebAction = m.MenuWebAction,
         MenuWebAcess = m.MenuWebAcess,
+        MenuTxnModule = m.MenuTxnModule,
+        MenuTxnType = m.MenuTxnType,
+        MenuTxnCode = m.MenuTxnCode,
     };
+
+    // ── Transaction lookups for the Menu Entry form ─────────────────────
+    // Two parallel legacy hierarchies, selected by module:
+    //   O(peration) → OM_TXN_TYPE  → OM_TXN
+    //   F(inance)   → FM_TRANS_TYPE → FM_TRANSACTION (only rows mapped to an
+    //                 operation txn, i.e. TRAN_OP_TXN_CODE IS NOT NULL)
+    [HttpGet("txn-types/{module}")]
+    public async Task<IActionResult> GetTxnTypes(string module)
+    {
+        var m = NormalizeModule(module);
+        if (m == null) return BadRequest("Module must be 'F' (Finance) or 'O' (Operation).");
+
+        var sql = m == "O"
+            ? "SELECT TT_CODE AS Code, TT_DESC AS Name FROM OM_TXN_TYPE ORDER BY TT_DESC"
+            : "SELECT FTT_CODE AS Code, FTT_NAME AS Name FROM FM_TRANS_TYPE ORDER BY FTT_NAME";
+        return Ok(await _sql.QueryAsync<TxnLookupDto>(sql));
+    }
+
+    [HttpGet("txn-codes/{module}/{txnType}")]
+    public async Task<IActionResult> GetTxnCodes(string module, string txnType)
+    {
+        var m = NormalizeModule(module);
+        if (m == null) return BadRequest("Module must be 'F' (Finance) or 'O' (Operation).");
+
+        var sql = m == "O"
+            ? "SELECT TXN_CODE AS Code, TXN_NAME AS Name FROM OM_TXN WHERE TXN_TYPE = :TxnType ORDER BY TXN_NAME"
+            // Finance codes exclude anything that already exists as an Operation
+            // txn — those belong to the Operation module and would be duplicates.
+            // The IS NOT NULL guard matters: OM_TXN.TXN_CODE is nullable, and a
+            // single NULL in a NOT IN subquery makes the whole predicate return
+            // no rows at all.
+            : @"SELECT TRAN_CODE AS Code, TRAN_NAME AS Name FROM FM_TRANSACTION
+                WHERE TRAN_TYPE = :TxnType
+                  AND TRAN_CODE NOT IN (SELECT TXN_CODE FROM OM_TXN WHERE TXN_CODE IS NOT NULL)
+                ORDER BY TRAN_NAME";
+        return Ok(await _sql.QueryAsync<TxnLookupDto>(sql, new { TxnType = txnType }));
+    }
+
+    private static string? NormalizeModule(string? module) =>
+        module?.Trim().ToUpperInvariant() switch { "F" => "F", "O" => "O", _ => null };
 
     // ── Menu groups (master), with assigned-menu count ──────────────────
     [HttpGet("groups")]
@@ -387,6 +464,18 @@ public class MenuEntryDto
     public string? MenuHelpText2 { get; set; }
     public string? MenuWebAction { get; set; }
     public string? MenuWebAcess { get; set; }
+
+    // Form menus only — 'F' Finance / 'O' Operation, plus the chosen type and code.
+    public string? MenuTxnModule { get; set; }
+    public string? MenuTxnType { get; set; }
+    public string? MenuTxnCode { get; set; }
+}
+
+/// <summary>A transaction type or code option for the Menu Entry dropdowns.</summary>
+public class TxnLookupDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
 }
 
 public class CreateMenuRequest

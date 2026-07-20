@@ -37,6 +37,9 @@ export default function MenuManagement() {
   const [groups, setGroups] = useState<MenuGroup[]>([]);
   const [groupId, setGroupId] = useState('');
   const [mainId, setMainId] = useState('');            // focused main menu ('' = all)
+  // Collapsed by default: the full tree is hundreds of rows. Only the ids in
+  // here are open, so a fresh load shows just the top level.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [assigned, setAssigned] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
 
@@ -77,6 +80,17 @@ export default function MenuManagement() {
     return map;
   }, [tree]);
   const mains = childrenOf.get('*') ?? [];
+
+  const toggleExpand = (id: string) =>
+    setExpanded(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+
+  // Expand/collapse everything that actually has children.
+  const expandAll = () => setExpanded(new Set(tree.filter(n => (childrenOf.get(n.id) ?? []).length > 0).map(n => n.id)));
+  const collapseAll = () => setExpanded(new Set());
 
   // Descendants of a node (inclusive of its direct/indirect children).
   const descendants = useCallback((id: string): string[] => {
@@ -175,6 +189,7 @@ export default function MenuManagement() {
   // The checkbox toggles assignment; clicking the name opens its permissions.
   const renderNode = (node: MenuNode, depth: number): React.ReactNode => {
     const kids = childrenOf.get(node.id) ?? [];
+    const isExpanded = expanded.has(node.id);
     const on = isOn(node.id);
     const active = selectedMenu?.id === node.id;
     const p = perms.get(node.id);
@@ -204,15 +219,28 @@ export default function MenuManagement() {
             {on && <Check size={12} strokeWidth={3} />}
           </button>
 
+          {/* Expander sits outside the permissions button so opening a branch
+              never changes which menu's permissions are shown. */}
+          {kids.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => toggleExpand(node.id)}
+              title={isExpanded ? 'Collapse' : `Show ${kids.length} sub-menu${kids.length > 1 ? 's' : ''}`}
+              className="shrink-0 p-0.5 rounded text-slate-400 hover:text-[#2a54c0] hover:bg-white transition-colors"
+            >
+              <ChevronRight size={14} className={`transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+            </button>
+          ) : (
+            <span className="shrink-0 w-[19px]" />
+          )}
+
           <button
             type="button"
             onClick={() => openPerms(node)}
             title="Manage permissions"
             className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
           >
-            {kids.length > 0
-              ? <ListTree size={15} className={on ? 'text-[#2a54c0]' : 'text-slate-400'} />
-              : <ChevronRight size={14} className="text-slate-300" />}
+            {kids.length > 0 && <ListTree size={15} className={on ? 'text-[#2a54c0]' : 'text-slate-400'} />}
             <span className={`text-sm truncate ${on ? 'font-medium text-slate-800' : 'text-slate-600'}`}>{node.name}</span>
             {grantCount > 0 && (
               <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#6a96f7]/15 text-[#2a54c0]">
@@ -244,7 +272,7 @@ export default function MenuManagement() {
             </button>
           )}
         </div>
-        {kids.map(k => renderNode(k, depth + 1))}
+        {isExpanded && kids.map(k => renderNode(k, depth + 1))}
       </div>
     );
   };
@@ -307,20 +335,35 @@ export default function MenuManagement() {
                   const active = mainId === m.id;
                   const subCount = (childrenOf.get(m.id) ?? []).length;
                   return (
-                    <button
+                    // A row, not a button: the edit action is a sibling of the
+                    // focus action, so neither swallows the other's click.
+                    <div
                       key={m.id}
-                      onClick={() => setMainId(m.id)}
-                      className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl text-left transition-all ${active ? 'shadow-sm' : 'hover:bg-slate-50'}`}
+                      className={`group w-full flex items-center gap-2.5 p-2.5 rounded-xl transition-all ${active ? 'shadow-sm' : 'hover:bg-slate-50'}`}
                       style={active ? { background: 'linear-gradient(135deg, rgba(106,150,247,0.14), rgba(42,84,192,0.07))' } : undefined}
                     >
-                      <span className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${active ? 'text-white shadow-sm' : 'bg-slate-100 text-slate-500'}`} style={active ? { background: GRADIENT } : undefined}>
-                        <Layers size={14} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className={`text-sm block truncate ${active ? 'font-medium text-slate-900' : 'text-slate-700'}`}>{m.name}</span>
-                        <span className="text-xs text-slate-400">{subCount} sub-menu{subCount === 1 ? '' : 's'}</span>
-                      </span>
-                    </button>
+                      <button
+                        onClick={() => setMainId(m.id)}
+                        className="min-w-0 flex-1 flex items-center gap-2.5 text-left"
+                      >
+                        <span className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${active ? 'text-white shadow-sm' : 'bg-slate-100 text-slate-500'}`} style={active ? { background: GRADIENT } : undefined}>
+                          <Layers size={14} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`text-sm block truncate ${active ? 'font-medium text-slate-900' : 'text-slate-700'}`}>{m.name}</span>
+                          <span className="text-xs text-slate-400">{subCount} sub-menu{subCount === 1 ? '' : 's'}</span>
+                        </span>
+                      </button>
+
+                      {/* Edit the main menu itself (same form as the tree rows). */}
+                      <button
+                        onClick={() => setEntryForm({ mode: 'edit', menuId: m.id })}
+                        title={`Edit “${m.name}”`}
+                        className="shrink-0 p-1 rounded text-slate-300 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[#2a54c0] hover:bg-white transition-all"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    </div>
                   );
                 })}
               </>
@@ -334,6 +377,15 @@ export default function MenuManagement() {
             <h3 className="text-sm font-semibold text-slate-700 flex items-center gap-2">
               <ListTree size={16} className="text-slate-400" />
               {mainId ? mains.find(m => m.id === mainId)?.name : 'All Menus'}
+              <span className="ml-1 flex items-center gap-1 text-[11px] font-normal">
+                <button onClick={expandAll} className="px-1.5 py-0.5 rounded text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50">
+                  Expand all
+                </button>
+                <span className="text-slate-200">|</span>
+                <button onClick={collapseAll} className="px-1.5 py-0.5 rounded text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50">
+                  Collapse
+                </button>
+              </span>
             </h3>
             {selectedGroup ? (
               <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>

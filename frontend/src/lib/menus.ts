@@ -60,7 +60,28 @@ export interface MenuEntry {
   menuHelpText2: string | null;
   menuWebAction: string | null;
   menuWebAcess: string | null;
+  /** Form menus only. 'F' = Finance, 'O' = Operation, null = not linked. */
+  menuTxnModule: string | null;
+  menuTxnType: string | null;
+  menuTxnCode: string | null;
 }
+
+// ── Transaction linkage (shown only for Action Type = 'C' / Form) ──
+// Operation reads OM_TXN_TYPE → OM_TXN; Finance reads FM_TRANS_TYPE →
+// FM_TRANSACTION. The code list depends on the selected type, so it is
+// re-fetched whenever the module or type changes.
+export const TXN_MODULES = [
+  { value: 'O', label: 'Operation' },
+  { value: 'F', label: 'Finance' },
+] as const;
+
+export interface TxnLookup { code: string; name: string }
+
+export const fetchTxnTypes = (module: string) =>
+  api<TxnLookup[]>(`/api/menus/txn-types/${encodeURIComponent(module)}`);
+
+export const fetchTxnCodes = (module: string, txnType: string) =>
+  api<TxnLookup[]>(`/api/menus/txn-codes/${encodeURIComponent(module)}/${encodeURIComponent(txnType)}`);
 
 export const fetchMenuEntry = (menuId: string) =>
   api<MenuEntry>(`/api/menus/${encodeURIComponent(menuId)}`);

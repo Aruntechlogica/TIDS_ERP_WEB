@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import {
   fetchGroups, fetchUsersByGroup, fetchCompanyOptions, fetchDivisions, fetchLocations, fetchUser, createUser, updateUser,
+  createGroup, updateGroup,
   type Group, type UserRow, type CompanyOpt, type SaveUser,
 } from '../lib/users';
 import SearchableSelect from './SearchableSelect';
@@ -36,8 +37,37 @@ export default function UserManagement() {
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
 
   const [edit, setEdit] = useState<EditTarget>(null);
+  // Group create/rename dialog. null = closed.
+  const [groupEdit, setGroupEdit] = useState<{ mode: 'new' | 'edit'; id: string; name: string } | null>(null);
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [groupErr, setGroupErr] = useState('');
 
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
+
+  const isNewGroup = groupEdit?.mode === 'new';
+
+  const saveGroup = async () => {
+    if (!groupEdit) return;
+    setGroupErr('');
+    if (isNewGroup && !groupEdit.id.trim()) return setGroupErr('Group ID is required.');
+    if (!groupEdit.name.trim()) return setGroupErr('Group name is required.');
+
+    setSavingGroup(true);
+    try {
+      if (isNewGroup) {
+        const g = await createGroup({ id: groupEdit.id, name: groupEdit.name });
+        setGroups(prev => [...prev, g].sort((a, b) => a.name.localeCompare(b.name)));
+        setGroupId(g.id);                       // focus what was just created
+        flash('ok', `Group “${g.name}” created.`);
+      } else {
+        const g = await updateGroup(groupEdit.id, groupEdit.name);
+        setGroups(prev => prev.map(x => (x.id === g.id ? g : x)).sort((a, b) => a.name.localeCompare(b.name)));
+        flash('ok', `Group “${g.name}” renamed.`);
+      }
+      setGroupEdit(null);
+    } catch (e) { setGroupErr((e as Error).message); }
+    finally { setSavingGroup(false); }
+  };
 
   useEffect(() => {
     // No group is pre-selected — the user picks one deliberately.
@@ -89,29 +119,47 @@ export default function UserManagement() {
             <Layers size={16} className="text-slate-400" />
             <h3 className="text-sm font-semibold text-slate-700">User Groups</h3>
             <span className="ml-auto text-xs text-slate-400">{groups.length}</span>
+            <button
+              onClick={() => { setGroupErr(''); setGroupEdit({ mode: 'new', id: '', name: '' }); }}
+              title="New user group"
+              className="shrink-0 flex items-center justify-center h-6 w-6 rounded-md text-white shadow-sm hover:shadow transition-all"
+              style={{ background: GRADIENT }}
+            >
+              <Plus size={14} />
+            </button>
           </div>
           <div className="flex-1 overflow-auto p-2 space-y-1">
             {groups.length === 0 && <p className="text-sm text-slate-400 text-center py-8">No groups.</p>}
             {groups.map(g => {
               const active = groupId === g.id;
               return (
-                <button
+                // A row, not a button, so the rename action can sit beside the
+                // select action without nesting one button inside another.
+                <div
                   key={g.id}
-                  onClick={() => setGroupId(g.id)}
-                  className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-all ${active ? 'shadow-sm' : 'hover:bg-slate-50'}`}
+                  className={`group w-full flex items-center gap-3 p-2.5 rounded-xl transition-all ${active ? 'shadow-sm' : 'hover:bg-slate-50'}`}
                   style={active ? { background: 'linear-gradient(135deg, rgba(106,150,247,0.14), rgba(42,84,192,0.07))' } : undefined}
                 >
-                  <div
-                    className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${active ? 'text-white shadow-sm' : 'bg-slate-100 text-slate-500'}`}
-                    style={active ? { background: GRADIENT } : undefined}
+                  <button onClick={() => setGroupId(g.id)} className="min-w-0 flex-1 flex items-center gap-3 text-left">
+                    <div
+                      className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${active ? 'text-white shadow-sm' : 'bg-slate-100 text-slate-500'}`}
+                      style={active ? { background: GRADIENT } : undefined}
+                    >
+                      <Users size={15} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className={`text-sm truncate ${active ? 'font-medium text-slate-900' : 'text-slate-700'}`}>{g.name}</div>
+                      <div className="text-xs text-slate-400">ID: {g.id}</div>
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => { setGroupErr(''); setGroupEdit({ mode: 'edit', id: g.id, name: g.name }); }}
+                    title={`Rename “${g.name}”`}
+                    className="shrink-0 p-1 rounded text-slate-300 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[#2a54c0] hover:bg-white transition-all"
                   >
-                    <Users size={15} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className={`text-sm truncate ${active ? 'font-medium text-slate-900' : 'text-slate-700'}`}>{g.name}</div>
-                    <div className="text-xs text-slate-400">ID: {g.id}</div>
-                  </div>
-                </button>
+                    <Pencil size={13} />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -212,6 +260,55 @@ export default function UserManagement() {
           onError={(msg) => flash('err', msg)}
           onRefresh={loadUsers}
         />
+      )}
+
+      {/* New / rename user group */}
+      {groupEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm" onClick={() => setGroupEdit(null)}>
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="px-5 py-4 text-white flex items-center justify-between" style={{ background: GRADIENT }}>
+              <div className="flex items-center gap-2.5">
+                <Layers size={17} />
+                <h2 className="text-base font-semibold">{isNewGroup ? 'New User Group' : 'Rename Group'}</h2>
+              </div>
+              <button onClick={() => setGroupEdit(null)} className="p-1.5 rounded-lg hover:bg-white/20"><X size={17} /></button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {groupErr && <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{groupErr}</div>}
+
+              <div>
+                <label className="text-xs font-medium text-slate-500 mb-1 block">Group ID *</label>
+                <input
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all disabled:bg-slate-100 disabled:text-slate-400"
+                  value={groupEdit.id} maxLength={5} disabled={!isNewGroup} autoFocus={isNewGroup}
+                  onChange={e => setGroupEdit(g => g && { ...g, id: e.target.value.toUpperCase() })}
+                  placeholder="e.g. FIN"
+                />
+                {!isNewGroup && <p className="text-[11px] text-slate-400 mt-1">The Group ID is the key and cannot be changed.</p>}
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-slate-500 mb-1 block">Group Name *</label>
+                <input
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
+                  value={groupEdit.name} maxLength={30} autoFocus={!isNewGroup}
+                  onChange={e => setGroupEdit(g => g && { ...g, name: e.target.value })}
+                  onKeyDown={e => { if (e.key === 'Enter') saveGroup(); }}
+                  placeholder="e.g. FINANCE"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50/60">
+              <button onClick={() => setGroupEdit(null)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Cancel</button>
+              <button onClick={saveGroup} disabled={savingGroup}
+                className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
+                {savingGroup ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && (

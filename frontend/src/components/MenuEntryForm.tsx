@@ -1,8 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import { X, Save, Loader2, FileCog, FolderTree, CornerDownRight, AlertTriangle } from 'lucide-react';
 import {
-  fetchMenuEntry, createMenu, updateMenu, ACTION_TYPES, type MenuEntry,
+  fetchMenuEntry, createMenu, updateMenu, fetchTxnTypes, fetchTxnCodes,
+  ACTION_TYPES, TXN_MODULES, type MenuEntry, type TxnLookup,
 } from '../lib/menus';
+import SearchableSelect, { type Option } from './SearchableSelect';
+
+// The code is the `hint`, so typing either the name or the code matches.
+const toOptions = (rows: TxnLookup[]): Option[] =>
+  rows.map(r => ({ value: r.code, label: r.name, hint: r.code }));
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -21,6 +27,9 @@ const blank = (parentId: string | null): MenuEntry => ({
   menuHelpText2: '',
   menuWebAction: '',
   menuWebAcess: 'N',
+  menuTxnModule: null,
+  menuTxnType: null,
+  menuTxnCode: null,
 });
 
 interface Props {
@@ -41,8 +50,61 @@ export default function MenuEntryForm({ mode, menuId, parentId, nameOf, onClose,
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
+  const [txnTypes, setTxnTypes] = useState<TxnLookup[]>([]);
+  const [txnCodes, setTxnCodes] = useState<TxnLookup[]>([]);
+
   const set = <K extends keyof MenuEntry>(k: K, v: MenuEntry[K]) =>
     setForm(f => ({ ...f, [k]: v }));
+
+  const isForm = form.menuActionType === 'C';
+
+  // A top-level menu is always a container, so "Is Root" and Action Type 'M' go
+  // together: ticking Root forces the type to Menu, and moving off Menu unticks
+  // Root. The box stays enabled for a menu that is ALREADY root but has some
+  // other type (legacy rows), so it can still be un-rooted.
+  const canBeRoot = form.menuActionType === 'M' || form.isRoot;
+
+  const setRoot = (root: boolean) =>
+    setForm(f => ({ ...f, isRoot: root, menuActionType: root ? 'M' : f.menuActionType }));
+
+  const setActionType = (t: string) =>
+    setForm(f => ({
+      ...f,
+      menuActionType: t,
+      isRoot: t === 'M' ? f.isRoot : false,
+      // Transaction linkage only applies to Form menus — drop it otherwise.
+      ...(t === 'C' ? {} : { menuTxnModule: null, menuTxnType: null, menuTxnCode: null }),
+    }));
+  const txnModule = form.menuTxnModule ?? '';
+  const txnType = form.menuTxnType ?? '';
+
+  // Types depend on the module; codes depend on both. Each list is cleared while
+  // its fetch is in flight so a stale list is never shown against a new module.
+  useEffect(() => {
+    if (!isForm || !txnModule) { setTxnTypes([]); return; }
+    let live = true;
+    setTxnTypes([]);
+    fetchTxnTypes(txnModule)
+      .then(rows => { if (live) setTxnTypes(rows); })
+      .catch(e => { if (live) setErr((e as Error).message); });
+    return () => { live = false; };
+  }, [isForm, txnModule]);
+
+  useEffect(() => {
+    if (!isForm || !txnModule || !txnType) { setTxnCodes([]); return; }
+    let live = true;
+    setTxnCodes([]);
+    fetchTxnCodes(txnModule, txnType)
+      .then(rows => { if (live) setTxnCodes(rows); })
+      .catch(e => { if (live) setErr((e as Error).message); });
+    return () => { live = false; };
+  }, [isForm, txnModule, txnType]);
+
+  // Switching module invalidates both selections; switching type invalidates the code.
+  const pickModule = (m: string) =>
+    setForm(f => ({ ...f, menuTxnModule: m || null, menuTxnType: null, menuTxnCode: null }));
+  const pickType = (t: string) =>
+    setForm(f => ({ ...f, menuTxnType: t || null, menuTxnCode: null }));
 
   // Resolve the parent's screen name from the tree as the user types.
   const parentName = useMemo(() => {
@@ -104,13 +166,19 @@ export default function MenuEntryForm({ mode, menuId, parentId, nameOf, onClose,
 
             {/* ── Where this menu sits ── */}
             <div className="rounded-xl border border-[#6a96f7]/30 bg-[#6a96f7]/[0.06] p-3 space-y-3">
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input type="checkbox" checked={form.isRoot}
-                  onChange={e => set('isRoot', e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" />
+              <label className={`flex items-center gap-2.5 ${canBeRoot ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                title={canBeRoot ? undefined : 'Only a Menu can be a top-level entry.'}>
+                <input type="checkbox" checked={form.isRoot} disabled={!canBeRoot}
+                  onChange={e => setRoot(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0] disabled:cursor-not-allowed" />
                 <span className="text-sm font-medium text-slate-700">Is Root ?</span>
                 <span className="text-xs text-slate-400">(top-level menu — parent becomes <code className="font-mono">*</code>)</span>
               </label>
+              {!canBeRoot && (
+                <p className="text-[11px] text-slate-400">
+                  Set <b>Action Type</b> to <b>Menu</b> to make this a top-level entry.
+                </p>
+              )}
 
               {form.isRoot ? (
                 <div className="flex items-center gap-2 text-sm text-slate-600">
@@ -171,7 +239,7 @@ export default function MenuEntryForm({ mode, menuId, parentId, nameOf, onClose,
                 {ACTION_TYPES.map(t => {
                   const on = form.menuActionType === t.value;
                   return (
-                    <button key={t.value} type="button" onClick={() => set('menuActionType', t.value)}
+                    <button key={t.value} type="button" onClick={() => setActionType(t.value)}
                       title={t.hint}
                       className={`px-2 py-2 rounded-lg border text-sm transition-all ${
                         on ? 'text-white border-transparent shadow-sm' : 'border-slate-200 text-slate-600 hover:border-slate-300'
@@ -187,6 +255,60 @@ export default function MenuEntryForm({ mode, menuId, parentId, nameOf, onClose,
                 <b>Report</b> and <b>None</b> are hidden from the navigation tree.
               </p>
             </div>
+
+            {/* ── Transaction linkage — Form menus only ── */}
+            {isForm && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-3">
+                <p className="text-xs text-slate-500">
+                  Link this screen to a transaction <span className="text-slate-400">(optional)</span>.
+                </p>
+
+                <div>
+                  <label className={label}>Module</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {TXN_MODULES.map(m => {
+                      const on = txnModule === m.value;
+                      return (
+                        <button key={m.value} type="button"
+                          onClick={() => pickModule(on ? '' : m.value)}
+                          className={`px-2 py-2 rounded-lg border text-sm transition-all ${
+                            on ? 'text-white border-transparent shadow-sm' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                          }`}
+                          style={on ? { background: GRADIENT } : undefined}>
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {txnModule && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={label}>Transaction Type</label>
+                      <SearchableSelect
+                        value={txnType}
+                        onChange={pickType}
+                        options={toOptions(txnTypes)}
+                        placeholder="Select…"
+                        emptyText="No transaction types"
+                      />
+                    </div>
+                    <div>
+                      <label className={label}>Transaction Code</label>
+                      <SearchableSelect
+                        value={form.menuTxnCode ?? ''}
+                        onChange={v => set('menuTxnCode', v || null)}
+                        options={toOptions(txnCodes)}
+                        disabled={!txnType}
+                        placeholder={txnType ? 'Select…' : 'Select a type first'}
+                        emptyText="No codes for this type"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div>
               <label className={label}>Menu Description</label>
