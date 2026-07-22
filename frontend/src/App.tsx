@@ -5,7 +5,35 @@ import Dashboard from './components/Dashboard'
 import UserManagement from './components/UserManagement'
 import MenuManagement from './components/MenuManagement'
 import Approvals from './components/Approvals'
+import MasterPage, { MasterForm } from './components/MasterPage'
+import { getMasterConfig } from './lib/masters/registry'
+import { useParams, Link } from 'react-router-dom'
 import { getToken, isSuperAdmin } from './lib/auth'
+
+// Friendly fallback when a master isn't registered yet.
+function MasterNotFound({ keyName }: { keyName: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center h-full gap-3 text-center">
+      <p className="text-lg font-semibold text-slate-700">Screen not available yet</p>
+      <p className="text-sm text-slate-500">The “{keyName}” master hasn’t been built. It will light up once its config is added.</p>
+      <Link to="/" className="text-sm font-medium text-[#2a54c0] hover:underline">← Back to Dashboard</Link>
+    </div>
+  )
+}
+
+// List page (/m/:key).
+function MasterRoute() {
+  const { key = '' } = useParams()
+  const config = getMasterConfig(key)
+  return config ? <MasterPage key={key} config={config} /> : <MasterNotFound keyName={key} />
+}
+
+// Create / edit page (/m/:key/new · /m/:key/:id/edit) — rendered in the main layout, not a modal.
+function MasterFormRoute({ mode }: { mode: 'new' | 'edit' }) {
+  const { key = '', id } = useParams()
+  const config = getMasterConfig(key)
+  return config ? <MasterForm key={`${key}-${mode}-${id ?? ''}`} config={config} mode={mode} /> : <MasterNotFound keyName={key} />
+}
 
 // Blocks access to app pages until the user has logged in.
 function RequireAuth() {
@@ -26,6 +54,10 @@ export default function App() {
           <Route element={<MainLayout />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/approvals" element={<Approvals />} />
+            {/* Config-driven master screens (Company, Currency, …) — see lib/masters/registry.ts */}
+            <Route path="/m/:key" element={<MasterRoute />} />
+            <Route path="/m/:key/new" element={<MasterFormRoute mode="new" />} />
+            <Route path="/m/:key/:id/edit" element={<MasterFormRoute mode="edit" />} />
             <Route element={<RequireSuperAdmin />}>
               <Route path="/users" element={<UserManagement />} />
               <Route path="/menus" element={<MenuManagement />} />

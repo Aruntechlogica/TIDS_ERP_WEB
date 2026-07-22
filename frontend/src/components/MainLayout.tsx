@@ -31,10 +31,11 @@ interface MenuNode extends MenuItem {
 }
 
 // Map a legacy menu to an app route. Administration screens open the admin console;
-// leaf menus without a React page point at '#' for now.
+// otherwise resolve through the shared route map (explicit MENU_ID or a registered
+// master), falling back to '#' when the screen isn't built yet.
 function hrefFor(m: MenuItem): string {
   if (/admin/i.test(m.menuScrName)) return '/admin';
-  return '#';
+  return routeForMenu(m.menuId, m.menuScrName) ?? '#';
 }
 
 export default function MainLayout() {
@@ -139,7 +140,7 @@ export default function MainLayout() {
           </div>
         ) : (
           <div className={`${rowClass} group`} style={rowStyle}>
-            <Link to={href} className="flex items-center gap-3 flex-1 min-w-0" title={node.menuScrName} onClick={() => setActiveKey(node.menuId)}>
+            <Link to={href} className="flex items-center gap-3 flex-1 min-w-0" title={href === '#' ? `${node.menuScrName} — this screen isn’t built yet` : node.menuScrName} onClick={e => { if (href === '#') e.preventDefault(); setActiveKey(node.menuId); }}>
               <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
               {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
             </Link>
