@@ -105,3 +105,12 @@ export function companyColor(c: Company): string {
 
   return toHex(rgb);
 }
+
+/**
+ * The company's current accounting year (FM_COMP_ACNT_YEAR, CAY_PREV_CURR_NEXT
+ * = 'C'). Null when the company has no year set up yet — which is the case for a
+ * company that was only just created.
+ */
+export const fetchAccountingYear = (compCode: string) =>
+  api<{ compCode: string; year: string | null }>(
+    `/api/companies/${encodeURIComponent(compCode)}/accounting-year`);

@@ -1,12 +1,16 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   FolderTree, Layers, Users, Save, Loader2, RefreshCw, Check, ChevronRight,
-  MousePointerClick, ListTree, X, ShieldCheck,
+  MousePointerClick, ListTree, X, ShieldCheck, Building2,
   Plus, Pencil, Trash2, Eye, Printer, Mail, Download,
 } from 'lucide-react';
 import MenuEntryForm from './MenuEntryForm';
+import SearchableSelect from './SearchableSelect';
 import {
-  fetchMenuTree, fetchMenuGroups, fetchGroupMenus, saveGroupMenus,
+  fetchMenuTree, fetchMenuGroups,
+  fetchMenuCompanies, fetchGroupCompanyMenus, saveGroupCompanyMenus, ALL_COMPANIES,
+  fetchMenuCompanyGrants, saveMenuCompanyGrants,
+  type CompanyOption,
   fetchGroupPermissions, saveMenuPermissions,
   type MenuNode, type MenuGroup, type MenuPermission,
 } from '../lib/menus';
@@ -36,6 +40,13 @@ export default function MenuManagement() {
   const [tree, setTree] = useState<MenuNode[]>([]);
   const [groups, setGroups] = useState<MenuGroup[]>([]);
   const [groupId, setGroupId] = useState('');
+  // Grants are per group AND company: the runtime loader reads
+  // ADM_GROUP_MENU_COMP scoped to the user's active company, so a company must be
+  // chosen for an assignment to have any effect.
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
+  // Defaults to every company: the usual case is granting across the board, and it
+  // means the tree is usable straight away instead of waiting for a selection.
+  const [compCode, setCompCode] = useState(ALL_COMPANIES);
   const [mainId, setMainId] = useState('');            // focused main menu ('' = all)
   // Collapsed by default: the full tree is hundreds of rows. Only the ids in
   // here are open, so a fresh load shows just the top level.
@@ -48,6 +59,10 @@ export default function MenuManagement() {
   const [selectedMenu, setSelectedMenu] = useState<MenuNode | null>(null);
   const [draftPerm, setDraftPerm] = useState<MenuPermission | null>(null);
   const [savingPerm, setSavingPerm] = useState(false);
+  // Which companies the selected menu is granted in, for this group. Edited in the
+  // drawer — the per-menu mirror of the per-company bulk save.
+  const [menuComps, setMenuComps] = useState<Set<string> | null>(null);
+  const [savingComps, setSavingComps] = useState(false);
 
   // Menu Entry form (create / edit an ADM_MENU row).
   const [entryForm, setEntryForm] = useState<
@@ -63,8 +78,8 @@ export default function MenuManagement() {
 
   // Menu tree + groups load once.
   useEffect(() => {
-    Promise.all([fetchMenuTree(), fetchMenuGroups()])
-      .then(([t, g]) => { setTree(t); setGroups(g); })
+    Promise.all([fetchMenuTree(), fetchMenuGroups(), fetchMenuCompanies()])
+      .then(([t, g, c]) => { setTree(t); setGroups(g); setCompanies(c); })
       .catch(e => setError((e as Error).message))
       .finally(() => setLoadingTree(false));
   }, []);
@@ -102,11 +117,11 @@ export default function MenuManagement() {
 
   // Load the selected group's assigned menus + their permission flags.
   const loadAssigned = useCallback(async () => {
-    if (!groupId) { setAssigned(new Set()); setPerms(new Map()); return; }
+    if (!groupId || !compCode) { setAssigned(new Set()); setPerms(new Map()); return; }
     setLoadingAssigned(true); setError('');
     try {
       const [ids, permList] = await Promise.all([
-        fetchGroupMenus(groupId),
+        fetchGroupCompanyMenus(groupId, compCode),
         fetchGroupPermissions(groupId),
       ]);
       setAssigned(new Set(ids));
@@ -114,7 +129,7 @@ export default function MenuManagement() {
       setDirty(false);
     } catch (e) { setError((e as Error).message); }
     finally { setLoadingAssigned(false); }
-  }, [groupId]);
+  }, [groupId, compCode]);
 
   useEffect(() => { loadAssigned(); }, [loadAssigned]);
 
@@ -125,6 +140,15 @@ export default function MenuManagement() {
   // matching the backend's least-privilege default for a newly-ticked menu.
   const openPerms = (node: MenuNode, justAssigned = false) => {
     setSelectedMenu(node);
+    setMenuComps(null);
+    if (groupId) {
+      fetchMenuCompanyGrants(groupId, node.id)
+        // A menu with no grants yet starts with every company ticked — granting
+        // everywhere is the common case, and un-ticking the exceptions is less work
+        // than ticking them all. Nothing is written until Save.
+        .then(codes => setMenuComps(new Set(codes.length > 0 ? codes : companies.map(c => c.code))))
+        .catch(e => flash('err', (e as Error).message));
+    }
     const existing = perms.get(node.id);
     setDraftPerm(existing
       ? { ...existing }
@@ -151,6 +175,32 @@ export default function MenuManagement() {
     finally { setSavingPerm(false); }
   };
 
+  const toggleMenuComp = (code: string) =>
+    setMenuComps(prev => {
+      const next = new Set(prev ?? []);
+      next.has(code) ? next.delete(code) : next.add(code);
+      return next;
+    });
+
+  const handleSaveMenuComps = async () => {
+    if (!groupId || !selectedMenu || !menuComps) return;
+    setSavingComps(true);
+    try {
+      await saveMenuCompanyGrants(groupId, selectedMenu.id, [...menuComps]);
+      // The tree shows one company's grants, so keep it in step with this menu.
+      setAssigned(prev => {
+        const next = new Set(prev);
+        const onHere = compCode === ALL_COMPANIES
+          ? companies.every(c => menuComps.has(c.code))
+          : menuComps.has(compCode);
+        onHere ? next.add(selectedMenu.id) : next.delete(selectedMenu.id);
+        return next;
+      });
+      flash('ok', `${selectedMenu.name} granted in ${menuComps.size} compan${menuComps.size === 1 ? 'y' : 'ies'}.`);
+    } catch (e) { flash('err', (e as Error).message); }
+    finally { setSavingComps(false); }
+  };
+
   const isOn = (id: string) => assigned.has(id);
 
   // Toggle a node and its whole subtree together. Returns true when it was
@@ -168,10 +218,10 @@ export default function MenuManagement() {
   };
 
   const handleSave = async () => {
-    if (!groupId) return;
+    if (!groupId || !compCode) return;
     setSaving(true);
     try {
-      const r = await saveGroupMenus(groupId, [...assigned]);
+      const r = await saveGroupCompanyMenus(groupId, compCode, [...assigned]);
       flash('ok', `${r.message} (${r.count} menus)`);
       setDirty(false);
       // refresh group counts
@@ -286,11 +336,27 @@ export default function MenuManagement() {
           <p className="text-sm text-slate-500">Assign main menus &amp; sub-menus to a menu group.</p>
         </div>
         <div className="flex items-center gap-2">
+        {/* Grants are per group AND company (ADM_GROUP_MENU_COMP). */}
+        <div className="flex items-center gap-2 mr-1">
+          <Building2 size={15} className="text-slate-400 shrink-0" />
+          <div className="w-56">
+            <SearchableSelect
+              value={compCode}
+              onChange={setCompCode}
+              options={[
+                { value: ALL_COMPANIES, label: 'All Companies', hint: `${companies.length}` },
+                ...companies.map(c => ({ value: c.code, label: c.name, hint: c.code })),
+              ]}
+              placeholder="Select company…"
+              emptyText="No companies"
+            />
+          </div>
+        </div>
         <button
           onClick={handleSave}
-          disabled={!groupId || saving || !dirty}
+          disabled={!groupId || !compCode || saving || !dirty}
           className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all enabled:text-white enabled:shadow-md enabled:hover:shadow-lg enabled:hover:-translate-y-px disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
-          style={groupId && dirty && !saving ? { background: GRADIENT } : undefined}
+          style={groupId && compCode && dirty && !saving ? { background: GRADIENT } : undefined}
         >
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
           {saving ? 'Saving…' : dirty ? 'Save Changes' : 'Saved'}
@@ -387,19 +453,23 @@ export default function MenuManagement() {
                 </button>
               </span>
             </h3>
-            {selectedGroup ? (
+            {selectedGroup && compCode ? (
               <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
-                {selectedGroup.name} · {assignedCount} assigned
+                {selectedGroup.name} · {compCode === ALL_COMPANIES ? 'All Companies' : (companies.find(c => c.code === compCode)?.name ?? compCode)} · {assignedCount} assigned
               </span>
             ) : (
-              <span className="text-amber-600 text-xs font-medium">Select a menu group →</span>
+              <span className="text-amber-600 text-xs font-medium">
+                {selectedGroup ? '← Select a company' : 'Select a menu group →'}
+              </span>
             )}
           </div>
 
-          {!selectedGroup ? (
+          {!selectedGroup || !compCode ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8 gap-3">
               <div className="h-14 w-14 rounded-full bg-slate-100 flex items-center justify-center text-slate-400"><MousePointerClick size={24} /></div>
-              <p className="text-sm font-medium text-slate-600">No menu group selected</p>
+              <p className="text-sm font-medium text-slate-600">
+                {selectedGroup ? 'No company selected' : 'No menu group selected'}
+              </p>
               <p className="text-sm text-slate-400 max-w-xs">Pick a menu group on the right, then tick the main menus and sub-menus it should have.</p>
             </div>
           ) : loadingAssigned ? (
@@ -469,6 +539,48 @@ export default function MenuManagement() {
               >
                 <X size={18} />
               </button>
+            </div>
+
+            {/* Which companies this menu is granted in, for this group. */}
+            <div className="px-5 py-4 border-b border-slate-100">
+              <div className="flex items-center justify-between mb-2">
+                <h4 className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Companies</h4>
+                <button
+                  onClick={handleSaveMenuComps}
+                  disabled={savingComps || !menuComps}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-white disabled:opacity-50"
+                  style={{ background: GRADIENT }}
+                >
+                  {savingComps ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />} Save
+                </button>
+              </div>
+              {menuComps === null ? (
+                <div className="py-3 flex justify-center text-slate-300"><Loader2 size={14} className="animate-spin" /></div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <button
+                      onClick={() => setMenuComps(new Set(companies.map(c => c.code)))}
+                      className="text-[11px] text-slate-400 hover:text-[#2a54c0]">All</button>
+                    <span className="text-slate-200">|</span>
+                    <button
+                      onClick={() => setMenuComps(new Set())}
+                      className="text-[11px] text-slate-400 hover:text-[#2a54c0]">None</button>
+                    <span className="ml-auto text-[11px] text-slate-400">{menuComps.size}/{companies.length}</span>
+                  </div>
+                  <div className="max-h-40 overflow-auto space-y-0.5 -mx-1 px-1">
+                    {companies.map(c => (
+                      <label key={c.code}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer">
+                        <input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300 accent-[#2a54c0]"
+                          checked={menuComps.has(c.code)} onChange={() => toggleMenuComp(c.code)} />
+                        <span className="min-w-0 flex-1 text-xs text-slate-700 truncate">{c.name}</span>
+                        <span className="shrink-0 text-[10px] font-mono text-slate-400">{c.code}</span>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex-1 overflow-auto p-4 space-y-1">

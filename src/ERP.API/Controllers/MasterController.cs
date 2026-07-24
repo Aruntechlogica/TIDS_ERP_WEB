@@ -40,12 +40,12 @@ public class MasterController : ControllerBase
 
     // ── List ────────────────────────────────────────────────────────────
     /// <param name="includeFrozen">
-    /// Frozen rows (freeze flag = 'Y') are hidden by default — a "deleted" record stays
-    /// in the table but drops out of the list. Pass true to see them again, which is how
-    /// a frozen row is found and un-frozen.
+    /// Kept for callers that still pass it; every row is returned either way. Delete
+    /// removes rows outright, so the freeze flag is now just an ordinary field that
+    /// marks a record inactive — it no longer hides anything.
     /// </param>
     [HttpGet("{key}")]
-    public IActionResult List(string key, [FromQuery] bool includeFrozen = false)
+    public IActionResult List(string key, [FromQuery] bool includeFrozen = true)
     {
         if (!MasterRegistry.TryGet(key, out var def)) return NotFound($"Unknown master '{key}'.");
 
@@ -53,12 +53,6 @@ public class MasterController : ControllerBase
         // Materialise first (plain SELECT *), then order/project in memory — the reflection
         // calls below must never end up inside the EF expression tree (they can't be translated).
         var all = LoadAll(def.EntityType);
-
-        if (!includeFrozen && def.FreezeProp is not null)
-        {
-            var frz = Prop(def, def.FreezeProp);
-            all = all.Where(e => !IsY(frz.GetValue(e) as string)).ToList();
-        }
 
         var rows = all
             .OrderBy(e => display.GetValue(e) as string ?? string.Empty, StringComparer.OrdinalIgnoreCase)
@@ -133,12 +127,12 @@ public class MasterController : ControllerBase
 
     // ── Delete ──────────────────────────────────────────────────────────
     /// <summary>
-    /// Freezes the row rather than removing it: legacy tables carry a 'Y'/'N' freeze
-    /// column, and rows are referenced by transactions and history that a physical
-    /// delete would orphan. A frozen row disappears from the list but is fully
-    /// recoverable — un-tick Freeze on the record to bring it back.
+    /// Physically removes the row. Rows referenced elsewhere are rejected by Oracle
+    /// (ORA-02292), which SaveAsync turns into a readable message — the database is
+    /// the only thing standing between a delete here and orphaned references.
     ///
-    /// A master with no freeze column falls back to a real delete.
+    /// The freeze flag remains editable on the form for records that should be
+    /// retired rather than removed.
     /// </summary>
     [HttpDelete("{key}/{id}")]
     public async Task<IActionResult> Delete(string key, string id)
@@ -148,15 +142,7 @@ public class MasterController : ControllerBase
         var entity = await FindAsync(def, id);
         if (entity is null) return NotFound();
 
-        if (def.FreezeProp is not null)
-        {
-            Prop(def, def.FreezeProp).SetValue(entity, "Y");
-            StampAudit(def, entity, isNew: false);
-        }
-        else
-        {
-            _db.Remove(entity);
-        }
+        _db.Remove(entity);
 
         var delErr = await SaveAsync(def);
         if (delErr != null) return BadRequest(delErr);

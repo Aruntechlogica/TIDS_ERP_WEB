@@ -185,6 +185,8 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.CompShortName).HasColumnName("COMP_SHORT_NAME").HasMaxLength(15);
             entity.Property(e => e.CompNameInAr).HasColumnName("COMP_NAME_IN_AR").HasMaxLength(60);
             entity.Property(e => e.CompAdd1).HasColumnName("COMP_ADD_1").HasMaxLength(100);
+            entity.Property(e => e.CompAdd2).HasColumnName("COMP_ADD_2").HasMaxLength(100);
+            entity.Property(e => e.CompAdd3).HasColumnName("COMP_ADD_3").HasMaxLength(100);
             entity.Property(e => e.CompVatNo).HasColumnName("COMP_VAT_NO").HasMaxLength(100);
             entity.Property(e => e.CompBackgndColor).HasColumnName("COMP_BACKGND_COLOR").HasMaxLength(20);
             // NOT NULL, 10 chars — derived from the short name, so the copy is truncated to fit.

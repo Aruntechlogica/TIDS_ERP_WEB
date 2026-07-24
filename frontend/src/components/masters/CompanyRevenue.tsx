@@ -1,10 +1,11 @@
 // Company-only side panel for the master form. Mounted generically by
 // MasterPage via `MasterConfig.renderExtra` — the engine knows nothing about
 // companies, so nothing here can affect any other master screen.
-import { useMemo } from 'react';
-import { TrendingUp, TrendingDown, ArrowUpRight } from 'lucide-react';
+import { useMemo, useState, useEffect } from 'react';
+import { TrendingUp, TrendingDown, ArrowUpRight, CalendarDays } from 'lucide-react';
 import { AreaChart, Area, ResponsiveContainer, XAxis, Tooltip as RTooltip } from 'recharts';
 import type { MasterExtraProps } from '../../lib/masters/registry';
+import { fetchAccountingYear } from '../../lib/companies';
 
 const ACCENT = '#2a54c0';
 const asStr = (v: unknown) => (v == null ? '' : String(v));
@@ -20,6 +21,20 @@ export default function CompanyRevenue({ row, config }: MasterExtraProps) {
   const rawAccent = asStr(row['compBackgndColor']);
   const accent = /^#[0-9a-fA-F]{6}$/.test(rawAccent) ? rawAccent : ACCENT;
 
+  // Current accounting year (FM_COMP_ACNT_YEAR). A company created moments ago has
+  // no year row yet, so this stays hidden rather than showing a blank figure.
+  const [acntYear, setAcntYear] = useState<string | null>(null);
+  useEffect(() => {
+    if (!compCode) { setAcntYear(null); return; }
+    let live = true;
+    fetchAccountingYear(compCode)
+      .then(r => { if (live) setAcntYear(r.year); })
+      // Surfaced rather than swallowed: a silent catch made a broken endpoint look
+      // identical to a company that simply has no year configured.
+      .catch(e => { if (live) { setAcntYear(null); console.warn('accounting year:', e); } });
+    return () => { live = false; };
+  }, [compCode]);
+
   const data = useMemo(() => buildRevenue(compCode), [compCode]);
   const fmt = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(0)}K` : `${n}`;
   const up = data.yoyPct >= 0;
@@ -33,6 +48,14 @@ export default function CompanyRevenue({ row, config }: MasterExtraProps) {
         </div>
         <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-600 border border-amber-100">Sample</span>
       </div>
+
+      {acntYear && (
+        <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-xl border border-slate-200/70 bg-white">
+          <CalendarDays size={14} className="shrink-0 text-slate-400" />
+          <span className="text-xs text-slate-500">Accounting year</span>
+          <span className="ml-auto text-sm font-semibold text-slate-800">{acntYear}</span>
+        </div>
+      )}
 
       {/* Headline: this year + YoY */}
       <div className="flex items-end gap-2">

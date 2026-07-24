@@ -127,7 +127,11 @@ export const MASTERS: Record<string, MasterConfig> = {
       { name: 'compName', label: 'Company Name', type: 'text', required: true, maxLength: 60, placeholder: 'Full registered name', section: 'Identity' },
       { name: 'compShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Shown in the company switcher', section: 'Identity' },
       { name: 'compNameInAr', label: 'Name (Arabic)', type: 'text', maxLength: 60, placeholder: 'اسم الشركة', section: 'Identity' },
-      { name: 'compAdd1', label: 'Address', type: 'textarea', maxLength: 100, placeholder: 'Registered address', section: 'Contact & Tax' },
+      // Three address lines side by side: only the first carries the label, the
+      // continuation lines keep an empty one so they stay aligned with it.
+      { name: 'compAdd1', label: 'Address', type: 'text', maxLength: 100, placeholder: 'Registered address', section: 'Contact & Tax' },
+      { name: 'compAdd2', label: '', type: 'text', maxLength: 100, placeholder: 'Address line 2', section: 'Contact & Tax' },
+      { name: 'compAdd3', label: '', type: 'text', maxLength: 100, placeholder: 'Address line 3', section: 'Contact & Tax' },
       { name: 'compVatNo', label: 'VAT Number', type: 'text', maxLength: 100, placeholder: 'Tax registration no.', section: 'Contact & Tax' },
       { name: 'compBackgndColor', label: 'Accent Colour', type: 'color', placeholder: '#2a54c0', section: 'Branding' },
       { name: 'compFrzFlag', label: 'Freeze company', type: 'toggle', section: 'Branding' },

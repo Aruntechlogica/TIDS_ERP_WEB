@@ -10,6 +10,8 @@ public class FmCompany
     public string? CompShortName { get; set; }      // COMP_SHORT_NAME
     public string? CompNameInAr { get; set; }       // COMP_NAME_IN_AR
     public string? CompAdd1 { get; set; }           // COMP_ADD_1
+    public string? CompAdd2 { get; set; }           // COMP_ADD_2
+    public string? CompAdd3 { get; set; }           // COMP_ADD_3
     public string? CompVatNo { get; set; }          // COMP_VAT_NO
     public string? CompBackgndColor { get; set; }   // COMP_BACKGND_COLOR — per-company accent
     public string? CompHeader { get; set; }         // COMP_HEADER — NOT NULL; mirrors the short name

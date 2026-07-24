@@ -377,6 +377,138 @@ public class MenusController : ControllerBase
         return Ok(new { message = "Group menus saved.", count = desired.Count });
     }
 
+    // ── Companies the admin can scope a grant to ────────────────────────
+    [HttpGet("companies")]
+    public async Task<IActionResult> GetCompanies()
+    {
+        var rows = await _context.FmCompanies.ToListAsync();
+        var companies = rows
+            .Where(c => !IsY(c.CompFrzFlag))
+            .OrderBy(c => c.CompName)
+            .Select(c => new { code = c.CompCode, name = c.CompName });
+        return Ok(companies);
+    }
+
+    /// <summary>
+    /// Sentinel for "every company". Not a possible COMP_CODE — that column is
+    /// VARCHAR2(3), so a real code could otherwise collide with a word like "ALL".
+    /// </summary>
+    private const string AllCompanies = "__ALL__";
+
+    private async Task<List<string>> CompanyCodesAsync()
+    {
+        var rows = await _context.FmCompanies.ToListAsync();
+        return rows.Where(c => !IsY(c.CompFrzFlag)).Select(c => c.CompCode).ToList();
+    }
+
+    // ── Menus granted to a group WITHIN one company (ADM_GROUP_MENU_COMP) ──
+    // This is the table the runtime menu loader actually reads, so a grant only
+    // takes effect once it exists here for the user's active company.
+    [HttpGet("groups/{groupId}/companies/{compCode}/menus")]
+    public async Task<IActionResult> GetGroupCompanyMenus(string groupId, string compCode)
+    {
+        var rows = await _context.AdmGroupMenuComps
+            .Where(x => x.GroupId == groupId)
+            .ToListAsync();
+
+        if (compCode != AllCompanies)
+            return Ok(rows.Where(x => x.CompCode == compCode).Select(x => x.MenuId).ToList());
+
+        // "All companies" shows only what is granted in EVERY company — anything
+        // ticked here is genuinely universal, and a menu granted in just one company
+        // must not appear ticked.
+        var companies = await CompanyCodesAsync();
+        if (companies.Count == 0) return Ok(new List<string>());
+
+        var ids = rows
+            .GroupBy(x => x.MenuId)
+            .Where(g => companies.All(c => g.Any(x => x.CompCode == c)))
+            .Select(g => g.Key)
+            .ToList();
+        return Ok(ids);
+    }
+
+    [HttpPost("groups/{groupId}/companies/{compCode}/menus")]
+    public async Task<IActionResult> SaveGroupCompanyMenus(string groupId, string compCode, [FromBody] SaveGroupMenusRequest req)
+    {
+        var desired = req.MenuIds.Distinct().ToHashSet();
+        var targets = compCode == AllCompanies
+            ? await CompanyCodesAsync()
+            : new List<string> { compCode };
+        if (targets.Count == 0) return BadRequest("No companies available.");
+
+        var existing = await _context.AdmGroupMenuComps
+            .Where(x => x.GroupId == groupId && targets.Contains(x.CompCode))
+            .ToListAsync();
+
+        var uid = _currentUser.UserId ?? "SYSTEM";
+        var now = DateTime.Now;
+
+        // ADM_GROUP_MENU_COMP carries no freeze flag, so an un-ticked menu has to be
+        // removed — there is no flag to clear. Only the targeted companies' rows are
+        // touched; a company outside the selection keeps its grants.
+        var remove = existing.Where(x => !desired.Contains(x.MenuId)).ToList();
+        if (remove.Count > 0) _context.AdmGroupMenuComps.RemoveRange(remove);
+
+        foreach (var comp in targets)
+        {
+            var have = existing.Where(x => x.CompCode == comp).Select(x => x.MenuId).ToHashSet();
+            foreach (var menuId in desired.Where(id => !have.Contains(id)))
+                _context.AdmGroupMenuComps.Add(new AdmGroupMenuComp
+                {
+                    GroupId = groupId, MenuId = menuId, CompCode = comp,
+                    CrUid = uid, CrDt = now,
+                });
+        }
+
+        await _context.SaveChangesAsync(default);
+        return Ok(new
+        {
+            message = targets.Count == 1 ? "Company menus saved." : $"Saved for {targets.Count} companies.",
+            count = desired.Count,
+        });
+    }
+
+    // ── Companies ONE menu is granted in, for a group ───────────────────
+    // The mirror of the bulk save above: that assigns many menus to one company,
+    // this assigns one menu to many companies.
+    [HttpGet("groups/{groupId}/menus/{menuId}/companies")]
+    public async Task<IActionResult> GetMenuCompanies(string groupId, string menuId)
+    {
+        var codes = await _context.AdmGroupMenuComps
+            .Where(x => x.GroupId == groupId && x.MenuId == menuId)
+            .Select(x => x.CompCode)
+            .ToListAsync();
+        return Ok(codes);
+    }
+
+    [HttpPut("groups/{groupId}/menus/{menuId}/companies")]
+    public async Task<IActionResult> SaveMenuCompanies(string groupId, string menuId, [FromBody] SaveMenuCompaniesRequest req)
+    {
+        var desired = req.CompCodes.Distinct().ToHashSet();
+        var existing = await _context.AdmGroupMenuComps
+            .Where(x => x.GroupId == groupId && x.MenuId == menuId)
+            .ToListAsync();
+
+        var uid = _currentUser.UserId ?? "SYSTEM";
+        var now = DateTime.Now;
+
+        // No freeze flag on this table, so a removed company means deleting its row.
+        var remove = existing.Where(x => !desired.Contains(x.CompCode)).ToList();
+        if (remove.Count > 0) _context.AdmGroupMenuComps.RemoveRange(remove);
+
+        var have = existing.Select(x => x.CompCode).ToHashSet();
+        foreach (var comp in desired.Where(c => !have.Contains(c)))
+            _context.AdmGroupMenuComps.Add(new AdmGroupMenuComp
+            {
+                GroupId = groupId, MenuId = menuId, CompCode = comp,
+                CrUid = uid, CrDt = now,
+            });
+
+        await _context.SaveChangesAsync(default);
+        return Ok(new { message = "Menu companies saved.", count = desired.Count });
+    }
+
     // ── Permission flags for every menu assigned to a group ─────────────
     // Oracle SQL has no boolean type, so the CHAR(1) 'Y'/'N' flags are mapped to
     // booleans in memory — projecting the comparison into SELECT yields ORA-00904.
@@ -438,6 +570,11 @@ public class MenusController : ControllerBase
         await _context.SaveChangesAsync(default);
         return Ok(new { message = "Permissions saved." });
     }
+}
+
+public class SaveMenuCompaniesRequest
+{
+    public List<string> CompCodes { get; set; } = new();
 }
 
 public class SaveGroupMenusRequest

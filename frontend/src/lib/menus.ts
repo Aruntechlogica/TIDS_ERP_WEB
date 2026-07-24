@@ -31,6 +31,39 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export const fetchMenuTree = () => api<MenuNode[]>('/api/menus/tree');
 export const fetchMenuGroups = () => api<MenuGroup[]>('/api/menus/groups');
 export const fetchGroupMenus = (groupId: string) => api<string[]>(`/api/menus/groups/${encodeURIComponent(groupId)}/menus`);
+
+// ── Company-scoped grants (ADM_GROUP_MENU_COMP) ──
+// This is the table the runtime menu loader reads, so a menu only appears for a
+// user once it is granted to their group IN their active company.
+export interface CompanyOption { code: string; name: string }
+
+export const fetchMenuCompanies = () => api<CompanyOption[]>('/api/menus/companies');
+
+/**
+ * Sentinel for "every company". Reading with it shows only menus granted in ALL
+ * companies; saving applies the selection to each of them. Not a possible
+ * COMP_CODE — that column is VARCHAR2(3).
+ */
+export const ALL_COMPANIES = '__ALL__';
+
+// The other axis: which companies ONE menu is granted in, for a group.
+export const fetchMenuCompanyGrants = (groupId: string, menuId: string) =>
+  api<string[]>(`/api/menus/groups/${encodeURIComponent(groupId)}/menus/${encodeURIComponent(menuId)}/companies`);
+
+export const saveMenuCompanyGrants = (groupId: string, menuId: string, compCodes: string[]) =>
+  api<{ message: string; count: number }>(
+    `/api/menus/groups/${encodeURIComponent(groupId)}/menus/${encodeURIComponent(menuId)}/companies`,
+    { method: 'PUT', body: JSON.stringify({ compCodes }) },
+  );
+
+export const fetchGroupCompanyMenus = (groupId: string, compCode: string) =>
+  api<string[]>(`/api/menus/groups/${encodeURIComponent(groupId)}/companies/${encodeURIComponent(compCode)}/menus`);
+
+export const saveGroupCompanyMenus = (groupId: string, compCode: string, menuIds: string[]) =>
+  api<{ message: string; count: number }>(
+    `/api/menus/groups/${encodeURIComponent(groupId)}/companies/${encodeURIComponent(compCode)}/menus`,
+    { method: 'POST', body: JSON.stringify({ menuIds }) },
+  );
 export const saveGroupMenus = (groupId: string, menuIds: string[]) =>
   api<{ message: string; count: number }>(`/api/menus/groups/${encodeURIComponent(groupId)}/menus`, {
     method: 'POST',

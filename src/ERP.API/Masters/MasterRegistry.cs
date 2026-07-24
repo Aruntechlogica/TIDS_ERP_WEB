@@ -110,6 +110,8 @@ public static class MasterRegistry
                     new MasterField(nameof(FmCompany.CompHeader), defaultFromProp: nameof(FmCompany.CompShortName)),
                     new MasterField(nameof(FmCompany.CompNameInAr)),
                     new MasterField(nameof(FmCompany.CompAdd1)),
+                    new MasterField(nameof(FmCompany.CompAdd2)),
+                    new MasterField(nameof(FmCompany.CompAdd3)),
                     new MasterField(nameof(FmCompany.CompVatNo)),
                     new MasterField(nameof(FmCompany.CompBackgndColor)),
                     new MasterField(nameof(FmCompany.CompFrzFlag), isYnFlag: true),

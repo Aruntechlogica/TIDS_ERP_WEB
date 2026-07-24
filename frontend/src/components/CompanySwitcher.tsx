@@ -117,7 +117,7 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
             <span className="block text-[13px] font-medium text-slate-800 truncate">
               {activeCompany?.name || 'Select company'}
             </span>
-            <span className="block text-[10px] font-mono" style={{ color: accent }}>
+            <span className="block text-xs font-mono font-medium" style={{ color: accent }}>
               {activeCompany?.compCode}
             </span>
           </span>

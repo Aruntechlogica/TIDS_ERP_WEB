@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback, useMemo, Suspense, Fragment } from 'r
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
   Plus, Search, Loader2, RefreshCw, Pencil, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
-  RotateCcw,
 } from 'lucide-react';
 import {
   listMaster, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
@@ -52,17 +51,15 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const [confirmDel, setConfirmDel] = useState<{ id: string; label: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
-  // Frozen rows are hidden by default; this reveals them so they can be un-frozen.
-  const [showFrozen, setShowFrozen] = useState(false);
 
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { setRows(await listMaster(config.key, showFrozen)); }
+    try { setRows(await listMaster(config.key)); }
     catch (e) { flash('err', (e as Error).message); setRows([]); }
     finally { setLoading(false); }
-  }, [config.key, showFrozen]);
+  }, [config.key]);
 
   useEffect(() => { setSearch(''); setConfirmDel(null); load(); }, [load]);
 
@@ -79,27 +76,13 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
     return rows.filter(r => config.searchKeys.some(k => asStr(r[k]).toLowerCase().includes(q)));
   }, [rows, search, config.searchKeys]);
 
-  // The freeze flag is the column rendered as an Active/Frozen pill (see Cell) —
-  // by convention `true` means frozen.
-  const freezeField = config.columns.find(c => c.kind === 'flag')?.field;
-  const isFrozen = (r: MasterRow) => !!freezeField && r[freezeField] === true;
-
-  const unfreeze = async (r: MasterRow) => {
-    if (!freezeField) return;
-    try {
-      await updateMaster(config.key, rowId(r, config.keyFields), { ...r, [freezeField]: false });
-      flash('ok', `${asStr(r[config.displayField]) || 'Record'} restored.`);
-      load();
-    } catch (e) { flash('err', (e as Error).message); }
-  };
-
   const doDelete = async () => {
     if (!confirmDel) return;
     setDeleting(true);
     try {
       await deleteMaster(config.key, confirmDel.id);
       setConfirmDel(null);
-      flash('ok', `${confirmDel.label} frozen.`);
+      flash('ok', `${confirmDel.label} deleted.`);
       load();
     } catch (e) { flash('err', (e as Error).message); }
     finally { setDeleting(false); }
@@ -120,14 +103,6 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 className="w-56 pl-8 pr-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
               />
             </div>
-            <label
-              title="Frozen records are kept, just hidden from this list"
-              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${showFrozen ? 'text-[#2a54c0] bg-[#6a96f7]/10' : 'text-slate-400 hover:text-slate-600'}`}
-            >
-              <input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300 accent-[#2a54c0]"
-                checked={showFrozen} onChange={e => setShowFrozen(e.target.checked)} />
-              Show frozen
-            </label>
             <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600 transition-colors">
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -177,24 +152,13 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                         >
                           <Pencil size={13} /> Edit
                         </button>
-                        {/* A frozen row is already "deleted" — offer restore instead. */}
-                        {isFrozen(r) ? (
-                          <button
-                            onClick={() => unfreeze(r)}
-                            title="Restore this record"
-                            className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-emerald-700 border border-emerald-200 hover:bg-emerald-50 transition-all"
-                          >
-                            <RotateCcw size={13} /> Unfreeze
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` })}
-                            title="Freeze this record"
-                            className="ml-2 inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-all"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` })}
+                          title="Delete this record"
+                          className="ml-2 inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -212,14 +176,14 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
             <div className="p-5 flex items-start gap-3">
               <div className="h-10 w-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0"><Trash2 size={18} /></div>
               <div>
-                <h2 className="text-base font-semibold text-slate-800">Freeze record?</h2>
-                <p className="text-sm text-slate-500 mt-0.5">{confirmDel.label} will be hidden from this list. The record is kept and can be restored by un-ticking Freeze.</p>
+                <h2 className="text-base font-semibold text-slate-800">Delete record?</h2>
+                <p className="text-sm text-slate-500 mt-0.5">{confirmDel.label} will be permanently removed. This cannot be undone.</p>
               </div>
             </div>
             <div className="flex justify-end gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50/60">
               <button onClick={() => setConfirmDel(null)} disabled={deleting} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Cancel</button>
-              <button onClick={doDelete} disabled={deleting} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60">
-                {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />} Freeze
+              <button onClick={doDelete} disabled={deleting} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 bg-red-600 hover:bg-red-700 disabled:opacity-60">
+                {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />} Delete
               </button>
             </div>
           </div>
@@ -517,8 +481,10 @@ function FieldInput({
   options?: { value: string; label: string }[];
 }) {
   const label = (
-    <label className={labelCls}>
-      {f.label}{f.required && ' *'}
+    // A field with no label keeps an empty one, so continuation inputs (address
+    // lines 2 and 3) stay on the same baseline as the labelled first line.
+    <label className={labelCls} aria-label={f.placeholder || undefined}>
+      {f.label ? <>{f.label}{f.required && ' *'}</> : <>&nbsp;</>}
       {f.description && <span className="ml-1.5 font-normal text-slate-400 normal-case">— {f.description}</span>}
     </label>
   );
