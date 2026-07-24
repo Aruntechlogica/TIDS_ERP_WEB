@@ -3,9 +3,10 @@
 // To add a master: register one MasterConfig here, add a matching MasterDef on the backend
 // (ERP.API/Masters/MasterRegistry.cs), and map its ADM_MENU id → `/m/<key>` in ../menuRoutes.ts.
 // No new component or controller is needed — MasterPage.tsx renders the whole screen from this.
-import { Building2, type LucideIcon } from 'lucide-react';
+import { lazy, type ComponentType } from 'react';
+import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Contact, Landmark, Wallet, type LucideIcon } from 'lucide-react';
 
-export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color';
+export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color' | 'date';
 
 export interface MasterFieldConfig {
   /** Must match the camelCase field name the API returns (e.g. "compCode"). */
@@ -20,8 +21,28 @@ export interface MasterFieldConfig {
   placeholder?: string;
   /** Uppercase the value as the user types (codes). */
   upper?: boolean;
-  /** Half-width in the 2-col form grid (default). Set true to span the full row. */
-  full?: boolean;
+  /**
+   * Seed value on a new record. For NOT NULL columns that carry a database default
+   * (e.g. MAIN_CTL_ACNT_FLAG 'M'), this pre-fills the sensible value instead of
+   * making the user know the code.
+   */
+  defaultValue?: string | number | boolean;
+  /**
+   * Populate a 'select' from another registered master instead of static options,
+   * e.g. the Company dropdown on Division. Loaded once when the form opens.
+   */
+  optionsFrom?: {
+    master: string;
+    value: string;
+    label: string;
+    /**
+     * Narrow the list to rows whose `on` column equals the current value of another
+     * field. Used where the database only accepts valid COMBINATIONS — e.g. Sub
+     * Account must be a row in FM_MAIN_SUB for the chosen Main Account, not just any
+     * sub account.
+     */
+    filterBy?: { field: string; on: string };
+  };
   /** Groups the field under a titled section on the form. Fields with no section share the first group. */
   section?: string;
   /** Small helper line under the label (or beside a toggle). */
@@ -37,21 +58,51 @@ export interface MasterColumnConfig {
   secondary?: boolean;
 }
 
+/**
+ * Props handed to a master's own panel (`renderExtra`). `row` is the live form
+ * state, so the panel re-renders as the user types.
+ */
+export interface MasterExtraProps {
+  row: Record<string, unknown>;
+  config: MasterConfig;
+  /**
+   * True while the parent record has not been saved yet. Key fields can hold typed
+   * values before the row exists, so a panel must gate its child actions on this —
+   * not on the keys being non-empty — or it would write children against a parent
+   * the database doesn't have.
+   */
+  isNew: boolean;
+}
+
 export interface MasterConfig {
   key: string;
   title: string;
   subtitle: string;
   icon: LucideIcon;
-  /** The primary-key field (set once, at create; read-only on edit). */
-  keyField: string;
+  /**
+   * The primary-key field(s), in the order the backend's KeyProps declares them.
+   * A composite key (Division = company + code) lists every part; the API addresses
+   * such a row by joining the values with '~'.
+   */
+  keyFields: string[];
   /** Field used as the row's headline label. */
   displayField: string;
   columns: MasterColumnConfig[];
   fields: MasterFieldConfig[];
-  /** Optional per-section blurb shown in the form's left rail (keyed by section name). */
-  sections?: Record<string, string>;
   /** Fields the search box matches against. */
   searchKeys: string[];
+
+  /**
+   * This master's own side panel on the edit form — the escape hatch for anything
+   * the config can't express. Lives in its own file under components/masters/, so
+   * a change here can never affect another master. Omit for none.
+   *
+   * Lazy so a master's custom code (and its chart libraries) is only downloaded
+   * when that screen is opened.
+   */
+  renderExtra?: ComponentType<MasterExtraProps>;
+  /** Shown on create too? Default false — most panels need a saved key. */
+  extraOnCreate?: boolean;
 }
 
 export const MASTERS: Record<string, MasterConfig> = {
@@ -61,7 +112,7 @@ export const MASTERS: Record<string, MasterConfig> = {
     title: 'Company',
     subtitle: 'Maintain the companies (FM_COMPANY) available across the ERP.',
     icon: Building2,
-    keyField: 'compCode',
+    keyFields: ['compCode'],
     displayField: 'compName',
     columns: [
       { field: 'compCode', label: 'Code' },
@@ -72,21 +123,335 @@ export const MASTERS: Record<string, MasterConfig> = {
       { field: 'compFrzFlag', label: 'Status', kind: 'flag' },
     ],
     fields: [
-      { name: 'compCode', label: 'Company Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. 001', section: 'Identity' },
-      { name: 'compName', label: 'Company Name', type: 'text', required: true, maxLength: 100, full: true, placeholder: 'Full registered name', section: 'Identity' },
-      { name: 'compShortName', label: 'Short Name', type: 'text', maxLength: 30, placeholder: 'Shown in the company switcher', section: 'Identity' },
-      { name: 'compNameInAr', label: 'Name (Arabic)', type: 'text', maxLength: 100, placeholder: 'اسم الشركة', section: 'Identity' },
-      { name: 'compAdd1', label: 'Address', type: 'textarea', maxLength: 200, full: true, placeholder: 'Registered address', section: 'Contact & Tax' },
-      { name: 'compVatNo', label: 'VAT Number', type: 'text', maxLength: 30, placeholder: 'Tax registration no.', section: 'Contact & Tax' },
+      { name: 'compCode', label: 'Company Code', type: 'text', required: true, maxLength: 3, upper: true, placeholder: 'e.g. 001', section: 'Identity' },
+      { name: 'compName', label: 'Company Name', type: 'text', required: true, maxLength: 60, placeholder: 'Full registered name', section: 'Identity' },
+      { name: 'compShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Shown in the company switcher', section: 'Identity' },
+      { name: 'compNameInAr', label: 'Name (Arabic)', type: 'text', maxLength: 60, placeholder: 'اسم الشركة', section: 'Identity' },
+      { name: 'compAdd1', label: 'Address', type: 'textarea', maxLength: 100, placeholder: 'Registered address', section: 'Contact & Tax' },
+      { name: 'compVatNo', label: 'VAT Number', type: 'text', maxLength: 100, placeholder: 'Tax registration no.', section: 'Contact & Tax' },
       { name: 'compBackgndColor', label: 'Accent Colour', type: 'color', placeholder: '#2a54c0', section: 'Branding' },
-      { name: 'compFrzFlag', label: 'Freeze company', type: 'toggle', section: 'Branding', description: 'Hidden from the company switcher when frozen.' },
+      { name: 'compFrzFlag', label: 'Freeze company', type: 'toggle', section: 'Branding' },
     ],
-    sections: {
-      'Identity': 'Codes and names used to identify this company across the ERP.',
-      'Contact & Tax': 'Registered address and tax registration details.',
-      'Branding': 'How this company appears in the app.',
-    },
     searchKeys: ['compCode', 'compName', 'compShortName', 'compVatNo'],
+    renderExtra: lazy(() => import('../../components/masters/CompanyRevenue')),
+  },
+
+  // ── Currency (FM_CURRENCY) ──
+  currency: {
+    key: 'currency',
+    title: 'Currency',
+    subtitle: 'Maintain currencies (FM_CURRENCY), their decimals and display format.',
+    icon: Coins,
+    keyFields: ['currCode'],
+    displayField: 'currName',
+    columns: [
+      { field: 'currCode', label: 'Code' },
+      { field: 'currName', label: 'Currency' },
+      { field: 'currUnitName', label: 'Minor Unit', secondary: true },
+      { field: 'currDecimal', label: 'Decimals', secondary: true },
+      { field: 'currFmtMask', label: 'Format', secondary: true },
+      { field: 'currFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'currCode', label: 'Currency Code', type: 'text', required: true, maxLength: 3, upper: true, placeholder: 'e.g. AED', section: 'Identity' },
+      { name: 'currName', label: 'Currency Name', type: 'text', required: true, maxLength: 25, placeholder: 'e.g. UAE Dirham', section: 'Identity' },
+      { name: 'currUnitName', label: 'Minor Unit Name', type: 'text', maxLength: 15, placeholder: 'e.g. Fils', section: 'Identity' },
+      // NUMBER(1) in Oracle — a single digit, so 0-9 is the whole valid range.
+      { name: 'currDecimal', label: 'Decimals', type: 'number', section: 'Precision' },
+      { name: 'currTaxDecimal', label: 'Tax Decimals', type: 'number', section: 'Precision' },
+      { name: 'currPosDecimal', label: 'POS Decimals', type: 'number', section: 'Precision' },
+      { name: 'currFmtMask', label: 'Format Mask', type: 'text', maxLength: 20, placeholder: 'e.g. 999,999,990.00', section: 'Display' },
+      { name: 'currFrzFlag', label: 'Freeze currency', type: 'toggle', section: 'Display' },
+    ],
+    searchKeys: ['currCode', 'currName', 'currUnitName'],
+  },
+
+  // ── Country (OM_COUNTRY) ──
+  country: {
+    key: 'country',
+    title: 'Country',
+    subtitle: 'Maintain the countries (OM_COUNTRY) used across addresses and trade.',
+    icon: Globe,
+    keyFields: ['couCode'],
+    displayField: 'couName',
+    columns: [
+      { field: 'couCode', label: 'Code' },
+      { field: 'couName', label: 'Country' },
+      { field: 'couShortName', label: 'Short Name', secondary: true },
+      { field: 'couFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'couCode', label: 'Country Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. AE', section: 'Identity' },
+      { name: 'couName', label: 'Country Name', type: 'text', required: true, maxLength: 30, placeholder: 'e.g. United Arab Emirates', section: 'Identity' },
+      { name: 'couShortName', label: 'Short Name', type: 'text', maxLength: 15, placeholder: 'e.g. UAE', section: 'Identity' },
+      { name: 'couFrzFlag', label: 'Freeze country', type: 'toggle', section: 'Status' },
+    ],
+    searchKeys: ['couCode', 'couName', 'couShortName'],
+  },
+
+  // ── Division (FM_DIVISION) — composite key (company + code), with a Department child grid. ──
+  division: {
+    key: 'division',
+    title: 'Division',
+    subtitle: 'Maintain divisions (FM_DIVISION) and their departments, per company.',
+    icon: Network,
+    keyFields: ['compCode', 'divnCode'],
+    displayField: 'divnName',
+    columns: [
+      { field: 'compCode', label: 'Company' },
+      { field: 'divnCode', label: 'Code' },
+      { field: 'divnName', label: 'Division' },
+      { field: 'divnShortName', label: 'Short Name', secondary: true },
+      { field: 'divnIncharge', label: 'In-charge', secondary: true },
+      { field: 'frzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      // Both key parts are set at create and locked afterwards — FM_DIVISION's
+      // primary key is (DIVN_COMP_CODE, DIVN_CODE).
+      {
+        name: 'compCode', label: 'Company', type: 'select', required: true, section: 'Division Info',
+        optionsFrom: { master: 'company', value: 'compCode', label: 'compName' },
+      },
+      { name: 'divnCode', label: 'Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. D01', section: 'Division Info' },
+      { name: 'divnName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Division name', section: 'Division Info' },
+      { name: 'divnShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Division Info' },
+      { name: 'divnHeader', label: 'Header', type: 'text', required: true, maxLength: 10, placeholder: 'Header', section: 'Division Info' },
+      { name: 'divnIncharge', label: 'In-charge', type: 'text', maxLength: 15, placeholder: 'Person in charge', section: 'Division Info' },
+      { name: 'frzFlag', label: 'Freeze?', type: 'toggle', section: 'Division Info' },
+    ],
+    searchKeys: ['compCode', 'divnCode', 'divnName', 'divnShortName'],
+    renderExtra: lazy(() => import('../../components/masters/DivisionDepartments')),
+    extraOnCreate: true,
+  },
+
+  // ── Expense (OM_EXPENSE) ──
+  expense: {
+    key: 'expense',
+    title: 'Expense',
+    subtitle: 'Maintain expense heads (OM_EXPENSE) and the accounts they post to.',
+    icon: Banknote,
+    keyFields: ['expCode'],
+    displayField: 'expName',
+    columns: [
+      { field: 'expCode', label: 'Code' },
+      { field: 'expName', label: 'Expense' },
+      { field: 'expShortName', label: 'Short Name', secondary: true },
+      { field: 'expMainAcntCode', label: 'Main A/C', secondary: true },
+      { field: 'expSubAcntCode', label: 'Sub A/C', secondary: true },
+      { field: 'expFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      // EXP_CODE/NAME/SHORT_NAME/ALLOC_BY/FRZ_FLAG are all NOT NULL. Oracle stores
+      // '' as NULL, so each one has to be required or the insert fails with ORA-01400.
+      { name: 'expCode', label: 'Expense Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. FRT', section: 'Expense Info' },
+      { name: 'expName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'e.g. Freight Charges', section: 'Expense Info' },
+      { name: 'expShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'e.g. Freight', section: 'Expense Info' },
+      // OM_EXPENSE_C01 constrains this to W / V / R, so it has to be a fixed list —
+      // a free-text box could produce a value the check constraint rejects.
+      {
+        name: 'expAllocBy', label: 'Allocate By', type: 'select', required: true, section: 'Expense Info',
+        options: [
+          { value: 'W', label: 'W' },
+          { value: 'V', label: 'V' },
+          { value: 'R', label: 'R' },
+        ],
+      },
+      {
+        name: 'expMainAcntCode', label: 'Main Account', type: 'select', section: 'Accounts',
+        optionsFrom: { master: 'mainaccount', value: 'mainAcntCode', label: 'mainAcntName' },
+      },
+      // Sourced from FM_MAIN_SUB, not FM_SUB_ACCOUNT: OM_EXPENSE's foreign key is on
+      // the main/sub PAIR, so only subs paired with the chosen main are selectable.
+      {
+        name: 'expSubAcntCode', label: 'Sub Account', type: 'select', section: 'Accounts',
+        optionsFrom: {
+          master: 'mainsub', value: 'msSubAcntCode', label: 'msSubAcntName',
+          filterBy: { field: 'expMainAcntCode', on: 'msMainAcntCode' },
+        },
+      },
+      { name: 'expFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Accounts' },
+    ],
+    searchKeys: ['expCode', 'expName', 'expShortName', 'expMainAcntCode'],
+  },
+
+  // ── Main account (FM_MAIN_ACCOUNT) ──
+  mainaccount: {
+    key: 'mainaccount',
+    title: 'Main Account',
+    subtitle: 'Maintain the GL control accounts (FM_MAIN_ACCOUNT).',
+    icon: Landmark,
+    keyFields: ['mainAcntCode'],
+    displayField: 'mainAcntName',
+    columns: [
+      { field: 'mainAcntCode', label: 'Code' },
+      { field: 'mainAcntName', label: 'Account' },
+      { field: 'mainAcntShortName', label: 'Short Name', secondary: true },
+      { field: 'mainAcntCatg', label: 'Category', secondary: true },
+      { field: 'mainAcntType', label: 'Type', secondary: true },
+      { field: 'mainFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'mainAcntCode', label: 'Account Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. 100100', section: 'Account Info' },
+      { name: 'mainAcntName', label: 'Name', type: 'text', required: true, maxLength: 60, placeholder: 'Account name', section: 'Account Info' },
+      { name: 'mainAcntShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Account Info' },
+      // NOT NULL with database defaults — seeded so the user needn't know the codes.
+      { name: 'mainAcntCatg', label: 'Category', type: 'text', required: true, maxLength: 2, upper: true, placeholder: 'e.g. CA', section: 'Classification' },
+      { name: 'mainCtlAcntFlag', label: 'Control Account', type: 'text', required: true, maxLength: 1, upper: true, defaultValue: 'M', section: 'Classification' },
+      { name: 'mainAcntType', label: 'Account Type', type: 'text', required: true, maxLength: 1, upper: true, defaultValue: 'E', section: 'Classification' },
+      { name: 'mainBsLvlCode', label: 'BS Level Code', type: 'text', maxLength: 6, upper: true, section: 'Classification' },
+      { name: 'mainIeLvlCode', label: 'IE Level Code', type: 'text', maxLength: 6, upper: true, section: 'Classification' },
+      { name: 'mainTrnNo', label: 'TRN No.', type: 'text', maxLength: 100, section: 'Classification' },
+      { name: 'mainOpenEntryFlag', label: 'Open entry?', type: 'toggle', defaultValue: true, section: 'Options' },
+      { name: 'mainInterCompYn', label: 'Inter-company?', type: 'toggle', section: 'Options' },
+      { name: 'mainFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Options' },
+      { name: 'mainDesc', label: 'Description', type: 'textarea', maxLength: 2000, section: 'Options' },
+    ],
+    searchKeys: ['mainAcntCode', 'mainAcntName', 'mainAcntShortName'],
+  },
+
+  // ── Sub account (FM_SUB_ACCOUNT) ──
+  subaccount: {
+    key: 'subaccount',
+    title: 'Sub Account',
+    subtitle: 'Maintain the GL sub accounts (FM_SUB_ACCOUNT).',
+    icon: Wallet,
+    keyFields: ['subAcntCode'],
+    displayField: 'subAcntName',
+    columns: [
+      { field: 'subAcntCode', label: 'Code' },
+      { field: 'subAcntName', label: 'Account' },
+      { field: 'subAcntShortName', label: 'Short Name', secondary: true },
+      { field: 'subVatNo', label: 'VAT No.', secondary: true },
+      { field: 'subFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'subAcntCode', label: 'Account Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. 200100', section: 'Account Info' },
+      { name: 'subAcntName', label: 'Name', type: 'text', required: true, maxLength: 60, placeholder: 'Account name', section: 'Account Info' },
+      { name: 'subAcntShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Account Info' },
+      { name: 'subVatNo', label: 'VAT Number', type: 'text', maxLength: 100, section: 'Account Info' },
+      { name: 'subInterCompYn', label: 'Inter-company?', type: 'toggle', section: 'Options' },
+      { name: 'subFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Options' },
+      { name: 'subDesc', label: 'Description', type: 'textarea', maxLength: 2000, section: 'Options' },
+    ],
+    searchKeys: ['subAcntCode', 'subAcntName', 'subAcntShortName'],
+  },
+
+  // ── Reason (OM_REASON) ──
+  reason: {
+    key: 'reason',
+    title: 'Reason',
+    subtitle: 'Maintain reason codes (OM_REASON) used across transactions.',
+    icon: MessageSquare,
+    keyFields: ['resCode'],
+    displayField: 'resName',
+    columns: [
+      { field: 'resCode', label: 'Code' },
+      { field: 'resName', label: 'Reason' },
+      { field: 'resShortName', label: 'Short Name', secondary: true },
+      { field: 'resFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'resCode', label: 'Reason Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. DMG', section: 'Reason Info' },
+      { name: 'resName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'e.g. Damaged in transit', section: 'Reason Info' },
+      { name: 'resShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'e.g. Damaged', section: 'Reason Info' },
+      { name: 'resFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Reason Info' },
+    ],
+    searchKeys: ['resCode', 'resName', 'resShortName'],
+  },
+
+  // ── Terms (OM_TERM) ──
+  term: {
+    key: 'term',
+    title: 'Terms',
+    subtitle: 'Maintain payment terms (OM_TERM), due-date rules and instalments.',
+    icon: FileText,
+    keyFields: ['termCode'],
+    displayField: 'termName',
+    columns: [
+      { field: 'termCode', label: 'Code' },
+      { field: 'termShortName', label: 'Short Name' },
+      { field: 'termName', label: 'Terms' },
+      { field: 'termDays', label: 'Days', secondary: true },
+      { field: 'termGraceDays', label: 'Grace', secondary: true },
+      { field: 'termFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      // Every NOT NULL column is required — Oracle stores '' as NULL, so a blank
+      // box would fail with ORA-01400 rather than saving an empty value.
+      { name: 'termCode', label: 'Terms Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. N30', section: 'Terms Info' },
+      { name: 'termShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'e.g. Net 30', section: 'Terms Info' },
+      { name: 'termName', label: 'Description', type: 'textarea', required: true, maxLength: 2000, placeholder: 'Full terms wording', section: 'Terms Info' },
+      { name: 'termDays', label: 'Days', type: 'number', section: 'Due Date' },
+      { name: 'termGraceDays', label: 'Grace Days', type: 'number', required: true, section: 'Due Date' },
+      { name: 'termDueCalcFrom', label: 'Due Calc From', type: 'text', required: true, maxLength: 1, upper: true, section: 'Due Date' },
+      { name: 'termFixedDueDt', label: 'Fixed Due Date', type: 'date', section: 'Due Date' },
+      { name: 'termLeadTime', label: 'Lead Time', type: 'number', required: true, section: 'Due Date' },
+      { name: 'termPdcGraceDays', label: 'PDC Grace Days', type: 'number', required: true, section: 'Due Date' },
+      { name: 'termLcMandatoryYn', label: 'LC mandatory?', type: 'toggle', section: 'Controls' },
+      { name: 'termLpoMandatoryYn', label: 'LPO mandatory?', type: 'toggle', section: 'Controls' },
+      { name: 'termCreditBalYn', label: 'Credit balance?', type: 'toggle', section: 'Controls' },
+      { name: 'termFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Controls' },
+      { name: 'termPaymentPerc1', label: 'Payment %', type: 'number', section: 'Instalment 1', required: true },
+      { name: 'termCreditDays1', label: 'Credit Days', type: 'number', section: 'Instalment 1' },
+      { name: 'termAddMonths1', label: 'Add Months', type: 'number', section: 'Instalment 1' },
+      { name: 'termCalFiscal1', label: 'Cal / Fiscal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 1' },
+      { name: 'termCbPdcNormal1', label: 'CB / PDC / Normal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 1', required: true },
+      { name: 'termPaymentPerc2', label: 'Payment %', type: 'number', section: 'Instalment 2' },
+      { name: 'termCreditDays2', label: 'Credit Days', type: 'number', section: 'Instalment 2' },
+      { name: 'termAddMonths2', label: 'Add Months', type: 'number', section: 'Instalment 2' },
+      { name: 'termCalFiscal2', label: 'Cal / Fiscal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 2' },
+      { name: 'termCbPdcNormal2', label: 'CB / PDC / Normal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 2' },
+      { name: 'termPaymentPerc3', label: 'Payment %', type: 'number', section: 'Instalment 3' },
+      { name: 'termCreditDays3', label: 'Credit Days', type: 'number', section: 'Instalment 3' },
+      { name: 'termAddMonths3', label: 'Add Months', type: 'number', section: 'Instalment 3' },
+      { name: 'termCalFiscal3', label: 'Cal / Fiscal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 3' },
+      { name: 'termCbPdcNormal3', label: 'CB / PDC / Normal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 3' },
+      { name: 'termPaymentPerc4', label: 'Payment %', type: 'number', section: 'Instalment 4' },
+      { name: 'termCreditDays4', label: 'Credit Days', type: 'number', section: 'Instalment 4' },
+      { name: 'termAddMonths4', label: 'Add Months', type: 'number', section: 'Instalment 4' },
+      { name: 'termCalFiscal4', label: 'Cal / Fiscal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 4' },
+      { name: 'termCbPdcNormal4', label: 'CB / PDC / Normal', type: 'text', maxLength: 1, upper: true, section: 'Instalment 4' },
+      { name: 'termBlShortName', label: 'Short Name (2nd language)', type: 'text', maxLength: 15, section: 'Bilingual' },
+      { name: 'termBlName', label: 'Description (2nd language)', type: 'textarea', maxLength: 2000, section: 'Bilingual' },
+    ],
+    searchKeys: ['termCode', 'termName', 'termShortName'],
+  },
+
+  // ── Salesman (OM_SALESMAN) ──
+  salesman: {
+    key: 'salesman',
+    title: 'Salesman',
+    subtitle: 'Maintain salesmen (OM_SALESMAN), their supervisors and device access.',
+    icon: Contact,
+    keyFields: ['smCode'],
+    displayField: 'smName',
+    columns: [
+      { field: 'smCode', label: 'Code' },
+      { field: 'smName', label: 'Salesman' },
+      { field: 'smShortName', label: 'Short Name', secondary: true },
+      { field: 'smSupervisorCode', label: 'Supervisor', secondary: true },
+      { field: 'smEmpCode', label: 'Employee', secondary: true },
+      { field: 'smFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'smCode', label: 'Salesman Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. S01', section: 'Salesman Info' },
+      { name: 'smName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Full name', section: 'Salesman Info' },
+      { name: 'smShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Salesman Info' },
+      { name: 'smDesc', label: 'Description', type: 'text', maxLength: 30, placeholder: 'Description', section: 'Salesman Info' },
+      // A supervisor is itself a salesman, so the list comes from this same master.
+      {
+        name: 'smSupervisorCode', label: 'Supervisor', type: 'select', section: 'Reporting',
+        optionsFrom: { master: 'salesman', value: 'smCode', label: 'smName' },
+      },
+      { name: 'smEmpCode', label: 'Employee Code', type: 'text', maxLength: 5, upper: true, placeholder: 'HR employee code', section: 'Reporting' },
+      { name: 'smDeviceId', label: 'Device ID', type: 'text', maxLength: 100, placeholder: 'Handheld / POS device', section: 'Device Access' },
+      { name: 'smAuthPin', label: 'Auth PIN', type: 'text', maxLength: 10, placeholder: 'Device PIN', section: 'Device Access' },
+      { name: 'smFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Device Access' },
+      { name: 'smFrzFlagDt', label: 'Frozen On', type: 'date', section: 'Device Access' },
+    ],
+    searchKeys: ['smCode', 'smName', 'smShortName', 'smEmpCode'],
+    renderExtra: lazy(() => import('../../components/masters/SalesmanScope')),
+    extraOnCreate: true,
   },
 };
 

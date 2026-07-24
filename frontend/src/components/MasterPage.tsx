@@ -1,12 +1,11 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
   Plus, Search, Loader2, RefreshCw, Pencil, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
-  TrendingUp, TrendingDown, ArrowUpRight,
+  RotateCcw,
 } from 'lucide-react';
-import { AreaChart, Area, ResponsiveContainer, XAxis, Tooltip as RTooltip } from 'recharts';
 import {
-  listMaster, getMaster, createMaster, updateMaster, deleteMaster, type MasterRow,
+  listMaster, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
 } from '../lib/master';
 import type { MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
 import SearchableSelect from './SearchableSelect';
@@ -33,7 +32,9 @@ function groupFields(fields: MasterFieldConfig[]): { name?: string; fields: Mast
 function emptyForm(cfg: MasterConfig): MasterRow {
   const f: MasterRow = {};
   for (const field of cfg.fields) {
+    if (field.defaultValue !== undefined) { f[field.name] = field.defaultValue; continue; }
     f[field.name] = field.type === 'toggle' ? false
+      : field.type === 'date' ? ''
       : field.type === 'number' ? 0
       : field.type === 'select' ? (field.options?.[0]?.value ?? '')
       : '';
@@ -48,19 +49,20 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
   const [rows, setRows] = useState<MasterRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
-  const [error, setError] = useState('');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const [confirmDel, setConfirmDel] = useState<{ id: string; label: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // Frozen rows are hidden by default; this reveals them so they can be un-frozen.
+  const [showFrozen, setShowFrozen] = useState(false);
 
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
 
   const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try { setRows(await listMaster(config.key)); }
-    catch (e) { setError((e as Error).message); setRows([]); }
+    setLoading(true);
+    try { setRows(await listMaster(config.key, showFrozen)); }
+    catch (e) { flash('err', (e as Error).message); setRows([]); }
     finally { setLoading(false); }
-  }, [config.key]);
+  }, [config.key, showFrozen]);
 
   useEffect(() => { setSearch(''); setConfirmDel(null); load(); }, [load]);
 
@@ -77,13 +79,27 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
     return rows.filter(r => config.searchKeys.some(k => asStr(r[k]).toLowerCase().includes(q)));
   }, [rows, search, config.searchKeys]);
 
+  // The freeze flag is the column rendered as an Active/Frozen pill (see Cell) —
+  // by convention `true` means frozen.
+  const freezeField = config.columns.find(c => c.kind === 'flag')?.field;
+  const isFrozen = (r: MasterRow) => !!freezeField && r[freezeField] === true;
+
+  const unfreeze = async (r: MasterRow) => {
+    if (!freezeField) return;
+    try {
+      await updateMaster(config.key, rowId(r, config.keyFields), { ...r, [freezeField]: false });
+      flash('ok', `${asStr(r[config.displayField]) || 'Record'} restored.`);
+      load();
+    } catch (e) { flash('err', (e as Error).message); }
+  };
+
   const doDelete = async () => {
     if (!confirmDel) return;
     setDeleting(true);
     try {
       await deleteMaster(config.key, confirmDel.id);
       setConfirmDel(null);
-      flash('ok', `${confirmDel.label} deleted.`);
+      flash('ok', `${confirmDel.label} frozen.`);
       load();
     } catch (e) { flash('err', (e as Error).message); }
     finally { setDeleting(false); }
@@ -91,7 +107,6 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
 
   return (
     <div className="flex flex-col h-full gap-4">
-      {error && <div className="px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>}
 
       {/* Table card — the toolbar lives in its header, so no wasted band above. */}
       <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
@@ -105,6 +120,14 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 className="w-56 pl-8 pr-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
               />
             </div>
+            <label
+              title="Frozen records are kept, just hidden from this list"
+              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${showFrozen ? 'text-[#2a54c0] bg-[#6a96f7]/10' : 'text-slate-400 hover:text-slate-600'}`}
+            >
+              <input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300 accent-[#2a54c0]"
+                checked={showFrozen} onChange={e => setShowFrozen(e.target.checked)} />
+              Show frozen
+            </label>
             <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600 transition-colors">
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -139,12 +162,12 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map(r => {
-                  const id = asStr(r[config.keyField]);
+                  const id = rowId(r, config.keyFields);
                   return (
                     <tr key={id} className="hover:bg-slate-50/60 transition-colors">
                       {config.columns.map(c => (
                         <td key={c.field} className={`px-4 py-3 ${c.secondary ? 'hidden md:table-cell' : ''}`}>
-                          <Cell row={r} field={c.field} kind={c.kind} isKey={c.field === config.keyField} />
+                          <Cell row={r} field={c.field} kind={c.kind} isKey={c.field === config.keyFields[0]} />
                         </td>
                       ))}
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -154,13 +177,24 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                         >
                           <Pencil size={13} /> Edit
                         </button>
-                        <button
-                          onClick={() => setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` })}
-                          title="Delete"
-                          className="ml-2 inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        {/* A frozen row is already "deleted" — offer restore instead. */}
+                        {isFrozen(r) ? (
+                          <button
+                            onClick={() => unfreeze(r)}
+                            title="Restore this record"
+                            className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-emerald-700 border border-emerald-200 hover:bg-emerald-50 transition-all"
+                          >
+                            <RotateCcw size={13} /> Unfreeze
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` })}
+                            title="Freeze this record"
+                            className="ml-2 inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-all"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -178,14 +212,14 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
             <div className="p-5 flex items-start gap-3">
               <div className="h-10 w-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0"><Trash2 size={18} /></div>
               <div>
-                <h2 className="text-base font-semibold text-slate-800">Delete record?</h2>
-                <p className="text-sm text-slate-500 mt-0.5">{confirmDel.label} will be permanently removed. This cannot be undone.</p>
+                <h2 className="text-base font-semibold text-slate-800">Freeze record?</h2>
+                <p className="text-sm text-slate-500 mt-0.5">{confirmDel.label} will be hidden from this list. The record is kept and can be restored by un-ticking Freeze.</p>
               </div>
             </div>
             <div className="flex justify-end gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50/60">
               <button onClick={() => setConfirmDel(null)} disabled={deleting} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Cancel</button>
-              <button onClick={doDelete} disabled={deleting} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 bg-red-600 hover:bg-red-700 disabled:opacity-60">
-                {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />} Delete
+              <button onClick={doDelete} disabled={deleting} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60">
+                {deleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />} Freeze
               </button>
             </div>
           </div>
@@ -225,8 +259,43 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   }, [config.key, routeId, isEdit]);
 
   const set = (name: string, v: unknown) => {
+    // Clear dependents: a sub account valid for the old main account is not
+    // necessarily a legal pairing under the new one.
+    for (const dep of config.fields) {
+      if (dep.optionsFrom?.filterBy?.field === name) {
+        setForm(prev => ({ ...prev, [dep.name]: '' }));
+      }
+    }
     setForm(f => ({ ...f, [name]: v }));
     setFieldErr(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
+  };
+
+  /** Show the first invalid field: scroll it into view and focus its input. */
+  const revealField = (name: string) => {
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-field="${name}"]`);
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el?.querySelector<HTMLElement>('input, textarea, select, button')?.focus();
+    });
+  };
+
+  /**
+   * A save rejected by the database. When the server names a field, show the
+   * message under that input (using this master's label) instead of a banner —
+   * a banner saying "COMP_NAME is required" is not actionable.
+   */
+  const showSaveError = (e: unknown) => {
+    const err = e as ApiError;
+    const field = err?.field;
+    if (field && config.fields.some(f => f.name === field)) {
+      const label = config.fields.find(f => f.name === field)!.label;
+      const msg = err.message.replace(new RegExp(`^${field}\b`), label);
+      setFieldErr(prev => ({ ...prev, [field]: msg }));
+      setErr('');
+      revealField(field);
+    } else {
+      setErr((e as Error).message);
+    }
   };
 
   const submit = async () => {
@@ -237,7 +306,15 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       else if (field.maxLength && val.length > field.maxLength) fe[field.name] = `Maximum ${field.maxLength} characters.`;
     }
     setFieldErr(fe);
-    if (Object.keys(fe).length > 0) { setErr(Object.values(fe)[0]); return; }
+    const bad = Object.keys(fe);
+    if (bad.length > 0) {
+      // No banner — each message is rendered under its own field.
+      setErr('');
+      // The form scrolls inside a fixed-height card, so an invalid field can sit
+      // off-screen. Bring the first one into view and focus it.
+      revealField(bad[0]);
+      return;
+    }
 
     setSaving(true); setErr('');
     try {
@@ -245,77 +322,115 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         await updateMaster(config.key, routeId, form);
         navigate(backTo, { state: { flash: `${config.title} updated.` } });
       } else {
-        await createMaster(config.key, form);
-        navigate(backTo, { state: { flash: `${config.title} created.` } });
+        const saved = await createMaster(config.key, form);
+        // A master with a child panel continues straight to its edit page — children
+        // can only be added once the parent exists, so bouncing to the list would
+        // force the user to find and reopen the record they just created.
+        if (config.renderExtra) {
+          const id = rowId(saved ?? form, config.keyFields);
+          navigate(`/m/${config.key}/${encodeURIComponent(id)}/edit`,
+            { replace: true, state: { flash: `${config.title} created.` } });
+        } else {
+          navigate(backTo, { state: { flash: `${config.title} created.` } });
+        }
       }
-    } catch (e) { setErr((e as Error).message); setSaving(false); }
+    } catch (e) { showSaveError(e); setSaving(false); }
   };
 
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all disabled:bg-slate-100 disabled:text-slate-400';
   const label = 'text-xs font-medium text-slate-500 mb-1 block';
   const fieldCls = (name: string) => fieldErr[name] ? `${field} border-red-400 bg-red-50/40 focus:border-red-500 focus:ring-red-500/10` : field;
 
-  // On edit, companies get a revenue section on the right, inside the same card.
-  const showRevenue = isEdit && config.key === 'company' && !loading;
+  // Fields declaring `optionsFrom` pull their dropdown from another master (e.g.
+  // Division's Company list). The raw rows are kept so a dependent field can be
+  // filtered against the current form values on every render.
+  const [lookupRows, setLookupRows] = useState<Record<string, MasterRow[]>>({});
+  useEffect(() => {
+    const wanted = config.fields.filter(f => f.optionsFrom);
+    if (!wanted.length) return;
+    let live = true;
+    Promise.all(wanted.map(async f => [f.name, await listMaster(f.optionsFrom!.master)] as const))
+      .then(pairs => { if (live) setLookupRows(Object.fromEntries(pairs)); })
+      .catch(e => { if (live) setErr((e as Error).message); });
+    return () => { live = false; };
+  }, [config.fields]);
+
+  /** Options for a lookup field, narrowed by its `filterBy` parent when it has one. */
+  const optionsFor = (f: MasterFieldConfig) => {
+    const src = f.optionsFrom;
+    if (!src) return undefined;
+    let rows = lookupRows[f.name] ?? [];
+    if (src.filterBy) {
+      const parent = asStr(form[src.filterBy.field]);
+      // No parent chosen yet → no valid combinations to offer.
+      rows = parent ? rows.filter(r => asStr(r[src.filterBy!.on]) === parent) : [];
+    }
+    return rows.map(r => ({ value: asStr(r[src.value]), label: asStr(r[src.label]) || asStr(r[src.value]) }));
+  };
+
+  // A master can supply its own side panel via `renderExtra` (see registry.ts).
+  // The engine never names a specific master, so one master's panel can't leak
+  // into another's screen.
+  const Extra = config.renderExtra;
+  const showExtra = !!Extra && !loading && (isEdit || !!config.extraOnCreate);
 
   const formBody = (
-    <div className="px-6 py-6">
-      {err && (
-        <div className="flex items-start gap-2.5 mb-5 px-3 py-2.5 rounded-lg bg-red-50 border border-red-200">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-red-600" />
-          <p className="text-sm text-red-700 flex-1">{err}</p>
-          <button onClick={() => setErr('')} className="shrink-0 text-red-400 hover:text-red-600"><X size={14} /></button>
-        </div>
-      )}
-
-      {/* All sections on one layout — larger sections span the row, small ones sit side by side. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 auto-rows-min">
-        {groupFields(config.fields).map((group, gi) => {
-          const wide = group.fields.length >= 3;   // gets its own full-width row
-          return (
-            <section
-              key={group.name ?? gi}
-              className={`rounded-xl border border-slate-200/70 bg-slate-50/40 p-4 ${wide ? 'md:col-span-2' : ''}`}
-            >
-              <div className="flex items-start gap-2.5 mb-4">
-                <span className="h-6 w-6 shrink-0 rounded-lg bg-[#6a96f7]/12 text-[#2a54c0] flex items-center justify-center text-xs font-bold">{gi + 1}</span>
-                <div className="min-w-0">
-                  {group.name && <h4 className="text-sm font-semibold text-slate-800 leading-tight">{group.name}</h4>}
-                  {group.name && config.sections?.[group.name] && (
-                    <p className="text-xs text-slate-400 mt-0.5 leading-snug">{config.sections[group.name]}</p>
-                  )}
-                </div>
+    <div className="flex-1 min-h-0 overflow-auto px-6 py-6">
+      {/* ONE uniform grid for every field, so each input is exactly one column wide
+          regardless of which section it belongs to. Section titles are full-width
+          separator rows inside the same grid rather than nested cards — nesting was
+          what made some inputs twice the width of others. */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
+        {groupFields(config.fields).map((group, gi) => (
+          <Fragment key={group.name ?? gi}>
+            {group.name && (
+              <div className={`col-span-full flex items-center gap-3 ${gi > 0 ? 'mt-2' : ''}`}>
+                <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
+                  {group.name}
+                </span>
+                <span className="flex-1 h-px bg-slate-100" />
               </div>
+            )}
 
-              <div className={`grid gap-x-4 gap-y-3.5 ${wide ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
-                {group.fields.map(f => (
-                  <div key={f.name} className={(f.full || f.type === 'textarea' || f.type === 'toggle') && wide ? 'sm:col-span-2' : ''}>
-                    <FieldInput
-                      f={f}
-                      value={form[f.name]}
-                      disabled={isEdit && f.name === config.keyField}
-                      invalid={!!fieldErr[f.name]}
-                      onChange={v => set(f.name, v)}
-                      labelCls={label}
-                      fieldCls={fieldCls(f.name)}
-                    />
-                    {fieldErr[f.name] && (
-                      <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600"><AlertTriangle size={11} />{fieldErr[f.name]}</span>
-                    )}
-                  </div>
-                ))}
+            {group.fields.map(f => (
+              // Only a textarea breaks the single-column rule — it needs the room.
+              <div key={f.name} data-field={f.name}
+                className={f.type === 'textarea' ? 'md:col-span-2 xl:col-span-3' : ''}>
+                <FieldInput
+                  f={f}
+                  value={form[f.name]}
+                  disabled={isEdit && config.keyFields.includes(f.name)}
+                  invalid={!!fieldErr[f.name]}
+                  onChange={v => set(f.name, v)}
+                  labelCls={label}
+                  fieldCls={fieldCls(f.name)}
+                  options={optionsFor(f)}
+                />
+                {fieldErr[f.name] && (
+                  <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600"><AlertTriangle size={11} />{fieldErr[f.name]}</span>
+                )}
               </div>
-            </section>
-          );
-        })}
+            ))}
+          </Fragment>
+        ))}
       </div>
     </div>
   );
 
   return (
-    <div className="flex flex-col">
-      {/* One unified card: header + (form | revenue) + actions. */}
-      <div className="bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
+    // h-full + min-h-0 so the card fills the main area and the form scrolls
+    // inside it, rather than leaving dead space below a short form.
+    <div className="flex flex-col h-full">
+      {/* Field problems appear under their input; only errors that belong to no
+          field (network, duplicate key) surface here, clear of the form. */}
+      {err && (
+        <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-red-600 text-white text-sm max-w-md">
+          <span className="flex-1">{err}</span>
+          <button onClick={() => setErr('')} className="text-white/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
+      {/* One unified card: header + (form | side panel) + actions. */}
+      <div className="flex-1 min-h-0 bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
         {/* Card header — back button lives here, inside the form */}
         <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-100">
           <button
@@ -332,23 +447,23 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             <p className="text-xs text-slate-400 truncate">
               <Link to={backTo} className="hover:text-[#2a54c0]">{config.title}</Link>
               <span className="mx-1.5 text-slate-300">/</span>
-              {isEdit ? asStr(form[config.keyField]) || 'Edit' : 'New record'}
+              {isEdit ? config.keyFields.map(k => asStr(form[k])).filter(Boolean).join(' / ') || 'Edit' : 'New record'}
             </p>
           </div>
         </div>
 
         {loading ? (
-          <div className="h-64 flex items-center justify-center text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
-        ) : showRevenue ? (
-          // Form on the left, revenue section on the right — both inside this card.
-          <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px]">
+          <div className="flex-1 flex items-center justify-center text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
+        ) : showExtra && Extra ? (
+          // Form on the left, the master's own panel on the right — both inside this card.
+          <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1fr_360px] xl:grid-rows-1">
             {formBody}
-            <div className="border-t xl:border-t-0 xl:border-l border-slate-100 bg-slate-50/30 p-5">
-              <RevenuePanel
-                compCode={asStr(form[config.keyField])}
-                name={asStr(form[config.displayField])}
-                accent={/^#[0-9a-fA-F]{6}$/.test(asStr(form['compBackgndColor'])) ? asStr(form['compBackgndColor']) : ACCENT}
-              />
+            <div className="min-h-0 overflow-auto border-t xl:border-t-0 xl:border-l border-slate-100 bg-slate-50/30 p-5">
+              {/* Suspense covers the lazy import; a master's panel failing to load
+                  must never take the form down with it. */}
+              <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-300"><Loader2 size={18} className="animate-spin" /></div>}>
+                <Extra row={form} config={config} isNew={!isEdit} />
+              </Suspense>
             </div>
           </div>
         ) : (
@@ -365,99 +480,6 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       </div>
     </div>
   );
-}
-
-// ───────────────────────── Company revenue panel ─────────────────────────
-// Sample figures for now (deterministic per company code) — swap for a real
-// finance endpoint (e.g. GET /api/master/company/{code}/revenue) later.
-function RevenuePanel({ compCode, name, accent }: { compCode: string; name: string; accent: string }) {
-  const data = useMemo(() => buildRevenue(compCode), [compCode]);
-  const fmt = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(0)}K` : `${n}`;
-  const up = data.yoyPct >= 0;
-
-  return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between mb-3">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-slate-800">Revenue</h3>
-          <p className="text-xs text-slate-400 truncate">{name || compCode}</p>
-        </div>
-        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-600 border border-amber-100">Sample</span>
-      </div>
-
-      {/* Headline: this year + YoY */}
-      <div className="flex items-end gap-2">
-        <span className="text-2xl font-semibold text-slate-800 tracking-tight">AED {fmt(data.thisYear)}</span>
-        <span className={`mb-1 inline-flex items-center gap-0.5 text-xs font-medium ${up ? 'text-emerald-600' : 'text-red-500'}`}>
-          {up ? <TrendingUp size={13} /> : <TrendingDown size={13} />}{Math.abs(data.yoyPct)}%
-        </span>
-      </div>
-      <p className="text-xs text-slate-400">This year · vs AED {fmt(data.lastYear)} last year</p>
-
-      {/* Mini trend chart */}
-      <div className="h-32 mt-3 -mx-1">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data.months} margin={{ top: 6, right: 8, left: 8, bottom: 0 }}>
-            <defs>
-              <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={accent} stopOpacity={0.35} />
-                <stop offset="100%" stopColor={accent} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <XAxis dataKey="m" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#94a3b8' }} interval={0} />
-            <RTooltip
-              cursor={{ stroke: accent, strokeOpacity: 0.3 }}
-              contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12, boxShadow: '0 4px 16px rgba(15,23,42,0.08)' }}
-              formatter={(v: number) => [`AED ${fmt(v)}`, 'Revenue']}
-              labelStyle={{ color: '#64748b' }}
-            />
-            <Area type="monotone" dataKey="v" stroke={accent} strokeWidth={2} fill="url(#revFill)" />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Footer stats */}
-      <div className="grid grid-cols-2 gap-3 mt-4">
-        <Stat label="Total revenue" value={`AED ${fmt(data.total)}`} />
-        <Stat label="Orders (YTD)" value={data.orders.toLocaleString()} />
-      </div>
-
-      <button className="mt-4 flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#2a54c0] transition-colors py-1">
-        View full report <ArrowUpRight size={13} />
-      </button>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-slate-200/70 bg-white px-4 py-3">
-      <p className="text-[11px] text-slate-400">{label}</p>
-      <p className="text-sm font-semibold text-slate-800 mt-0.5">{value}</p>
-    </div>
-  );
-}
-
-// Deterministic sample revenue derived from the company code, so each company
-// shows stable, distinct numbers until a real finance feed is connected.
-function buildRevenue(code: string) {
-  let h = 2166136261;
-  for (const ch of code || 'X') { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
-  const rnd = () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
-
-  const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul'];
-  const base = 40000 + Math.floor(rnd() * 90000);
-  let cur = base;
-  const months = labels.map(m => {
-    cur = Math.max(8000, Math.floor(cur * (0.82 + rnd() * 0.5)));
-    return { m, v: cur };
-  });
-  const thisYear = months.reduce((s, x) => s + x.v, 0);
-  const yoyPct = Math.round((rnd() * 40 - 12) * 10) / 10;
-  const lastYear = Math.max(10000, Math.round(thisYear / (1 + yoyPct / 100)));
-  const total = thisYear + lastYear + Math.floor(rnd() * thisYear);
-  const orders = 120 + Math.floor(rnd() * 900);
-  return { months, thisYear, lastYear, yoyPct, total, orders };
 }
 
 // ───────────────────────── Table cell ─────────────────────────
@@ -482,7 +504,7 @@ function Cell({ row, field, kind, isKey }: { row: MasterRow; field: string; kind
 
 // ───────────────────────── Field input ─────────────────────────
 function FieldInput({
-  f, value, disabled, invalid, onChange, labelCls, fieldCls,
+  f, value, disabled, invalid, onChange, labelCls, fieldCls, options,
 }: {
   f: MasterFieldConfig;
   value: unknown;
@@ -491,6 +513,8 @@ function FieldInput({
   onChange: (v: unknown) => void;
   labelCls: string;
   fieldCls: string;
+  /** Loaded from another master when the field declares `optionsFrom`. */
+  options?: { value: string; label: string }[];
 }) {
   const label = (
     <label className={labelCls}>
@@ -502,19 +526,40 @@ function FieldInput({
   if (f.type === 'toggle') {
     const on = value === true;
     return (
-      <button
-        type="button"
-        onClick={() => onChange(!on)}
-        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl border text-left transition-all ${on ? 'border-[#6a96f7]/50 bg-[#6a96f7]/[0.05]' : 'border-slate-200 bg-slate-50/40 hover:bg-slate-50'}`}
-      >
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium text-slate-700">{f.label}</span>
-          {f.description && <span className="block text-xs text-slate-400 mt-0.5">{f.description}</span>}
-        </span>
-        <span className={`shrink-0 w-9 h-5 rounded-full transition-colors relative ${on ? '' : 'bg-slate-300'}`} style={on ? { background: ACCENT } : undefined}>
-          <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-4' : 'left-0.5'}`} />
-        </span>
-      </button>
+      <>
+        {/* An empty label keeps the control on the same baseline as the inputs
+            beside it — a toggle carries its own caption, so the slot would
+            otherwise be blank and the row would sit higher than its neighbours. */}
+        <label className={labelCls} aria-hidden="true">&nbsp;</label>
+        <button
+          type="button"
+          onClick={() => onChange(!on)}
+          className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg border text-left transition-all ${on ? 'border-[#6a96f7]/50 bg-[#6a96f7]/[0.05]' : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'}`}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm text-slate-700">{f.label}</span>
+            {f.description && <span className="block text-xs text-slate-400 mt-0.5">{f.description}</span>}
+          </span>
+          <span className={`shrink-0 w-9 h-5 rounded-full transition-colors relative ${on ? '' : 'bg-slate-300'}`} style={on ? { background: ACCENT } : undefined}>
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-4' : 'left-0.5'}`} />
+          </span>
+        </button>
+      </>
+    );
+  }
+
+  if (f.type === 'date') {
+    return (
+      <>
+        {label}
+        <input
+          type="date"
+          className={fieldCls}
+          disabled={disabled}
+          value={asStr(value)}
+          onChange={e => onChange(e.target.value)}
+        />
+      </>
     );
   }
 
@@ -526,9 +571,10 @@ function FieldInput({
           <SearchableSelect
             value={asStr(value)}
             onChange={v => onChange(v)}
-            options={(f.options ?? []).map(o => ({ value: o.value, label: o.label }))}
+            options={options ?? (f.options ?? []).map(o => ({ value: o.value, label: o.label }))}
+            disabled={disabled}
             placeholder={f.placeholder ?? 'Select…'}
-            emptyText="No options"
+            emptyText={f.optionsFrom ? 'Loading…' : 'No options'}
           />
         </div>
       </>

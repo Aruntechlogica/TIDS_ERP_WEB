@@ -1,5 +1,6 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Settings, Users, LogOut, Menu, LayoutGrid, FileText, ShoppingCart, Boxes, ChevronDown, ChevronRight, Star, X, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { Home, Settings, Users, LogOut, Menu, ChevronDown, ChevronRight, Star, X, ShieldCheck } from 'lucide-react';
+import { iconForMenu } from '../lib/menuIcons';
 import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from '../lib/auth';
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
@@ -14,17 +15,7 @@ import ProfileDialog from './ProfileDialog';
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
 
-// Pick a sensible icon for a legacy menu name.
-function iconFor(name: string): LucideIcon {
-  const n = name.toLowerCase();
-  if (/admin/.test(n)) return Settings;
-  if (/dashboard|home/.test(n)) return Home;
-  if (/user|employee|staff/.test(n)) return Users;
-  if (/report|print|document/.test(n)) return FileText;
-  if (/sale|order|purchase|invoice/.test(n)) return ShoppingCart;
-  if (/stock|inventory|item/.test(n)) return Boxes;
-  return LayoutGrid;
-}
+// Menu icons live in lib/menuIcons.ts — see iconForMenu().
 
 interface MenuNode extends MenuItem {
   children: MenuNode[];
@@ -114,7 +105,8 @@ export default function MainLayout() {
     const href = hrefFor(node);
     const isActive = activeKey === node.menuId;
     const isOpen = expanded[node.menuId] ?? false;
-    const Icon = depth === 0 ? iconFor(node.menuScrName) : LayoutGrid;
+    // Sub-menus get a matched icon too; only unmatched names fall back to the grid.
+    const Icon = iconForMenu(node.menuId, node.menuScrName, node.menuImage);
 
     const rowClass = `flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all cursor-pointer ${
       isActive

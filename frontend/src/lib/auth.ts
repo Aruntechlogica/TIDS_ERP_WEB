@@ -64,6 +64,8 @@ export interface MenuItem {
   menuActionType: string | null;
   menuLevel: number | null;
   menuDispSeqNo: number | null;
+  /** Lucide icon name from ADM_MENU.MENU_IMAGE; null falls back to the name rules. */
+  menuImage: string | null;
   isSuperAdmin: boolean;
 }
 

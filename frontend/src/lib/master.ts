@@ -5,6 +5,19 @@ import { API_BASE, getToken } from './auth';
 
 export type MasterRow = Record<string, unknown>;
 
+/**
+ * A failed save. `field` is set when the server could trace the problem to one
+ * field (see MasterController.SaveError), so the form can show the message under
+ * that input instead of in a banner.
+ */
+export class ApiError extends Error {
+  field?: string;
+  constructor(message: string, field?: string) {
+    super(message);
+    this.field = field;
+  }
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -15,17 +28,45 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    // Surface the server's message (e.g. "A record with … already exists.").
+    // Surface the server's message (e.g. "A record with … already exists."), and
+    // its field when the body is a structured SaveError.
     let msg = `${init?.method ?? 'GET'} ${path} failed (${res.status})`;
-    try { const b = await res.text(); if (b) msg = b; } catch { /* ignore */ }
-    throw new Error(msg);
+    let field: string | undefined;
+    try {
+      const body = await res.text();
+      if (body) {
+        msg = body;
+        try {
+          const parsed = JSON.parse(body) as { field?: string; message?: string };
+          if (parsed && typeof parsed === 'object' && parsed.message) {
+            msg = parsed.message;
+            field = parsed.field ?? undefined;
+          }
+        } catch { /* plain-text message */ }
+      }
+    } catch { /* ignore */ }
+    throw new ApiError(msg, field);
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
 const enc = encodeURIComponent;
 
-export const listMaster = (key: string) => api<MasterRow[]>(`/api/master/${enc(key)}`);
+/**
+ * The URL id for a row. A composite key (Division = company + code) joins its parts
+ * with '~', in the same order the backend's KeyProps declares them — the separator
+ * is safe because legacy codes are alphanumeric.
+ */
+export const rowId = (row: MasterRow, keyFields: string[]): string =>
+  keyFields.map(k => (row[k] == null ? '' : String(row[k]))).join('~');
+
+/**
+ * Frozen rows are hidden by default — DELETE freezes rather than removes, so the
+ * server filters them out unless asked. Pass true to include them (how a frozen
+ * record is found again and un-frozen).
+ */
+export const listMaster = (key: string, includeFrozen = false) =>
+  api<MasterRow[]>(`/api/master/${enc(key)}${includeFrozen ? '?includeFrozen=true' : ''}`);
 export const getMaster = (key: string, id: string) => api<MasterRow>(`/api/master/${enc(key)}/${enc(id)}`);
 export const createMaster = (key: string, body: MasterRow) =>
   api<MasterRow>(`/api/master/${enc(key)}`, { method: 'POST', body: JSON.stringify(body) });

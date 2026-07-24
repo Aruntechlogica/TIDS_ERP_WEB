@@ -32,6 +32,8 @@ public class MenuController : ControllerBase
         public string? MenuActionType { get; set; }
         public int? MenuLevel { get; set; }
         public int? MenuDispSeqNo { get; set; }
+        /// <summary>Lucide icon name for the sidebar; null falls back to the name rules.</summary>
+        public string? MenuImage { get; set; }
         public bool IsSuperAdmin { get; set; }
     }
 
@@ -155,6 +157,7 @@ public class MenuController : ControllerBase
         MenuActionType = m.MenuActionType,
         MenuLevel = m.MenuLevel,
         MenuDispSeqNo = m.MenuDispSeqNo,
+        MenuImage = m.MenuImage,
         IsSuperAdmin = isSuperAdmin,
     };
 }

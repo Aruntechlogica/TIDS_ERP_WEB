@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Search, Check } from 'lucide-react';
 
 const ACCENT = '#2a54c0';
@@ -32,8 +33,12 @@ export default function SearchableSelect({
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // Screen position of the panel. It renders in a portal with `position: fixed`,
+  // so opening it never grows the scrolling form or nudges other fields.
+  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const selected = options.find(o => o.value === value);
 
@@ -45,11 +50,38 @@ export default function SearchableSelect({
     );
   }, [options, query]);
 
-  // Close when clicking outside.
+  // Anchor the panel directly under the trigger. It always opens downward — the
+  // portal keeps it clear of the form's scrolling, so there's no need to flip.
+  const place = () => {
+    const r = rootRef.current?.getBoundingClientRect();
+    if (!r) return;
+    setPos({ top: r.bottom + 4, left: r.left, width: r.width });
+  };
+
+  useLayoutEffect(() => {
+    if (open) place();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  // Follow the trigger while any ancestor scrolls (capture catches nested scrollers).
+  useEffect(() => {
+    if (!open) return;
+    const onMove = () => place();
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => {
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
+    };
+  }, [open]);
+
+  // Close when clicking outside — the panel is in a portal, so it must be checked
+  // separately from the trigger.
   useEffect(() => {
     if (!open) return;
     const onDocDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!rootRef.current?.contains(t) && !panelRef.current?.contains(t)) setOpen(false);
     };
     document.addEventListener('mousedown', onDocDown);
     return () => document.removeEventListener('mousedown', onDocDown);
@@ -115,10 +147,14 @@ export default function SearchableSelect({
         <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
-      {/* Dropdown */}
-      {open && (
-        <div className="absolute z-50 mt-1 w-full rounded-lg border border-slate-200 bg-white shadow-xl overflow-hidden">
-          <div className="flex items-center gap-2 px-2.5 py-2 border-b border-slate-100">
+      {/* Dropdown — portalled to <body> so it can never resize the form it sits in. */}
+      {open && pos && createPortal(
+        <div
+          ref={panelRef}
+          style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width }}
+          className="z-[200] rounded-lg border border-slate-200 bg-white shadow-xl overflow-hidden"
+        >
+          <div className="flex items-center gap-2 px-2.5 py-1.5 border-b border-slate-100">
             <Search size={14} className="text-slate-400 shrink-0" />
             <input
               ref={inputRef}
@@ -130,7 +166,10 @@ export default function SearchableSelect({
             />
           </div>
 
-          <div ref={listRef} className="max-h-56 overflow-auto py-1">
+          {/* Max-height, not fixed: the panel is portalled, so its size changing as
+              the filter narrows can't affect the page around it. Kept short so an
+              open list doesn't run off the bottom of the screen. */}
+          <div ref={listRef} className="max-h-44 overflow-auto py-1">
             {options.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-slate-400">{emptyText}</p>
             ) : filtered.length === 0 ? (
@@ -147,7 +186,7 @@ export default function SearchableSelect({
                     title={o.hint ? `${o.label} · ${o.hint}` : o.label}
                     onMouseEnter={() => setCursor(i)}
                     onClick={() => pick(o)}
-                    className={`w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors ${
+                    className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left transition-colors ${
                       active ? 'bg-[#6a96f7]/10' : ''
                     }`}
                   >
@@ -164,7 +203,8 @@ export default function SearchableSelect({
               })
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
