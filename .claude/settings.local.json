@@ -89,7 +89,8 @@
       "PowerShell(& \"$env:USERPROFILE\\\\.lmstudio\\\\bin\\\\lms.exe\" get \"qwen/qwen3-4b-2507\" --gguf --yes 2>&1 | Select-Object -Last 3)",
       "PowerShell($lms = \"$env:USERPROFILE\\\\.lmstudio\\\\bin\\\\lms.exe\"; & $lms unload --all 2>&1 | Select-Object -Last 2; & $lms load \"qwen/qwen3-4b-2507\" --yes 2>&1 | Select-Object -Last 4; \"--- api ids ---\"; \\(Invoke-RestMethod http://localhost:1234/v1/models -TimeoutSec 10\\).data | Select-Object id)",
       "PowerShell($c = Get-NetTCPConnection -LocalPort 5084 -State Listen -ErrorAction SilentlyContinue; if \\($c\\) { \"API listening on 5084 \\(pid \" + $c[0].OwningProcess + \"\\)\" } else { \"API not running on 5084\" }; \"---\"; Get-Process -Name dotnet -ErrorAction SilentlyContinue | Select-Object Id, ProcessName)",
-      "PowerShell(dotnet build \"D:\\\\DESKTOP\\\\TIDS_ERP_WEB\\\\src\\\\ERP.API\\\\ERP.API.csproj\" -v q --nologo 2>&1)"
+      "PowerShell(dotnet build \"D:\\\\DESKTOP\\\\TIDS_ERP_WEB\\\\src\\\\ERP.API\\\\ERP.API.csproj\" -v q --nologo 2>&1)",
+      "Bash(npx vite *)"
     ]
   }
 }

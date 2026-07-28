@@ -396,11 +396,14 @@ export default function MainLayout() {
         />
 
         {/* Content Area */}
+        {/* No max-width cap: these are dense data screens (wide grids, multi-column
+            forms), so a centred 1280px column just wasted the sides of a large
+            monitor. The padding stays small so the card reads as the page. */}
         <main
-          className="flex-1 overflow-auto p-6"
+          className="flex-1 overflow-auto p-2"
           style={{ background: 'linear-gradient(180deg, #f8fafd 0%, #f3f6fc 100%)' }}
         >
-          <div className="mx-auto max-w-7xl h-full">
+          <div className="h-full">
             <Outlet />
           </div>
         </main>

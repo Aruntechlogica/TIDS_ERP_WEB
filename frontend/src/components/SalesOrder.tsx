@@ -57,9 +57,9 @@ export default function SalesOrder() {
         </div>
         <div className="flex-1 overflow-auto">
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
+            <div className="h-full flex items-center justify-center text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
           ) : rows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 gap-2 text-center">
+            <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
               <FileText size={28} className="text-slate-300" />
               <p className="text-sm text-slate-400">No sales orders yet.</p>
             </div>

@@ -91,7 +91,8 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
   return (
     <div className="flex flex-col h-full gap-4">
 
-      {/* Table card — the toolbar lives in its header, so no wasted band above. */}
+      {/* Table card — the toolbar lives in its header, so no wasted band above.
+          It always fills the page height, so short and long lists frame the same. */}
       <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
           <h3 className="text-sm font-semibold text-slate-700 shrink-0">{config.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{filtered.length}</span></h3>
@@ -119,9 +120,9 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
 
         <div className="flex-1 overflow-auto">
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
+            <div className="h-full flex items-center justify-center text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
           ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 gap-2 text-center">
+            <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
               <Database size={28} className="text-slate-300" />
               <p className="text-sm text-slate-400">{search ? 'No matches.' : `No ${config.title.toLowerCase()} records yet.`}</p>
             </div>
@@ -359,13 +360,36 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const Extra = config.renderExtra;
   const showExtra = !!Extra && !loading && (isEdit || !!config.extraOnCreate);
 
-  /** One uniform grid, so every input is exactly one column wide. */
-  const renderFields = (fields: MasterFieldConfig[]) => (
+  /**
+   * One uniform grid, so every input is exactly one column wide — except the last
+   * field of a section, which stretches to swallow whatever columns are left over.
+   * A section of four fields in three columns used to leave two visible holes.
+   */
+  const renderFields = (fields: MasterFieldConfig[]) => {
+    // A textarea already occupies the whole row; everything else is one column.
+    const used = (cols: number) =>
+      fields.reduce((n, f) => n + (f.type === 'textarea' ? cols : 1), 0);
+    const trailing = (cols: number) => (cols - (used(cols) % cols)) % cols;
+
+    const last = fields[fields.length - 1];
+    const stretchable = last && last.type !== 'textarea';
+    const fillXl = stretchable ? trailing(3) : 0;
+    const fillMd = stretchable ? trailing(2) : 0;
+
+    // Static class names so Tailwind keeps them in the build.
+    const fillCls = [
+      fillMd === 1 ? 'md:col-span-2' : '',
+      fillXl === 1 ? 'xl:col-span-2' : fillXl === 2 ? 'xl:col-span-3' : '',
+    ].filter(Boolean).join(' ');
+
+    return (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
-      {fields.map(f => (
+      {fields.map((f, i) => (
         // Only a textarea breaks the single-column rule — it needs the room.
         <div key={f.name} data-field={f.name}
-          className={f.type === 'textarea' ? 'md:col-span-2 xl:col-span-3' : ''}>
+          className={f.type === 'textarea'
+            ? 'md:col-span-2 xl:col-span-3'
+            : i === fields.length - 1 ? fillCls : ''}>
           <FieldInput
             f={f}
             value={form[f.name]}
@@ -382,7 +406,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         </div>
       ))}
     </div>
-  );
+    );
+  };
 
   const formBody = (
     <div className="flex-1 min-h-0 overflow-auto px-6 py-6">
