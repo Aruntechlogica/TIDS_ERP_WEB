@@ -6,9 +6,10 @@ import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
 import { routeForMenu } from '../lib/menuRoutes';
 import MenuSearch from './MenuSearch';
+import MenuTabs, { useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
 import ApprovalsBell from './ApprovalsBell';
-import AskErp from './AskErp';
+import ChatErp from './ChatErp';
 import ProfileDialog from './ProfileDialog';
 
 // Active pill: a touch darker than the login button gradient.
@@ -98,6 +99,19 @@ export default function MainLayout() {
   }, [menus]);
 
   const toggle = (id: string) => setExpanded(p => ({ ...p, [id]: !p[id] }));
+
+  // Route → title, for the open-tabs strip. Only real screens get an entry, so a
+  // not-yet-built menu ('#') never opens a tab.
+  const labelFor = useCallback((path: string): string | undefined => {
+    // Dashboard is home, not a tab — closing every other tab returns here.
+    if (path === '/') return undefined;
+    if (path === '/users') return 'User Management';
+    if (path === '/menus') return 'Menu Permissions';
+    const hit = menus.find(m => hrefFor(m) === path);
+    return hit?.menuScrName;
+  }, [menus]);
+
+  const tabs = useMenuTabs(userId, labelFor);
 
   // Recursively render a menu node and its sub-menus.
   const renderNode = (node: MenuNode, depth: number): ReactNode => {
@@ -349,7 +363,7 @@ export default function MainLayout() {
 
           <div className="flex items-center gap-2 sm:gap-3 justify-self-end">
             {/* Natural-language questions over live data, answered on-premises. */}
-            <AskErp />
+            <ChatErp />
             <span className="hidden sm:block w-px h-8 bg-slate-200" />
             {/* Items awaiting this user's approval. */}
             <ApprovalsBell />
@@ -371,6 +385,15 @@ export default function MainLayout() {
             </button>
           </div>
         </header>
+
+        {/* Open-menu tabs */}
+        <MenuTabs
+          tabs={tabs.tabs}
+          active={tabs.active}
+          onOpen={tabs.open}
+          onClose={tabs.close}
+          onCloseAll={tabs.closeAll}
+        />
 
         {/* Content Area */}
         <main

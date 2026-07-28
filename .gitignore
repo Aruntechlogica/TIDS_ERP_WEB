@@ -26,3 +26,6 @@ appsettings.Production.json
 appsettings.Local.json
 .env.local
 .env.*.local
+
+# Oracle dev MCP server deps
+tools/oracle-mcp/node_modules/

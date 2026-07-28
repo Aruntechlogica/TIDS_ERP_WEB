@@ -13,7 +13,9 @@ namespace ERP.API.Masters;
 public sealed class MasterField
 {
     public MasterField(string prop, bool editable = true, bool isYnFlag = false,
-                       bool isNumeric = false, bool isDate = false, string? defaultFromProp = null)
+                       bool isNumeric = false, bool isDate = false, string? defaultFromProp = null,
+                       string? lookupMaster = null, string? lookupProp = null, string? label = null,
+                       string? defaultValue = null)
     {
         Prop = prop;
         Editable = editable;
@@ -21,6 +23,10 @@ public sealed class MasterField
         IsNumeric = isNumeric;
         IsDate = isDate;
         DefaultFromProp = defaultFromProp;
+        LookupMaster = lookupMaster;
+        LookupProp = lookupProp;
+        Label = label;
+        DefaultValue = defaultValue;
     }
 
     /// <summary>CLR property name on the entity.</summary>
@@ -44,6 +50,33 @@ public sealed class MasterField
     /// mirrors the short name) this is what keeps the insert legal.
     /// </summary>
     public string? DefaultFromProp { get; }
+
+    /// <summary>
+    /// The master this field's value is a code from (e.g. CUST_MAIN_ACNT_CODE → mainaccount).
+    /// The assistant uses it to offer real codes to choose from instead of asking the user
+    /// to recall one; the value is still just a string on this entity.
+    /// </summary>
+    public string? LookupMaster { get; }
+
+    /// <summary>
+    /// Which property of <see cref="LookupMaster"/> holds the code. Needed when that master
+    /// has a COMPOSITE key — FM_MAIN_SUB is keyed on (main, sub), so a sub-account code must
+    /// be matched against MsSubAcntCode, not the first key part. Null means the key.
+    /// </summary>
+    public string? LookupProp { get; }
+
+    /// <summary>
+    /// Human name for prompts, when splitting the property name would read badly
+    /// ("Cust Main Acnt Code"). Null falls back to the derived name.
+    /// </summary>
+    public string? Label { get; }
+
+    /// <summary>
+    /// Constant applied when the user leaves this blank on create — the house default for
+    /// a code the user should not have to know. <see cref="DefaultFromProp"/> copies from a
+    /// sibling column instead; this one is a fixed value.
+    /// </summary>
+    public string? DefaultValue { get; }
 }
 
 /// <summary>
@@ -68,6 +101,14 @@ public sealed class MasterDef
 
     /// <summary>All fields the API round-trips (including the key).</summary>
     public required IReadOnlyList<MasterField> Fields { get; init; }
+
+    /// <summary>
+    /// Fields a create must not omit beyond what the schema enforces. NOT NULL columns are
+    /// discovered from the EF model automatically; this is for business rules the database
+    /// does not state — e.g. a customer must be posted to a main and sub account even though
+    /// both columns are nullable.
+    /// </summary>
+    public IReadOnlyList<string> RequiredProps { get; init; } = Array.Empty<string>();
 
     // ── Optional audit columns, stamped from the current user on write. Null when the table has none. ──
     public string? CreatedByProp { get; init; }
@@ -337,6 +378,158 @@ public static class MasterRegistry
                 UpdatedByProp = nameof(OmReason.ResUpdUid),
                 UpdatedAtProp = nameof(OmReason.ResUpdDt),
             },
+
+            // ── Customer group type (OM_CUST_GROUP_TYPE) ──
+            ["customergrouptype"] = new MasterDef
+            {
+                EntityType = typeof(OmCustGroupType),
+                KeyProps = new[] { nameof(OmCustGroupType.CgtCode) },
+                DisplayProp = nameof(OmCustGroupType.CgtName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustGroupType.CgtCode), editable: false),
+                    new MasterField(nameof(OmCustGroupType.CgtName)),
+                    new MasterField(nameof(OmCustGroupType.CgtShortName)),
+                    new MasterField(nameof(OmCustGroupType.CgtFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustGroupType.CgtFrzFlag),
+                CreatedByProp = nameof(OmCustGroupType.CgtCrUid),
+                CreatedAtProp = nameof(OmCustGroupType.CgtCrDt),
+                UpdatedByProp = nameof(OmCustGroupType.CgtUpdUid),
+                UpdatedAtProp = nameof(OmCustGroupType.CgtUpdDt),
+            },
+
+            // ── Customer group (OM_CUST_GROUP) — grouped under a customer group type. ──
+            ["customergroup"] = new MasterDef
+            {
+                EntityType = typeof(OmCustGroup),
+                KeyProps = new[] { nameof(OmCustGroup.CgCode) },
+                DisplayProp = nameof(OmCustGroup.CgName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustGroup.CgCode), editable: false),
+                    new MasterField(nameof(OmCustGroup.CgType)),
+                    new MasterField(nameof(OmCustGroup.CgName)),
+                    new MasterField(nameof(OmCustGroup.CgShortName)),
+                    new MasterField(nameof(OmCustGroup.CgGroupMatchAllow), isYnFlag: true),
+                    new MasterField(nameof(OmCustGroup.CgGroupFocYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustGroup.CgFrzFlg), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustGroup.CgFrzFlg),
+                CreatedByProp = nameof(OmCustGroup.CgCrUid),
+                CreatedAtProp = nameof(OmCustGroup.CgCrDt),
+                UpdatedByProp = nameof(OmCustGroup.CgUpdUid),
+                UpdatedAtProp = nameof(OmCustGroup.CgUpdDt),
+            },
+
+            // ── Customer (OM_CUSTOMER) — the main customer master, with a per-company
+            //    credit-limit child (OM_CUST_COMP). ──
+            ["customer"] = new MasterDef
+            {
+                EntityType = typeof(OmCustomer),
+                KeyProps = new[] { nameof(OmCustomer.CustCode) },
+                DisplayProp = nameof(OmCustomer.CustName),
+                // Both columns are NULLABLE on OM_CUSTOMER, so they look optional — but
+                // OM_CUSTOMER_TRG01 cascades into FM_MAIN_SUB, whose primary key is
+                // (MS_MAIN_ACNT_CODE, MS_SUB_ACNT_CODE). Leave either blank and the insert
+                // dies inside the trigger with ORA-01400 naming a column that is not even
+                // on this screen. They are required in practice, so ask for them up front.
+                RequiredProps = new[]
+                {
+                    nameof(OmCustomer.CustMainAcntCode),
+                    nameof(OmCustomer.CustSubAcntCode),
+                },
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustomer.CustCode), editable: false, label: "Customer Code"),
+                    new MasterField(nameof(OmCustomer.CustName), label: "Customer Name"),
+                    // OM_CUSTOMER_TRG01 cascades into FM_SUB_ACCOUNT, whose
+                    // SUB_ACNT_SHORT_NAME is NOT NULL — a blank short name fails the
+                    // insert with ORA-01400 from inside the trigger. Mirror the name.
+                    new MasterField(nameof(OmCustomer.CustShortName),
+                                    defaultFromProp: nameof(OmCustomer.CustName)),
+                    new MasterField(nameof(OmCustomer.CustLongName)),
+                    new MasterField(nameof(OmCustomer.CustParentName)),
+                    new MasterField(nameof(OmCustomer.CustType)),
+                    new MasterField(nameof(OmCustomer.CustCgCode)),
+                    new MasterField(nameof(OmCustomer.CustCsCode)),
+                    new MasterField(nameof(OmCustomer.CustDesc)),
+                    // House default — customers post to 110503 unless someone picks another.
+                    new MasterField(nameof(OmCustomer.CustMainAcntCode), lookupMaster: "mainaccount",
+                                    label: "Main Account", defaultValue: "110503"),
+                    // The sub account IS the customer: OM_CUSTOMER_TRG01 creates
+                    // FM_MAIN_SUB keyed on the customer code, named after the customer.
+                    new MasterField(nameof(OmCustomer.CustSubAcntCode), lookupMaster: "subaccount",
+                                    lookupProp: nameof(FmMainSub.MsSubAcntCode), label: "Sub Account",
+                                    defaultFromProp: nameof(OmCustomer.CustCode)),
+                    new MasterField(nameof(OmCustomer.CustSmCode)),
+                    new MasterField(nameof(OmCustomer.CustCompCode)),
+                    new MasterField(nameof(OmCustomer.CustContact)),
+                    new MasterField(nameof(OmCustomer.CustPhone)),
+                    new MasterField(nameof(OmCustomer.CustTelexFax)),
+                    new MasterField(nameof(OmCustomer.CustEmailid)),
+                    new MasterField(nameof(OmCustomer.CustWebsite)),
+                    new MasterField(nameof(OmCustomer.CustInvAdd1)),
+                    new MasterField(nameof(OmCustomer.CustInvAdd2)),
+                    new MasterField(nameof(OmCustomer.CustInvAdd3)),
+                    new MasterField(nameof(OmCustomer.CustCouCode)),
+                    new MasterField(nameof(OmCustomer.CustCitCode)),
+                    new MasterField(nameof(OmCustomer.CustAreCode)),
+                    new MasterField(nameof(OmCustomer.CustDelAdd1)),
+                    new MasterField(nameof(OmCustomer.CustDelAdd2)),
+                    new MasterField(nameof(OmCustomer.CustDelAdd3)),
+                    new MasterField(nameof(OmCustomer.CustDelCouCode)),
+                    new MasterField(nameof(OmCustomer.CustDelCitCode)),
+                    new MasterField(nameof(OmCustomer.CustDelAreCode)),
+                    new MasterField(nameof(OmCustomer.CustBldgName)),
+                    new MasterField(nameof(OmCustomer.CustFlatNo)),
+                    new MasterField(nameof(OmCustomer.CustRouteCode)),
+                    new MasterField(nameof(OmCustomer.CustSatYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustSunYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustMonYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustTueYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustWedYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustThuYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustFriYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustVatNo)),
+                    new MasterField(nameof(OmCustomer.CustTradeLicenceNo)),
+                    new MasterField(nameof(OmCustomer.CustTradeLicenseExpDt), isDate: true),
+                    new MasterField(nameof(OmCustomer.CustBday), isDate: true),
+                    new MasterField(nameof(OmCustomer.CustExpMth), isNumeric: true),
+                    new MasterField(nameof(OmCustomer.CustRemarks)),
+                    new MasterField(nameof(OmCustomer.CustCheckReqYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustCreditControlYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustRegularYn), isYnFlag: true),
+                    new MasterField(nameof(OmCustomer.CustFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustomer.CustFrzFlag),
+                CreatedByProp = nameof(OmCustomer.CustCrUid),
+                CreatedAtProp = nameof(OmCustomer.CustCrDt),
+                UpdatedByProp = nameof(OmCustomer.CustUpdUid),
+                UpdatedAtProp = nameof(OmCustomer.CustUpdDt),
+            },
+
+            // ── Customer → company credit limit (OM_CUST_COMP). ──
+            ["customercomp"] = new MasterDef
+            {
+                EntityType = typeof(OmCustComp),
+                KeyProps = new[] { nameof(OmCustComp.CcoCustCode), nameof(OmCustComp.CcoCompCode) },
+                DisplayProp = nameof(OmCustComp.CcoCompCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustComp.CcoCustCode), editable: false),
+                    new MasterField(nameof(OmCustComp.CcoCompCode), editable: false),
+                    new MasterField(nameof(OmCustComp.CcoCreditLimit), isNumeric: true),
+                    new MasterField(nameof(OmCustComp.CcoCreditUsed), isNumeric: true),
+                    new MasterField(nameof(OmCustComp.CcoFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustComp.CcoFrzFlag),
+                CreatedByProp = nameof(OmCustComp.CcoCrUid),
+                CreatedAtProp = nameof(OmCustComp.CcoCrDt),
+                UpdatedByProp = nameof(OmCustComp.CcoUpdUid),
+                UpdatedAtProp = nameof(OmCustComp.CcoUpdDt),
+            },
+
 
             // ── Terms (OM_TERM) — payment terms with up to four instalment blocks. ──
             ["term"] = new MasterDef

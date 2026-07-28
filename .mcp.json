@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "tids-oracle": {
+      "command": "node",
+      "args": ["tools/oracle-mcp/index.mjs"],
+      "env": {
+        "ORACLE_USER": "${ORACLE_USER}",
+        "ORACLE_PASSWORD": "${ORACLE_PASSWORD}",
+        "ORACLE_CONNECT": "${ORACLE_CONNECT}",
+        "ORACLE_MCP_ALLOW_WRITES": "false"
+      }
+    }
+  }
+}

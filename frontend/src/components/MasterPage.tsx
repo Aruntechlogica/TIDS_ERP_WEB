@@ -212,6 +212,19 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const [err, setErr] = useState('');
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
 
+  // Sectioned fields become tabs; unsectioned ones stay pinned above them, since
+  // the key and name identify the record whichever tab you are on.
+  const groups = useMemo(() => groupFields(config.fields), [config.fields]);
+  const baseGroups = useMemo(() => groups.filter(g => !g.name), [groups]);
+  const tabGroups = useMemo(() => groups.filter(g => !!g.name), [groups]);
+  const [tab, setTab] = useState<string | undefined>(undefined);
+  const activeTab = tab && tabGroups.some(g => g.name === tab) ? tab : tabGroups[0]?.name;
+
+  // Tabs earn their keep only on a form long enough to scroll. Roughly five rows of
+  // the three-column grid fit without scrolling, so anything under this stays stacked
+  // — today that is every master except Customer (49 fields) and Term (35).
+  const useTabs = tabGroups.length > 1 && config.fields.length > 16;
+
   useEffect(() => {
     if (isEdit && routeId) {
       getMaster(config.key, routeId)
@@ -234,13 +247,21 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     setFieldErr(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
   };
 
-  /** Show the first invalid field: scroll it into view and focus its input. */
+  /**
+   * Show the first invalid field: switch to its tab, scroll it into view, focus it.
+   * Without the tab switch an error on a hidden tab would be invisible and the save
+   * would look like it failed for no reason.
+   */
   const revealField = (name: string) => {
-    requestAnimationFrame(() => {
+    const section = config.fields.find(f => f.name === name)?.section;
+    if (section) setTab(section);
+    // Two frames: the first lets React paint the newly selected tab, the second
+    // runs once the field actually exists in the DOM.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       const el = document.querySelector<HTMLElement>(`[data-field="${name}"]`);
       el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el?.querySelector<HTMLElement>('input, textarea, select, button')?.focus();
-    });
+    }));
   };
 
   /**
@@ -338,46 +359,84 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const Extra = config.renderExtra;
   const showExtra = !!Extra && !loading && (isEdit || !!config.extraOnCreate);
 
+  /** One uniform grid, so every input is exactly one column wide. */
+  const renderFields = (fields: MasterFieldConfig[]) => (
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
+      {fields.map(f => (
+        // Only a textarea breaks the single-column rule — it needs the room.
+        <div key={f.name} data-field={f.name}
+          className={f.type === 'textarea' ? 'md:col-span-2 xl:col-span-3' : ''}>
+          <FieldInput
+            f={f}
+            value={form[f.name]}
+            disabled={isEdit && config.keyFields.includes(f.name)}
+            invalid={!!fieldErr[f.name]}
+            onChange={v => set(f.name, v)}
+            labelCls={label}
+            fieldCls={fieldCls(f.name)}
+            options={optionsFor(f)}
+          />
+          {fieldErr[f.name] && (
+            <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600"><AlertTriangle size={11} />{fieldErr[f.name]}</span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+
   const formBody = (
     <div className="flex-1 min-h-0 overflow-auto px-6 py-6">
       {/* ONE uniform grid for every field, so each input is exactly one column wide
           regardless of which section it belongs to. Section titles are full-width
           separator rows inside the same grid rather than nested cards — nesting was
           what made some inputs twice the width of others. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
-        {groupFields(config.fields).map((group, gi) => (
-          <Fragment key={group.name ?? gi}>
-            {group.name && (
-              <div className={`col-span-full flex items-center gap-3 ${gi > 0 ? 'mt-2' : ''}`}>
-                <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
-                  {group.name}
-                </span>
-                <span className="flex-1 h-px bg-slate-100" />
-              </div>
-            )}
+      {renderFields(baseGroups.flatMap(g => g.fields))}
 
-            {group.fields.map(f => (
-              // Only a textarea breaks the single-column rule — it needs the room.
-              <div key={f.name} data-field={f.name}
-                className={f.type === 'textarea' ? 'md:col-span-2 xl:col-span-3' : ''}>
-                <FieldInput
-                  f={f}
-                  value={form[f.name]}
-                  disabled={isEdit && config.keyFields.includes(f.name)}
-                  invalid={!!fieldErr[f.name]}
-                  onChange={v => set(f.name, v)}
-                  labelCls={label}
-                  fieldCls={fieldCls(f.name)}
-                  options={optionsFor(f)}
-                />
-                {fieldErr[f.name] && (
-                  <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600"><AlertTriangle size={11} />{fieldErr[f.name]}</span>
-                )}
-              </div>
-            ))}
-          </Fragment>
-        ))}
-      </div>
+      {/* Short masters keep the stacked headings. Tabs exist to save scrolling, and
+          on a form that already fits they only add a click and hide fields. */}
+      {!useTabs && tabGroups.map(g => (
+        <Fragment key={g.name}>
+          <div className="flex items-center gap-3 mt-5 mb-4">
+            <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
+              {g.name}
+            </span>
+            <span className="flex-1 h-px bg-slate-100" />
+          </div>
+          {renderFields(g.fields)}
+        </Fragment>
+      ))}
+
+      {useTabs && (
+        <>
+          {/* Tab bar. A dot marks any tab holding an invalid field, so a hidden
+              error is still discoverable without clicking through every tab. */}
+          <div className="flex items-center gap-1 mt-5 border-b border-slate-200 overflow-x-auto">
+            {tabGroups.map(g => {
+              const on = g.name === activeTab;
+              const hasErr = g.fields.some(f => fieldErr[f.name]);
+              return (
+                <button
+                  key={g.name}
+                  type="button"
+                  onClick={() => setTab(g.name)}
+                  className={`relative flex items-center gap-1.5 px-4 py-2 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors ${
+                    on
+                      ? 'border-[#2a54c0] text-[#2a54c0] font-medium'
+                      : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  {g.name}
+                  {hasErr && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pt-5">
+            {renderFields(tabGroups.find(g => g.name === activeTab)?.fields ?? [])}
+          </div>
+        </>
+      )}
     </div>
   );
 

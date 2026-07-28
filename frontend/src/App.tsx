@@ -6,6 +6,7 @@ import UserManagement from './components/UserManagement'
 import MenuManagement from './components/MenuManagement'
 import Approvals from './components/Approvals'
 import MasterPage, { MasterForm } from './components/MasterPage'
+import SalesOrder from './components/SalesOrder'
 import { getMasterConfig } from './lib/masters/registry'
 import { useParams, Link } from 'react-router-dom'
 import { getToken, isSuperAdmin } from './lib/auth'
@@ -55,6 +56,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/approvals" element={<Approvals />} />
             {/* Config-driven master screens (Company, Currency, …) — see lib/masters/registry.ts */}
+            <Route path="/sales-order" element={<SalesOrder />} />
             <Route path="/m/:key" element={<MasterRoute />} />
             <Route path="/m/:key/new" element={<MasterFormRoute mode="new" />} />
             <Route path="/m/:key/:id/edit" element={<MasterFormRoute mode="edit" />} />

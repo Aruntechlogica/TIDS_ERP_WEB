@@ -1,0 +1,239 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ERP.Application.Common.Interfaces;
+using ERP.Domain.Entities;
+using ERP.Persistence;
+
+namespace ERP.API.Controllers;
+
+/// <summary>
+/// Sales orders — the OT_SO_* transaction, not a master. The header key
+/// (SOH_SYS_ID) is generated, the lines carry multi-unit quantities, and the
+/// header totals are computed from the lines, so this needs bespoke logic the
+/// generic master engine cannot provide.
+///
+/// DEFERRED for now (agreed with the user), using safe placeholders:
+///   • SOH_NO document numbering — saved as 0 until the numbering source is wired.
+///   • SOI_QTY_BU base-unit conversion — set equal to SOI_QTY until the UOM
+///     factor table is available.
+///   • OT_SO_TAX — no tax rows are written yet; the tax total is 0.
+/// Each is marked with a TODO so it is easy to find when we complete it.
+/// </summary>
+[Authorize]
+[ApiController]
+[Route("api/salesorders")]
+public class SalesOrderController : ControllerBase
+{
+    private readonly ERPDbContext _db;
+    private readonly ICurrentUserService _currentUser;
+
+    public SalesOrderController(ERPDbContext db, ICurrentUserService currentUser)
+    {
+        _db = db;
+        _currentUser = currentUser;
+    }
+
+    // ── List ────────────────────────────────────────────────────────────
+    [HttpGet]
+    public async Task<IActionResult> List(CancellationToken ct)
+    {
+        var comp = _currentUser.CompCode;
+        var rows = await _db.OtSoHeads
+            .Where(h => comp == null || h.SohCompCode == comp)
+            .OrderByDescending(h => h.SohSysId)
+            .Take(500)
+            .Select(h => new
+            {
+                sysId = h.SohSysId,
+                no = h.SohNo,
+                date = h.SohDt,
+                custCode = h.SohCustCode,
+                divnCode = h.SohDivnCode,
+                locnCode = h.SohLocnCode,
+                currCode = h.SohCurrCode,
+                docTotal = h.SohDocTotal,
+                aprStatus = h.SohAprStatus,
+            })
+            .ToListAsync(ct);
+        return Ok(rows);
+    }
+
+    // ── Single (header + lines) ─────────────────────────────────────────
+    [HttpGet("{sysId:long}")]
+    public async Task<IActionResult> Get(long sysId, CancellationToken ct)
+    {
+        var h = await _db.OtSoHeads.FirstOrDefaultAsync(x => x.SohSysId == sysId, ct);
+        if (h is null) return NotFound();
+
+        var items = await _db.OtSoItems
+            .Where(i => i.SoiSohSysId == sysId)
+            .OrderBy(i => i.SoiSlNo)
+            .Select(i => new
+            {
+                sysId = i.SoiSysId, slNo = i.SoiSlNo, itemCode = i.SoiItemCode,
+                uomCode = i.SoiUomCode, qty = i.SoiQty, qtyLs = i.SoiQtyLs,
+                rate = i.SoiRate, discPerc = i.SoiDiscPerc, fcVal = i.SoiFcVal,
+                focFlag = i.SoiFocFlag == "Y", desc = i.SoiItemDesc1,
+            })
+            .ToListAsync(ct);
+
+        return Ok(new { header = ToHeaderDto(h), items });
+    }
+
+    // ── Create (header + lines in one transaction) ──────────────────────
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] SalesOrderDto dto, CancellationToken ct)
+    {
+        var err = Validate(dto);
+        if (err != null) return BadRequest(err);
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var comp = _currentUser.CompCode ?? dto.CompCode ?? "";
+        var now = DateTime.Now;
+
+        // sys_id is a plain NUMBER with no identity/sequence here, so allocate
+        // MAX+1. Good enough for now; a real sequence removes the race window.
+        var nextHead = (await _db.OtSoHeads.MaxAsync(x => (long?)x.SohSysId, ct) ?? 0) + 1;
+        var nextItem = (await _db.OtSoItems.MaxAsync(x => (long?)x.SoiSysId, ct) ?? 0) + 1;
+
+        decimal net = 0;
+        var lines = new List<OtSoItem>();
+        short sl = 1;
+        foreach (var it in dto.Items)
+        {
+            var qty = it.Qty ?? 0;
+            var rate = it.Rate ?? 0;
+            var lineVal = qty * rate;             // no line discount applied yet
+            net += lineVal;
+
+            lines.Add(new OtSoItem
+            {
+                SoiSysId = nextItem++,
+                SoiSohSysId = nextHead,
+                SoiItemCode = it.ItemCode ?? "",
+                SoiUomCode = it.UomCode ?? "",
+                SoiQty = qty,
+                SoiQtyLs = it.QtyLs ?? 0,
+                SoiQtyBu = qty,                   // TODO: UOM base-unit conversion
+                SoiRate = rate,
+                SoiDiscPerc = 0,
+                SoiFcDiscVal = 0,
+                SoiFcVal = lineVal,
+                SoiItemDesc1 = string.IsNullOrWhiteSpace(it.Desc) ? "0" : it.Desc!,
+                SoiFocFlag = it.Foc == true ? "Y" : "N",
+                SoiSlNo = sl++,
+                SoiCrDt = now,
+                SoiCrUid = uid,
+            });
+        }
+
+        var head = new OtSoHead
+        {
+            SohSysId = nextHead,
+            SohCompCode = comp,
+            SohTxnCode = "SO",                    // TODO: real transaction code
+            SohNo = 0,                            // TODO: document numbering
+            SohDt = dto.Date ?? now,
+            SohRefFrom = "DIR",                   // direct entry
+            SohCustCode = dto.CustCode ?? "",
+            SohLocnCode = dto.LocnCode ?? "",
+            SohCurrCode = dto.CurrCode ?? "",
+            SohExgeRate = dto.ExgeRate ?? 1m,
+            SohDelDt = dto.DelDt ?? dto.Date ?? now,
+            SohSmCode = dto.SmCode ?? "",
+            SohLpoNo = dto.LpoNo,
+            SohLpoDt = dto.LpoDt,
+            SohTermCode = dto.TermCode ?? "",
+            SohDiscPerc = 0,
+            SohFcDiscVal = 0,
+            SohResAt = "N",
+            SohAprStatus = "N",                   // starts unapproved
+            SohDivnCode = dto.DivnCode ?? "",
+            SohRemark = dto.Remark,
+            SohLcNo = dto.LcNo,
+            SohDocTotal = net,
+            SohLcNetTotal = net,
+            SohLcTaxTotal = 0,                    // TODO: tax → OT_SO_TAX
+            SohLcGrossVal = net,
+            SohLcDiscVal = 0,
+            SohCrDt = now,
+            SohCrUid = uid,
+        };
+
+        _db.OtSoHeads.Add(head);
+        _db.OtSoItems.AddRange(lines);
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex)
+        {
+            return BadRequest(ex.GetBaseException().Message);
+        }
+
+        return Ok(new { sysId = head.SohSysId, no = head.SohNo });
+    }
+
+    private static string? Validate(SalesOrderDto d)
+    {
+        if (string.IsNullOrWhiteSpace(d.CustCode)) return "Customer is required.";
+        if (string.IsNullOrWhiteSpace(d.LocnCode)) return "Location is required.";
+        if (string.IsNullOrWhiteSpace(d.CurrCode)) return "Currency is required.";
+        if (string.IsNullOrWhiteSpace(d.DivnCode)) return "Division is required.";
+        if (string.IsNullOrWhiteSpace(d.SmCode)) return "Salesman is required.";
+        if (string.IsNullOrWhiteSpace(d.TermCode)) return "Terms are required.";
+        if (d.Items is null || d.Items.Count == 0) return "Add at least one item.";
+        foreach (var it in d.Items)
+        {
+            if (string.IsNullOrWhiteSpace(it.ItemCode)) return "Every line needs an item.";
+            if (string.IsNullOrWhiteSpace(it.UomCode)) return "Every line needs a UOM.";
+            if ((it.Qty ?? 0) <= 0) return "Every line needs a quantity.";
+        }
+        return null;
+    }
+
+    private static object ToHeaderDto(OtSoHead h) => new
+    {
+        sysId = h.SohSysId, no = h.SohNo, date = h.SohDt, custCode = h.SohCustCode,
+        locnCode = h.SohLocnCode, currCode = h.SohCurrCode, divnCode = h.SohDivnCode,
+        smCode = h.SohSmCode, termCode = h.SohTermCode, lpoNo = h.SohLpoNo, lpoDt = h.SohLpoDt,
+        lcNo = h.SohLcNo, remark = h.SohRemark, docTotal = h.SohDocTotal, aprStatus = h.SohAprStatus,
+    };
+}
+
+public class SalesOrderDto
+{
+    public string? CompCode { get; set; }
+    public DateTime? Date { get; set; }
+    public string? CustCode { get; set; }
+    public string? LocnCode { get; set; }
+    public string? CurrCode { get; set; }
+    public string? DivnCode { get; set; }
+    public string? SmCode { get; set; }
+    public string? TermCode { get; set; }
+    public decimal? ExgeRate { get; set; }
+    public DateTime? DelDt { get; set; }
+    public string? LpoNo { get; set; }
+    public DateTime? LpoDt { get; set; }
+    public string? LcNo { get; set; }
+    public string? Remark { get; set; }
+    public List<SalesOrderItemDto> Items { get; set; } = new();
+}
+
+public class SalesOrderItemDto
+{
+    public string? ItemCode { get; set; }
+    public string? UomCode { get; set; }
+    public decimal? Qty { get; set; }
+    public decimal? QtyLs { get; set; }
+    public decimal? Rate { get; set; }
+    public bool? Foc { get; set; }
+    public string? Desc { get; set; }
+}

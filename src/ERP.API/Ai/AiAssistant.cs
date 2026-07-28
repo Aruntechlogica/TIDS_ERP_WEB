@@ -16,6 +16,14 @@ public record AskResult(
 public interface IAiAssistant
 {
     Task<AskResult> AskAsync(string question, AskContext ctx, CancellationToken ct = default);
+
+    /// <summary>
+    /// Run one whitelisted report directly, without asking a model to choose it.
+    /// The MCP server uses this: the caller names the tool, so the model-selection
+    /// step is not involved — but the same role/company scoping still applies.
+    /// </summary>
+    Task<AskResult> RunAsync(string reportId, AskContext ctx, CancellationToken ct = default);
+
     IReadOnlyList<ReportDef> Reports { get; }
 }
 
@@ -74,6 +82,19 @@ public class AiAssistant : IAiAssistant
             return new AskResult(
                 $"I can't answer that yet. Try: {string.Join(" · ", allowed.Select(r => r.Description))}",
                 null, null, null);
+
+        return await RunReportAsync(def, ctx, ct);
+    }
+
+    public async Task<AskResult> RunAsync(string reportId, AskContext ctx, CancellationToken ct = default)
+    {
+        // Re-check the whitelist here rather than trusting the caller: a SuperAdmin-only
+        // report must stay unreachable however it was requested.
+        var def = Reports.FirstOrDefault(r =>
+            r.Id == reportId && (!r.SuperAdminOnly || ctx.IsSuperAdmin));
+
+        if (def is null)
+            return new AskResult($"Unknown or not permitted report '{reportId}'.", null, null, null);
 
         return await RunReportAsync(def, ctx, ct);
     }

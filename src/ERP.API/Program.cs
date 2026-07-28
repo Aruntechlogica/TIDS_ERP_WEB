@@ -23,6 +23,10 @@ builder.Services.AddErpWorkflows(builder.Configuration);
 // ── "Ask your ERP" — natural language over live data via a local LM Studio model ──
 builder.Services.AddHttpClient("ai");
 builder.Services.AddScoped<ERP.API.Ai.IAiAssistant, ERP.API.Ai.AiAssistant>();
+builder.Services.AddScoped<ERP.API.Ai.IAiChat, ERP.API.Ai.AiChat>();
+
+// ── MCP: lets an assistant create master records (e.g. a customer, by voice) ──
+builder.Services.AddScoped<ERP.API.Masters.MasterMcpService>();
 
 // ── Passwordless sign-in (WebAuthn / Windows Hello face + fingerprint) ──
 // ServerDomain/Origins must match the site the browser loads. WebAuthn requires HTTPS.

@@ -323,14 +323,17 @@ public class MasterController : ControllerBase
 
         foreach (var field in def.Fields)
         {
-            if (field.DefaultFromProp is null) continue;
+            if (field.DefaultFromProp is null && field.DefaultValue is null) continue;
 
             var pi = def.EntityType.GetProperty(field.Prop);
-            var source = def.EntityType.GetProperty(field.DefaultFromProp);
-            if (pi is null || source is null) continue;
+            if (pi is null) continue;
             if (!string.IsNullOrWhiteSpace(pi.GetValue(entity) as string)) continue;   // user supplied one
 
-            var value = source.GetValue(entity) as string;
+            // A fixed house default, or a copy of a sibling column.
+            var source = field.DefaultFromProp is null ? null : def.EntityType.GetProperty(field.DefaultFromProp);
+            var value = field.DefaultFromProp is null
+                ? field.DefaultValue
+                : source?.GetValue(entity) as string;
             if (string.IsNullOrWhiteSpace(value)) continue;
 
             var max = entityType?.FindProperty(field.Prop)?.GetMaxLength();

@@ -4,7 +4,7 @@
 // (ERP.API/Masters/MasterRegistry.cs), and map its ADM_MENU id → `/m/<key>` in ../menuRoutes.ts.
 // No new component or controller is needed — MasterPage.tsx renders the whole screen from this.
 import { lazy, type ComponentType } from 'react';
-import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Contact, Landmark, Wallet, type LucideIcon } from 'lucide-react';
+import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Contact, Landmark, Wallet, Tag, type LucideIcon } from 'lucide-react';
 
 export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color' | 'date';
 
@@ -191,6 +191,62 @@ export const MASTERS: Record<string, MasterConfig> = {
       { name: 'couFrzFlag', label: 'Freeze country', type: 'toggle', section: 'Status' },
     ],
     searchKeys: ['couCode', 'couName', 'couShortName'],
+  },
+
+  // ── Customer Group Type (OM_CUST_GROUP_TYPE) ──
+  // Menu name "Customer Group Type" slugifies to customergrouptype, so the key
+  // matches it directly and the sidebar link resolves with no MENU_ROUTES entry.
+  customergrouptype: {
+    key: 'customergrouptype',
+    title: 'Customer Group Type',
+    subtitle: 'Maintain customer group types (OM_CUST_GROUP_TYPE).',
+    icon: Tag,
+    keyFields: ['cgtCode'],
+    displayField: 'cgtName',
+    columns: [
+      { field: 'cgtCode', label: 'Code' },
+      { field: 'cgtName', label: 'Name' },
+      { field: 'cgtShortName', label: 'Short Name', secondary: true },
+      { field: 'cgtFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'cgtCode', label: 'Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. RETAIL', section: 'Group Type Info' },
+      { name: 'cgtName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Group type name', section: 'Group Type Info' },
+      { name: 'cgtShortName', label: 'Short Name', type: 'text', maxLength: 15, placeholder: 'Short name', section: 'Group Type Info' },
+      { name: 'cgtFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Group Type Info' },
+    ],
+    searchKeys: ['cgtCode', 'cgtName', 'cgtShortName'],
+  },
+
+  // ── Customer Group (OM_CUST_GROUP) ──
+  customergroup: {
+    key: 'customergroup',
+    title: 'Customer Group',
+    subtitle: 'Maintain customer groups (OM_CUST_GROUP), each under a group type.',
+    icon: Contact,
+    keyFields: ['cgCode'],
+    displayField: 'cgName',
+    columns: [
+      { field: 'cgCode', label: 'Code' },
+      { field: 'cgType', label: 'Type', secondary: true },
+      { field: 'cgName', label: 'Name' },
+      { field: 'cgShortName', label: 'Short Name', secondary: true },
+      { field: 'cgFrzFlg', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'cgCode', label: 'Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. VIP', section: 'Group Info' },
+      // CG_TYPE references OM_CUST_GROUP_TYPE — a dropdown from that master.
+      {
+        name: 'cgType', label: 'Group Type', type: 'select', required: true, section: 'Group Info',
+        optionsFrom: { master: 'customergrouptype', value: 'cgtCode', label: 'cgtName' },
+      },
+      { name: 'cgName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Group name', section: 'Group Info' },
+      { name: 'cgShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Group Info' },
+      { name: 'cgGroupMatchAllow', label: 'Allow group match?', type: 'toggle', section: 'Options' },
+      { name: 'cgGroupFocYn', label: 'Group FOC?', type: 'toggle', defaultValue: true, section: 'Options' },
+      { name: 'cgFrzFlg', label: 'Freeze?', type: 'toggle', section: 'Options' },
+    ],
+    searchKeys: ['cgCode', 'cgName', 'cgShortName', 'cgType'],
   },
 
   // ── Division (FM_DIVISION) — composite key (company + code), with a Department child grid. ──
@@ -455,6 +511,77 @@ export const MASTERS: Record<string, MasterConfig> = {
     ],
     searchKeys: ['smCode', 'smName', 'smShortName', 'smEmpCode'],
     renderExtra: lazy(() => import('../../components/masters/SalesmanScope')),
+    extraOnCreate: true,
+  },
+  // -- Customer (OM_CUSTOMER) - sections mirror the legacy tabs. --
+  customer: {
+    key: 'customer',
+    title: 'Customer',
+    subtitle: 'Maintain customers (OM_CUSTOMER), their addresses, visit days and credit.',
+    icon: Contact,
+    keyFields: ['custCode'],
+    displayField: 'custName',
+    columns: [
+      { field: 'custCode', label: 'Code' },
+      { field: 'custName', label: 'Customer' },
+      { field: 'custShortName', label: 'Short Name', secondary: true },
+      { field: 'custPhone', label: 'Phone', secondary: true },
+      { field: 'custVatNo', label: 'VAT No.', secondary: true },
+      { field: 'custFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'custCode', label: 'Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. CC0033', section: 'Customer Info' },
+      { name: 'custName', label: 'Name', type: 'text', required: true, maxLength: 60, placeholder: 'Customer name', section: 'Customer Info' },
+      { name: 'custShortName', label: 'Short Name', type: 'text', maxLength: 15, placeholder: 'Short name', section: 'Customer Info' },
+      { name: 'custParentName', label: 'Parent Name', type: 'text', maxLength: 30, placeholder: 'Parent customer', section: 'Customer Info' },
+      { name: 'custLongName', label: 'Long Name', type: 'textarea', maxLength: 2000, placeholder: 'Full legal name', section: 'Customer Info' },
+      { name: 'custType', label: 'Type', type: 'select', section: 'Customer Info', optionsFrom: { master: 'customergrouptype', value: 'cgtCode', label: 'cgtName' } },
+      { name: 'custCgCode', label: 'Group', type: 'select', section: 'Customer Info', optionsFrom: { master: 'customergroup', value: 'cgCode', label: 'cgName' } },
+      { name: 'custCsCode', label: 'Customer Class', type: 'text', maxLength: 5, upper: true, section: 'Customer Info' },
+      { name: 'custDesc', label: 'Description', type: 'text', maxLength: 50, section: 'Customer Info' },
+      { name: 'custMainAcntCode', label: 'Main Account', type: 'select', required: true, defaultValue: '110503', section: 'More Info', optionsFrom: { master: 'mainaccount', value: 'mainAcntCode', label: 'mainAcntName' } },
+      { name: 'custSubAcntCode', label: 'Sub Account', type: 'text', maxLength: 10, upper: true, placeholder: 'Defaults to the customer code', section: 'More Info' },
+      { name: 'custSmCode', label: 'Salesman', type: 'select', section: 'More Info', optionsFrom: { master: 'salesman', value: 'smCode', label: 'smName' } },
+      { name: 'custContact', label: 'Contact', type: 'text', maxLength: 15, section: 'More Info' },
+      { name: 'custPhone', label: 'Phone', type: 'text', maxLength: 15, section: 'More Info' },
+      { name: 'custTelexFax', label: 'Fax', type: 'text', maxLength: 15, section: 'More Info' },
+      { name: 'custEmailid', label: 'Email', type: 'text', maxLength: 150, section: 'More Info' },
+      { name: 'custWebsite', label: 'Website', type: 'text', maxLength: 30, section: 'More Info' },
+      { name: 'custVatNo', label: 'Tax Registration No.', type: 'text', maxLength: 100, section: 'More Info' },
+      { name: 'custTradeLicenceNo', label: 'Trade Licence No.', type: 'text', maxLength: 20, section: 'More Info' },
+      { name: 'custTradeLicenseExpDt', label: 'Licence Expiry', type: 'date', section: 'More Info' },
+      { name: 'custBday', label: 'Birthday', type: 'date', section: 'More Info' },
+      { name: 'custInvAdd1', label: 'Invoice Address', type: 'text', maxLength: 50, placeholder: 'Line 1', section: 'Invoice Address' },
+      { name: 'custInvAdd2', label: '', type: 'text', maxLength: 30, placeholder: 'Line 2', section: 'Invoice Address' },
+      { name: 'custInvAdd3', label: '', type: 'text', maxLength: 30, placeholder: 'Line 3', section: 'Invoice Address' },
+      { name: 'custCouCode', label: 'Country', type: 'select', section: 'Invoice Address', optionsFrom: { master: 'country', value: 'couCode', label: 'couName' } },
+      { name: 'custCitCode', label: 'City', type: 'text', maxLength: 5, upper: true, section: 'Invoice Address' },
+      { name: 'custAreCode', label: 'Area', type: 'text', maxLength: 5, upper: true, section: 'Invoice Address' },
+      { name: 'custDelAdd1', label: 'Delivery Address', type: 'text', maxLength: 50, placeholder: 'Line 1', section: 'Delivery Address' },
+      { name: 'custDelAdd2', label: '', type: 'text', maxLength: 30, placeholder: 'Line 2', section: 'Delivery Address' },
+      { name: 'custDelAdd3', label: '', type: 'text', maxLength: 30, placeholder: 'Line 3', section: 'Delivery Address' },
+      { name: 'custDelCouCode', label: 'Country', type: 'select', section: 'Delivery Address', optionsFrom: { master: 'country', value: 'couCode', label: 'couName' } },
+      { name: 'custDelCitCode', label: 'City', type: 'text', maxLength: 5, upper: true, section: 'Delivery Address' },
+      { name: 'custDelAreCode', label: 'Area', type: 'text', maxLength: 5, upper: true, section: 'Delivery Address' },
+      { name: 'custBldgName', label: 'Building', type: 'text', maxLength: 2000, section: 'Delivery Address' },
+      { name: 'custFlatNo', label: 'Flat No.', type: 'text', maxLength: 15, section: 'Delivery Address' },
+      { name: 'custRouteCode', label: 'Route', type: 'text', maxLength: 15, upper: true, section: 'Visit On' },
+      { name: 'custSatYn', label: 'Saturday', type: 'toggle', section: 'Visit On' },
+      { name: 'custSunYn', label: 'Sunday', type: 'toggle', section: 'Visit On' },
+      { name: 'custMonYn', label: 'Monday', type: 'toggle', section: 'Visit On' },
+      { name: 'custTueYn', label: 'Tuesday', type: 'toggle', section: 'Visit On' },
+      { name: 'custWedYn', label: 'Wednesday', type: 'toggle', section: 'Visit On' },
+      { name: 'custThuYn', label: 'Thursday', type: 'toggle', section: 'Visit On' },
+      { name: 'custFriYn', label: 'Friday', type: 'toggle', section: 'Visit On' },
+      { name: 'custExpMth', label: 'Expiry Months', type: 'number', section: 'Options' },
+      { name: 'custCheckReqYn', label: 'Cheque required?', type: 'toggle', section: 'Options' },
+      { name: 'custCreditControlYn', label: 'Credit control?', type: 'toggle', section: 'Options' },
+      { name: 'custRegularYn', label: 'Regular customer?', type: 'toggle', section: 'Options' },
+      { name: 'custRemarks', label: 'Remarks', type: 'textarea', maxLength: 500, section: 'Options' },
+      { name: 'custFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Options' },
+    ],
+    searchKeys: ['custCode', 'custName', 'custShortName', 'custPhone', 'custVatNo'],
+    renderExtra: lazy(() => import('../../components/masters/CustomerCompanies')),
     extraOnCreate: true,
   },
 };

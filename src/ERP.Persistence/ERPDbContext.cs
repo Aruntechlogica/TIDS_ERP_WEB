@@ -34,6 +34,12 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<FmSubAccount> FmSubAccounts => Set<FmSubAccount>();
     public DbSet<FmMainSub> FmMainSubs => Set<FmMainSub>();
     public DbSet<OmReason> OmReasons => Set<OmReason>();
+    public DbSet<OmCustGroupType> OmCustGroupTypes => Set<OmCustGroupType>();
+    public DbSet<OmCustGroup> OmCustGroups => Set<OmCustGroup>();
+    public DbSet<OmCustomer> OmCustomers => Set<OmCustomer>();
+    public DbSet<OmCustComp> OmCustComps => Set<OmCustComp>();
+    public DbSet<OtSoHead> OtSoHeads => Set<OtSoHead>();
+    public DbSet<OtSoItem> OtSoItems => Set<OtSoItem>();
     public DbSet<OmTerm> OmTerms => Set<OmTerm>();
     public DbSet<OmSalesman> OmSalesmen => Set<OmSalesman>();
     public DbSet<OmSalesmanComp> OmSalesmanComps => Set<OmSalesmanComp>();
@@ -413,6 +419,186 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.MsCrDt).HasColumnName("MS_CR_DT");
             entity.Property(e => e.MsUpdUid).HasColumnName("MS_UPD_UID").HasMaxLength(10);
             entity.Property(e => e.MsUpdDt).HasColumnName("MS_UPD_DT");
+        });
+
+        builder.Entity<OmCustGroupType>(entity =>
+        {
+            entity.ToTable("OM_CUST_GROUP_TYPE");
+            entity.HasKey(e => e.CgtCode);
+            entity.Property(e => e.CgtCode).HasColumnName("CGT_CODE").HasMaxLength(6);
+            entity.Property(e => e.CgtName).HasColumnName("CGT_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.CgtShortName).HasColumnName("CGT_SHORT_NAME").HasMaxLength(15);
+            entity.Property(e => e.CgtFrzFlag).HasColumnName("CGT_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.CgtCrUid).HasColumnName("CGT_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CgtCrDt).HasColumnName("CGT_CR_DT");
+            entity.Property(e => e.CgtUpdUid).HasColumnName("CGT_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CgtUpdDt).HasColumnName("CGT_UPD_DT");
+        });
+
+        builder.Entity<OmCustGroup>(entity =>
+        {
+            entity.ToTable("OM_CUST_GROUP");
+            entity.HasKey(e => e.CgCode);
+            entity.Property(e => e.CgCode).HasColumnName("CG_CODE").HasMaxLength(5);
+            entity.Property(e => e.CgType).HasColumnName("CG_TYPE").HasMaxLength(6);
+            entity.Property(e => e.CgName).HasColumnName("CG_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.CgShortName).HasColumnName("CG_SHORT_NAME").HasMaxLength(15);
+            entity.Property(e => e.CgFrzFlg).HasColumnName("CG_FRZ_FLG").HasMaxLength(1);
+            entity.Property(e => e.CgGroupMatchAllow).HasColumnName("CG_GROUP_MATCH_ALLOW").HasMaxLength(1);
+            entity.Property(e => e.CgGroupFocYn).HasColumnName("CG_GROUP_FOC_YN").HasMaxLength(1);
+            entity.Property(e => e.CgCrUid).HasColumnName("CG_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CgCrDt).HasColumnName("CG_CR_DT");
+            entity.Property(e => e.CgUpdUid).HasColumnName("CG_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CgUpdDt).HasColumnName("CG_UPD_DT");
+        });
+
+        builder.Entity<OmCustomer>(entity =>
+        {
+            entity.ToTable("OM_CUSTOMER");
+            entity.HasKey(e => e.CustCode);
+            entity.Property(e => e.CustCode).HasColumnName("CUST_CODE").HasMaxLength(6).IsRequired();
+            entity.Property(e => e.CustName).HasColumnName("CUST_NAME").HasMaxLength(60).IsRequired();
+            entity.Property(e => e.CustShortName).HasColumnName("CUST_SHORT_NAME").HasMaxLength(15);
+            entity.Property(e => e.CustLongName).HasColumnName("CUST_LONG_NAME").HasMaxLength(2000);
+            entity.Property(e => e.CustParentName).HasColumnName("CUST_PARENT_NAME").HasMaxLength(30);
+            entity.Property(e => e.CustType).HasColumnName("CUST_TYPE").HasMaxLength(6);
+            entity.Property(e => e.CustCgCode).HasColumnName("CUST_CG_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustMainAcntCode).HasColumnName("CUST_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.CustSubAcntCode).HasColumnName("CUST_SUB_ACNT_CODE").HasMaxLength(10);
+            entity.Property(e => e.CustDesc).HasColumnName("CUST_DESC").HasMaxLength(50);
+            entity.Property(e => e.CustCsCode).HasColumnName("CUST_CS_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustContact).HasColumnName("CUST_CONTACT").HasMaxLength(15);
+            entity.Property(e => e.CustPhone).HasColumnName("CUST_PHONE").HasMaxLength(15);
+            entity.Property(e => e.CustTelexFax).HasColumnName("CUST_TELEX_FAX").HasMaxLength(15);
+            entity.Property(e => e.CustEmailid).HasColumnName("CUST_EMAILID").HasMaxLength(150);
+            entity.Property(e => e.CustWebsite).HasColumnName("CUST_WEBSITE").HasMaxLength(30);
+            entity.Property(e => e.CustInvAdd1).HasColumnName("CUST_INV_ADD_1").HasMaxLength(50);
+            entity.Property(e => e.CustInvAdd2).HasColumnName("CUST_INV_ADD_2").HasMaxLength(30);
+            entity.Property(e => e.CustInvAdd3).HasColumnName("CUST_INV_ADD_3").HasMaxLength(30);
+            entity.Property(e => e.CustCouCode).HasColumnName("CUST_COU_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustCitCode).HasColumnName("CUST_CIT_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustAreCode).HasColumnName("CUST_ARE_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustDelAdd1).HasColumnName("CUST_DEL_ADD_1").HasMaxLength(50);
+            entity.Property(e => e.CustDelAdd2).HasColumnName("CUST_DEL_ADD_2").HasMaxLength(30);
+            entity.Property(e => e.CustDelAdd3).HasColumnName("CUST_DEL_ADD_3").HasMaxLength(30);
+            entity.Property(e => e.CustDelCouCode).HasColumnName("CUST_DEL_COU_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustDelCitCode).HasColumnName("CUST_DEL_CIT_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustDelAreCode).HasColumnName("CUST_DEL_ARE_CODE").HasMaxLength(5);
+            entity.Property(e => e.CustBldgName).HasColumnName("CUST_BLDG_NAME").HasMaxLength(2000);
+            entity.Property(e => e.CustFlatNo).HasColumnName("CUST_FLAT_NO").HasMaxLength(15);
+            entity.Property(e => e.CustSatYn).HasColumnName("CUST_SAT_YN").HasMaxLength(1);
+            entity.Property(e => e.CustSunYn).HasColumnName("CUST_SUN_YN").HasMaxLength(1);
+            entity.Property(e => e.CustMonYn).HasColumnName("CUST_MON_YN").HasMaxLength(1);
+            entity.Property(e => e.CustTueYn).HasColumnName("CUST_TUE_YN").HasMaxLength(1);
+            entity.Property(e => e.CustWedYn).HasColumnName("CUST_WED_YN").HasMaxLength(1);
+            entity.Property(e => e.CustThuYn).HasColumnName("CUST_THU_YN").HasMaxLength(1);
+            entity.Property(e => e.CustFriYn).HasColumnName("CUST_FRI_YN").HasMaxLength(1);
+            entity.Property(e => e.CustRouteCode).HasColumnName("CUST_ROUTE_CODE").HasMaxLength(15);
+            entity.Property(e => e.CustSmCode).HasColumnName("CUST_SM_CODE").HasMaxLength(10);
+            entity.Property(e => e.CustVatNo).HasColumnName("CUST_VAT_NO").HasMaxLength(100);
+            entity.Property(e => e.CustTradeLicenceNo).HasColumnName("CUST_TRADE_LICENCE_NO").HasMaxLength(20);
+            entity.Property(e => e.CustCheckReqYn).HasColumnName("CUST_CHECK_REQ_YN").HasMaxLength(1);
+            entity.Property(e => e.CustCreditControlYn).HasColumnName("CUST_CREDIT_CONTROL_YN").HasMaxLength(1);
+            entity.Property(e => e.CustRegularYn).HasColumnName("CUST_REGULAR_YN").HasMaxLength(1);
+            entity.Property(e => e.CustCompCode).HasColumnName("CUST_COMP_CODE").HasMaxLength(6);
+            entity.Property(e => e.CustRemarks).HasColumnName("CUST_REMARKS").HasMaxLength(500);
+            entity.Property(e => e.CustFrzFlag).HasColumnName("CUST_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.CustCrUid).HasColumnName("CUST_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CustUpdUid).HasColumnName("CUST_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CustTradeLicenseExpDt).HasColumnName("CUST_TRADE_LICENSE_EXP_DT");
+            entity.Property(e => e.CustBday).HasColumnName("CUST_BDAY");
+            entity.Property(e => e.CustCrDt).HasColumnName("CUST_CR_DT");
+            entity.Property(e => e.CustUpdDt).HasColumnName("CUST_UPD_DT");
+            entity.Property(e => e.CustExpMth).HasColumnName("CUST_EXP_MTH");
+            // CUST_SYS_ID (identity) and CUST_ROW_VER intentionally unmapped.
+        });
+
+        builder.Entity<OmCustComp>(entity =>
+        {
+            entity.ToTable("OM_CUST_COMP");
+            entity.HasKey(e => new { e.CcoCustCode, e.CcoCompCode });
+            entity.Property(e => e.CcoCustCode).HasColumnName("CCO_CUST_CODE").HasMaxLength(6);
+            entity.Property(e => e.CcoCompCode).HasColumnName("CCO_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.CcoCreditLimit).HasColumnName("CCO_CREDIT_LIMIT");
+            entity.Property(e => e.CcoCreditUsed).HasColumnName("CCO_CREDIT_USED");
+            entity.Property(e => e.CcoFrzFlag).HasColumnName("CCO_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.CcoCrUid).HasColumnName("CCO_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CcoCrDt).HasColumnName("CCO_CR_DT");
+            entity.Property(e => e.CcoUpdUid).HasColumnName("CCO_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CcoUpdDt).HasColumnName("CCO_UPD_DT");
+            // CCO_SYS_ID is NOT NULL with no default — supplied by a DB trigger/sequence,
+            // so it is left unmapped and must be set server-side if inserts fail.
+        });
+
+        builder.Entity<OtSoHead>(entity =>
+        {
+            entity.ToTable("OT_SO_HEAD");
+            entity.HasKey(e => e.SohSysId);
+            entity.Property(e => e.SohSysId).HasColumnName("SOH_SYS_ID");
+            entity.Property(e => e.SohCompCode).HasColumnName("SOH_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.SohTxnCode).HasColumnName("SOH_TXN_CODE").HasMaxLength(3);
+            entity.Property(e => e.SohNo).HasColumnName("SOH_NO");
+            entity.Property(e => e.SohDt).HasColumnName("SOH_DT");
+            entity.Property(e => e.SohRefFrom).HasColumnName("SOH_REF_FROM").HasMaxLength(5);
+            entity.Property(e => e.SohCustCode).HasColumnName("SOH_CUST_CODE").HasMaxLength(6);
+            entity.Property(e => e.SohLocnCode).HasColumnName("SOH_LOCN_CODE").HasMaxLength(4);
+            entity.Property(e => e.SohCurrCode).HasColumnName("SOH_CURR_CODE").HasMaxLength(3);
+            entity.Property(e => e.SohExgeRate).HasColumnName("SOH_EXGE_RATE");
+            entity.Property(e => e.SohDelDt).HasColumnName("SOH_DEL_DT");
+            entity.Property(e => e.SohSmCode).HasColumnName("SOH_SM_CODE").HasMaxLength(5);
+            entity.Property(e => e.SohLpoNo).HasColumnName("SOH_LPO_NO").HasMaxLength(20);
+            entity.Property(e => e.SohTermCode).HasColumnName("SOH_TERM_CODE").HasMaxLength(5);
+            entity.Property(e => e.SohDiscPerc).HasColumnName("SOH_DISC_PERC");
+            entity.Property(e => e.SohFcDiscVal).HasColumnName("SOH_FC_DISC_VAL");
+            entity.Property(e => e.SohResAt).HasColumnName("SOH_RES_AT").HasMaxLength(1);
+            entity.Property(e => e.SohAprStatus).HasColumnName("SOH_APR_STATUS").HasMaxLength(1);
+            entity.Property(e => e.SohDivnCode).HasColumnName("SOH_DIVN_CODE").HasMaxLength(10);
+            entity.Property(e => e.SohRemark).HasColumnName("SOH_REMARK").HasMaxLength(200);
+            entity.Property(e => e.SohLcNo).HasColumnName("SOH_LC_NO").HasMaxLength(20);
+            entity.Property(e => e.SohLpoDt).HasColumnName("SOH_LPO_DT");
+            entity.Property(e => e.SohDocTotal).HasColumnName("SOH_DOC_TOTAL");
+            entity.Property(e => e.SohLcNetTotal).HasColumnName("SOH_LC_NET_TOTAL");
+            entity.Property(e => e.SohLcTaxTotal).HasColumnName("SOH_LC_TAX_TOTAL");
+            entity.Property(e => e.SohLcGrossVal).HasColumnName("SOH_LC_GROSS_VAL");
+            entity.Property(e => e.SohLcDiscVal).HasColumnName("SOH_LC_DISC_VAL");
+            entity.Property(e => e.SohCrDt).HasColumnName("SOH_CR_DT");
+            entity.Property(e => e.SohCrUid).HasColumnName("SOH_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.SohUpdDt).HasColumnName("SOH_UPD_DT");
+            entity.Property(e => e.SohUpdUid).HasColumnName("SOH_UPD_UID").HasMaxLength(10);
+        });
+
+        builder.Entity<OtSoItem>(entity =>
+        {
+            entity.ToTable("OT_SO_ITEM");
+            entity.HasKey(e => e.SoiSysId);
+            entity.Property(e => e.SoiSysId).HasColumnName("SOI_SYS_ID");
+            entity.Property(e => e.SoiSohSysId).HasColumnName("SOI_SOH_SYS_ID");
+            entity.Property(e => e.SoiItemCode).HasColumnName("SOI_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.SoiUomCode).HasColumnName("SOI_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.SoiQty).HasColumnName("SOI_QTY");
+            entity.Property(e => e.SoiQtyLs).HasColumnName("SOI_QTY_LS");
+            entity.Property(e => e.SoiQtyBu).HasColumnName("SOI_QTY_BU");
+            entity.Property(e => e.SoiRate).HasColumnName("SOI_RATE");
+            entity.Property(e => e.SoiDiscPerc).HasColumnName("SOI_DISC_PERC");
+            entity.Property(e => e.SoiFcDiscVal).HasColumnName("SOI_FC_DISC_VAL");
+            entity.Property(e => e.SoiFcVal).HasColumnName("SOI_FC_VAL");
+            entity.Property(e => e.SoiResvQty).HasColumnName("SOI_RESV_QTY");
+            entity.Property(e => e.SoiResvQtyLs).HasColumnName("SOI_RESV_QTY_LS");
+            entity.Property(e => e.SoiResvQtyBu).HasColumnName("SOI_RESV_QTY_BU");
+            entity.Property(e => e.SoiResvUtilQtyBu).HasColumnName("SOI_RESV_UTIL_QTY_BU");
+            entity.Property(e => e.SoiDniQtyBu).HasColumnName("SOI_DNI_QTY_BU");
+            entity.Property(e => e.SoiInviQtyBu).HasColumnName("SOI_INVI_QTY_BU");
+            entity.Property(e => e.SoiInviDnQtyBu).HasColumnName("SOI_INVI_DN_QTY_BU");
+            entity.Property(e => e.SoiDniInvQtyBu).HasColumnName("SOI_DNI_INV_QTY_BU");
+            entity.Property(e => e.SoiItemDesc1).HasColumnName("SOI_ITEM_DESC_1").HasMaxLength(60);
+            entity.Property(e => e.SoiItemDesc2).HasColumnName("SOI_ITEM_DESC_2").HasMaxLength(60);
+            entity.Property(e => e.SoiFocFlag).HasColumnName("SOI_FOC_FLAG").HasMaxLength(1);
+            entity.Property(e => e.SoiSlNo).HasColumnName("SOI_SL_NO");
+            entity.Property(e => e.SoiRemarks).HasColumnName("SOI_REMARKS").HasMaxLength(200);
+            entity.Property(e => e.SoiCrDt).HasColumnName("SOI_CR_DT");
+            entity.Property(e => e.SoiCrUid).HasColumnName("SOI_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.SoiUpdDt).HasColumnName("SOI_UPD_DT");
+            entity.Property(e => e.SoiUpdUid).HasColumnName("SOI_UPD_UID").HasMaxLength(10);
         });
 
         builder.Entity<FmDivision>(entity =>

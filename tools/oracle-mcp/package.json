@@ -1,0 +1,13 @@
+{
+  "name": "tids-oracle-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read + guarded-write MCP server over the TIDS ERP Oracle database.",
+  "bin": { "tids-oracle-mcp": "index.mjs" },
+  "scripts": { "start": "node index.mjs" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4",
+    "oracledb": "^6.7.0"
+  }
+}

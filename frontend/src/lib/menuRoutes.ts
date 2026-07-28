@@ -52,8 +52,11 @@ export function routeForMenu(menuId: string, menuName?: string): string | null {
     if (MASTERS[candidate]) return `/m/${candidate}`;
   }
 
-  // Legacy name-based fallbacks for the hand-built admin screens.
+  // Transaction screens (not masters).
   const n = (menuName ?? '').toLowerCase();
+  if (/sales?\s*order|sale order/.test(n)) return '/sales-order';
+
+  // Legacy name-based fallbacks for the hand-built admin screens.
   if (/user/.test(n) && /manage|master|setup/.test(n)) return '/users';
   if (/menu/.test(n) && /permission|group|access/.test(n)) return '/menus';
 
