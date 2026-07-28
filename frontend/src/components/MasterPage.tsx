@@ -361,35 +361,17 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const showExtra = !!Extra && !loading && (isEdit || !!config.extraOnCreate);
 
   /**
-   * One uniform grid, so every input is exactly one column wide — except the last
-   * field of a section, which stretches to swallow whatever columns are left over.
-   * A section of four fields in three columns used to leave two visible holes.
+   * One uniform grid, so every input is exactly one column wide. A section whose
+   * field count is not a multiple of the column count ends with blank cells; that
+   * is deliberate. Stretching the last field to fill them was tried and reverted —
+   * a short code box spanning three columns reads as a different kind of control.
    */
-  const renderFields = (fields: MasterFieldConfig[]) => {
-    // A textarea already occupies the whole row; everything else is one column.
-    const used = (cols: number) =>
-      fields.reduce((n, f) => n + (f.type === 'textarea' ? cols : 1), 0);
-    const trailing = (cols: number) => (cols - (used(cols) % cols)) % cols;
-
-    const last = fields[fields.length - 1];
-    const stretchable = last && last.type !== 'textarea';
-    const fillXl = stretchable ? trailing(3) : 0;
-    const fillMd = stretchable ? trailing(2) : 0;
-
-    // Static class names so Tailwind keeps them in the build.
-    const fillCls = [
-      fillMd === 1 ? 'md:col-span-2' : '',
-      fillXl === 1 ? 'xl:col-span-2' : fillXl === 2 ? 'xl:col-span-3' : '',
-    ].filter(Boolean).join(' ');
-
-    return (
+  const renderFields = (fields: MasterFieldConfig[]) => (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
-      {fields.map((f, i) => (
+      {fields.map(f => (
         // Only a textarea breaks the single-column rule — it needs the room.
         <div key={f.name} data-field={f.name}
-          className={f.type === 'textarea'
-            ? 'md:col-span-2 xl:col-span-3'
-            : i === fields.length - 1 ? fillCls : ''}>
+          className={f.type === 'textarea' ? 'md:col-span-2 xl:col-span-3' : ''}>
           <FieldInput
             f={f}
             value={form[f.name]}
@@ -406,8 +388,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         </div>
       ))}
     </div>
-    );
-  };
+  );
 
   const formBody = (
     <div className="flex-1 min-h-0 overflow-auto px-6 py-6">
