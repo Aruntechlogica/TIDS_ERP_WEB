@@ -200,6 +200,48 @@ real use). `:5099` is API-only — a 404 at its root is expected.
 
 ---
 
+## Deploying to a live Windows/IIS server
+
+### The engine (inside ERP.API) — uses the existing app pool
+
+- Elsa is compiled into ERP.API. When `Workflows:Enabled = true` it runs in the
+  **existing ERP site + app pool** — no new IIS site or pool needed.
+- The app pool identity must be able to **write the workflow store**:
+  - SQLite (`Data Source=elsa.db`): the app folder must be writable, OR point it at
+    a writable path (`Data Source=D:\\erp-data\\elsa.db`).
+  - Recommended for servers: a shared **SQL Server / PostgreSQL**
+    (`"Provider": "SqlServer"` + connection string) the app pool can reach.
+- **Keep `Triggers:Mode = Database` on the live Oracle DB.** The native trigger
+  already runs; `Workflow` mode would double-write. With `Enabled = true` +
+  `Mode = Database`, the engine is loaded but idle (it does not run the customer
+  workflow) — that only kicks in on a trigger-less database.
+- Elsa cannot affect other apps on the server: in-process library, isolated app
+  pool, no system-wide install.
+
+### The Studio designer — its own IIS site(s), internal only
+
+The designer is two separate apps; host them as **new IIS sites/app pools**, and
+keep them **off the public internet** (VPN/intranet only).
+
+1. Publish each project:
+   ```bash
+   dotnet publish src/ERP.Workflows.Studio     -c Release -o C:\inetpub\elsa-api
+   dotnet publish src/ERP.Workflows.Studio.Ui  -c Release -o C:\inetpub\elsa-studio
+   ```
+2. Create an IIS site for each folder (own app pool, "No Managed Code"), each on its
+   own port/host binding — e.g. API on `:5099`, UI on `:14000`.
+3. Point them at the **same shared store** as ERP.API (set the same `Workflows`
+   section), and set the UI's `Backend:Url` to the API site
+   (`http://<host>:5099/elsa/api`) and the API's `Elsa:StudioOrigin` to the UI site.
+4. **Security before it is reachable by anyone:**
+   - Change the admin password (default `admin` / `password`).
+   - Set a real `Elsa:SigningKey` (replace the `CHANGE-ME` placeholder).
+   - Restrict access to internal networks; never expose it publicly.
+
+> Simplest alternative: don't host Studio on the server at all — run it locally
+> (`dotnet run`) on an admin machine when you need to design workflows. The store
+> is shared, so what you design is still executed by the live ERP.
+
 ## Roadmap
 
 | Phase | Status |
