@@ -6,10 +6,12 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using MediatR;
+using Microsoft.Extensions.Configuration;
 using ERP.SharedKernel;
 using ERP.Domain.Entities;
 using ERP.Identity;
 using ERP.Application.Common.Interfaces;
+using ERP.Application.Common.Events;
 
 namespace ERP.Persistence;
 
@@ -21,6 +23,7 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
 {
     private readonly ICurrentUserService _currentUserService;
     private readonly IPublisher _publisher;
+    private readonly IConfiguration _configuration;
 
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Branch> Branches => Set<Branch>();
@@ -40,6 +43,9 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<OmCustComp> OmCustComps => Set<OmCustComp>();
     public DbSet<OtSoHead> OtSoHeads => Set<OtSoHead>();
     public DbSet<OtSoItem> OtSoItems => Set<OtSoItem>();
+    public DbSet<OtInvoiceHead> OtInvoiceHeads => Set<OtInvoiceHead>();
+    public DbSet<OtInvoiceItem> OtInvoiceItems => Set<OtInvoiceItem>();
+    public DbSet<OtInvoiceTax> OtInvoiceTaxes => Set<OtInvoiceTax>();
     public DbSet<OmTerm> OmTerms => Set<OmTerm>();
     public DbSet<OmSalesman> OmSalesmen => Set<OmSalesman>();
     public DbSet<OmSalesmanComp> OmSalesmanComps => Set<OmSalesmanComp>();
@@ -63,10 +69,12 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public ERPDbContext(
         DbContextOptions<ERPDbContext> options,
         ICurrentUserService currentUserService,
-        IPublisher publisher) : base(options)
+        IPublisher publisher,
+        IConfiguration configuration) : base(options)
     {
         _currentUserService = currentUserService;
         _publisher = publisher;
+        _configuration = configuration;
     }
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -601,6 +609,125 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.SoiUpdUid).HasColumnName("SOI_UPD_UID").HasMaxLength(10);
         });
 
+        builder.Entity<OtInvoiceHead>(entity =>
+        {
+            entity.ToTable("OT_INVOICE_HEAD");
+            entity.HasKey(e => e.InvhSysId);
+            entity.Property(e => e.InvhSysId).HasColumnName("INVH_SYS_ID");
+            entity.Property(e => e.InvhCompCode).HasColumnName("INVH_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.InvhDivnCode).HasColumnName("INVH_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvhTxnCode).HasColumnName("INVH_TXN_CODE").HasMaxLength(3);
+            entity.Property(e => e.InvhNo).HasColumnName("INVH_NO");
+            entity.Property(e => e.InvhDt).HasColumnName("INVH_DT");
+            entity.Property(e => e.InvhAcntYearMth).HasColumnName("INVH_ACNT_YEAR_MTH");
+            entity.Property(e => e.InvhRefFrom).HasColumnName("INVH_REF_FROM").HasMaxLength(5);
+            entity.Property(e => e.InvhRefTxnCode).HasColumnName("INVH_REF_TXN_CODE").HasMaxLength(3);
+            entity.Property(e => e.InvhRefNo).HasColumnName("INVH_REF_NO");
+            entity.Property(e => e.InvhLocnCode).HasColumnName("INVH_LOCN_CODE").HasMaxLength(4);
+            entity.Property(e => e.InvhDelLocnCode).HasColumnName("INVH_DEL_LOCN_CODE").HasMaxLength(4);
+            entity.Property(e => e.InvhSmCode).HasColumnName("INVH_SM_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhCustCode).HasColumnName("INVH_CUST_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvhType).HasColumnName("INVH_TYPE").HasMaxLength(2);
+            entity.Property(e => e.InvhTermCode).HasColumnName("INVH_TERM_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhCurrCode).HasColumnName("INVH_CURR_CODE").HasMaxLength(3);
+            entity.Property(e => e.InvhExgeRate).HasColumnName("INVH_EXGE_RATE");
+            entity.Property(e => e.InvhDiscPerc).HasColumnName("INVH_DISC_PERC");
+            entity.Property(e => e.InvhFcDiscVal).HasColumnName("INVH_FC_DISC_VAL");
+            entity.Property(e => e.InvhDntofollowFlag).HasColumnName("INVH_DNTOFOLLOW_FLAG").HasMaxLength(1);
+            entity.Property(e => e.InvhAprStatus).HasColumnName("INVH_APR_STATUS").HasMaxLength(1);
+            entity.Property(e => e.InvhCinFlag).HasColumnName("INVH_CIN_FLAG").HasMaxLength(1);
+            entity.Property(e => e.InvhLpoNo).HasColumnName("INVH_LPO_NO").HasMaxLength(20);
+            entity.Property(e => e.InvhLpoDt).HasColumnName("INVH_LPO_DT");
+            entity.Property(e => e.InvhDelDt).HasColumnName("INVH_DEL_DT");
+            entity.Property(e => e.InvhRemark).HasColumnName("INVH_REMARK").HasMaxLength(200);
+            entity.Property(e => e.InvhCustName).HasColumnName("INVH_CUST_NAME").HasMaxLength(60);
+            entity.Property(e => e.InvhCustPhone).HasColumnName("INVH_CUST_PHONE").HasMaxLength(15);
+            entity.Property(e => e.InvhDeptCode).HasColumnName("INVH_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvhCustAdd1).HasColumnName("INVH_CUST_ADD_1").HasMaxLength(30);
+            entity.Property(e => e.InvhCustAdd2).HasColumnName("INVH_CUST_ADD_2").HasMaxLength(30);
+            entity.Property(e => e.InvhCustAdd3).HasColumnName("INVH_CUST_ADD_3").HasMaxLength(30);
+            entity.Property(e => e.InvhCustCouCode).HasColumnName("INVH_CUST_COU_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhCustCitCode).HasColumnName("INVH_CUST_CIT_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhCustAreCode).HasColumnName("INVH_CUST_ARE_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhDelCustName).HasColumnName("INVH_DEL_CUST_NAME").HasMaxLength(60);
+            entity.Property(e => e.InvhDelAdd1).HasColumnName("INVH_DEL_ADD_1").HasMaxLength(30);
+            entity.Property(e => e.InvhDelAdd2).HasColumnName("INVH_DEL_ADD_2").HasMaxLength(30);
+            entity.Property(e => e.InvhDelAdd3).HasColumnName("INVH_DEL_ADD_3").HasMaxLength(30);
+            entity.Property(e => e.InvhDelCouCode).HasColumnName("INVH_DEL_COU_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhDelCitCode).HasColumnName("INVH_DEL_CIT_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhDelAreCode).HasColumnName("INVH_DEL_ARE_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvhDocTotal).HasColumnName("INVH_DOC_TOTAL");
+            entity.Property(e => e.InvhTotTax).HasColumnName("INVH_TOT_TAX");
+            entity.Property(e => e.InvhTotIncTax).HasColumnName("INVH_TOT_INC_TAX");
+            entity.Property(e => e.InvhRoundOff).HasColumnName("INVH_ROUND_OFF");
+            entity.Property(e => e.InvhRoundOffYn).HasColumnName("INVH_ROUND_OFF_YN").HasMaxLength(1);
+            entity.Property(e => e.InvhCrDt).HasColumnName("INVH_CR_DT");
+            entity.Property(e => e.InvhCrUid).HasColumnName("INVH_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.InvhUpdDt).HasColumnName("INVH_UPD_DT");
+            entity.Property(e => e.InvhUpdUid).HasColumnName("INVH_UPD_UID").HasMaxLength(10);
+        });
+
+        builder.Entity<OtInvoiceItem>(entity =>
+        {
+            entity.ToTable("OT_INVOICE_ITEM");
+            entity.HasKey(e => e.InviSysId);
+            entity.Property(e => e.InviSysId).HasColumnName("INVI_SYS_ID");
+            entity.Property(e => e.InviInvhSysId).HasColumnName("INVI_INVH_SYS_ID");
+            entity.Property(e => e.InviItemCode).HasColumnName("INVI_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.InviUomCode).HasColumnName("INVI_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.InviQty).HasColumnName("INVI_QTY");
+            entity.Property(e => e.InviQtyLs).HasColumnName("INVI_QTY_LS");
+            entity.Property(e => e.InviQtyBu).HasColumnName("INVI_QTY_BU");
+            entity.Property(e => e.InviResvUtilQtyBu).HasColumnName("INVI_RESV_UTIL_QTY_BU");
+            entity.Property(e => e.InviRate).HasColumnName("INVI_RATE");
+            entity.Property(e => e.InviDiscPerc).HasColumnName("INVI_DISC_PERC");
+            entity.Property(e => e.InviFcDiscVal).HasColumnName("INVI_FC_DISC_VAL");
+            entity.Property(e => e.InviFcVal).HasColumnName("INVI_FC_VAL");
+            entity.Property(e => e.InviFocFlag).HasColumnName("INVI_FOC_FLAG").HasMaxLength(1);
+            entity.Property(e => e.InviDniQtyBu).HasColumnName("INVI_DNI_QTY_BU");
+            entity.Property(e => e.InviCsriQtyBu).HasColumnName("INVI_CSRI_QTY_BU");
+            entity.Property(e => e.InviUpdStkFlag).HasColumnName("INVI_UPD_STK_FLAG").HasMaxLength(1);
+            entity.Property(e => e.InviItemDesc1).HasColumnName("INVI_ITEM_DESC_1").HasMaxLength(100);
+            entity.Property(e => e.InviItemDesc2).HasColumnName("INVI_ITEM_DESC_2").HasMaxLength(100);
+            entity.Property(e => e.InviFocVal).HasColumnName("INVI_FOC_VAL");
+            entity.Property(e => e.InviFocRate).HasColumnName("INVI_FOC_RATE");
+            entity.Property(e => e.InviTaxCode).HasColumnName("INVI_TAX_CODE").HasMaxLength(20);
+            entity.Property(e => e.InviFcTaxVal).HasColumnName("INVI_FC_TAX_VAL");
+            entity.Property(e => e.InviLcTaxVal).HasColumnName("INVI_LC_TAX_VAL");
+            entity.Property(e => e.InviFcValIncTax).HasColumnName("INVI_FC_VAL_INC_TAX");
+            entity.Property(e => e.InviSlNo).HasColumnName("INVI_SL_NO");
+            entity.Property(e => e.InviRemarks).HasColumnName("INVI_REMARKS").HasMaxLength(250);
+            entity.Property(e => e.InviCrDt).HasColumnName("INVI_CR_DT");
+            entity.Property(e => e.InviCrUid).HasColumnName("INVI_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.InviUpdDt).HasColumnName("INVI_UPD_DT");
+            entity.Property(e => e.InviUpdUid).HasColumnName("INVI_UPD_UID").HasMaxLength(10);
+        });
+
+        builder.Entity<OtInvoiceTax>(entity =>
+        {
+            entity.ToTable("OT_INVOICE_TAX");
+            entity.HasKey(e => e.InvxSysId);
+            entity.Property(e => e.InvxSysId).HasColumnName("INVX_SYS_ID");
+            entity.Property(e => e.InvxType).HasColumnName("INVX_TYPE").HasMaxLength(1);
+            entity.Property(e => e.InvxInvhSysId).HasColumnName("INVX_INVH_SYS_ID");
+            entity.Property(e => e.InvxInviSysId).HasColumnName("INVX_INVI_SYS_ID");
+            entity.Property(e => e.InvxTaxCode).HasColumnName("INVX_TAX_CODE").HasMaxLength(5);
+            entity.Property(e => e.InvxTaxPerc).HasColumnName("INVX_TAX_PERC");
+            entity.Property(e => e.InvxTaxVal).HasColumnName("INVX_TAX_VAL");
+            entity.Property(e => e.InvxTaxAfterDisc).HasColumnName("INVX_TAX_AFTER_DISC").HasMaxLength(1);
+            entity.Property(e => e.InvxLcVal).HasColumnName("INVX_LC_VAL");
+            entity.Property(e => e.InvxMainAcntCode).HasColumnName("INVX_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvxSubAcntCode).HasColumnName("INVX_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvxDivnCode).HasColumnName("INVX_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvxDeptCode).HasColumnName("INVX_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.InvxTaxableAmt).HasColumnName("INVX_TAXABLE_AMT");
+            entity.Property(e => e.InvxRevYn).HasColumnName("INVX_REV_YN").HasMaxLength(1);
+            entity.Property(e => e.InvxCrDt).HasColumnName("INVX_CR_DT");
+            entity.Property(e => e.InvxCrUid).HasColumnName("INVX_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.InvxUpdDt).HasColumnName("INVX_UPD_DT");
+            entity.Property(e => e.InvxUpdUid).HasColumnName("INVX_UPD_UID").HasMaxLength(10);
+        });
+
         builder.Entity<FmDivision>(entity =>
         {
             entity.ToTable("FM_DIVISION");
@@ -884,12 +1011,65 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             }
         }
 
+        // Snapshot row changes BEFORE saving (deleted rows detach afterwards), so the
+        // workflow bridge can run trigger-equivalent logic on a trigger-less database.
+        // Skipped entirely when Triggers:Mode != Workflow (e.g. Oracle has real triggers).
+        var entityChanges = CaptureEntityChanges();
+
         var result = await base.SaveChangesAsync(cancellationToken);
 
         // Dispatch domain events registered in aggregate roots
         await DispatchDomainEventsAsync();
 
+        // App-side "triggers": publish one notification per changed row.
+        foreach (var change in entityChanges)
+            await _publisher.Publish(change, cancellationToken);
+
         return result;
+    }
+
+    /// <summary>
+    /// Snapshot Added/Modified/Deleted rows as <see cref="EntityChangedNotification"/>.
+    /// Runs only when Triggers:Mode = Workflow; otherwise returns nothing so the
+    /// Oracle path (native triggers) carries no overhead. Identity/auth rows are
+    /// excluded — they are not business tables a trigger would fire on.
+    /// </summary>
+    private IReadOnlyList<EntityChangedNotification> CaptureEntityChanges()
+    {
+        if (!string.Equals(_configuration["Triggers:Mode"], "Workflow", StringComparison.OrdinalIgnoreCase))
+            return System.Array.Empty<EntityChangedNotification>();
+
+        var changes = new List<EntityChangedNotification>();
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (entry.Entity is ApplicationUser) continue;   // identity, not a business table
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted)) continue;
+
+            var op = entry.State switch
+            {
+                EntityState.Added => EntityChangeOperation.Added,
+                EntityState.Deleted => EntityChangeOperation.Deleted,
+                _ => EntityChangeOperation.Modified,
+            };
+
+            // Key by DATABASE COLUMN name (e.g. CUST_CODE), so a trigger-replacement
+            // workflow can build SQL directly from these snapshots.
+            static string Col(Microsoft.EntityFrameworkCore.Metadata.IProperty p) => p.GetColumnName() ?? p.Name;
+
+            var keys = entry.Properties.Where(p => p.Metadata.IsPrimaryKey())
+                .ToDictionary(p => Col(p.Metadata), p => (object?)p.CurrentValue);
+            var oldValues = entry.State == EntityState.Added
+                ? new Dictionary<string, object?>()
+                : entry.Properties.ToDictionary(p => Col(p.Metadata), p => (object?)p.OriginalValue);
+            var newValues = entry.State == EntityState.Deleted
+                ? new Dictionary<string, object?>()
+                : entry.Properties.ToDictionary(p => Col(p.Metadata), p => (object?)p.CurrentValue);
+
+            changes.Add(new EntityChangedNotification(
+                entry.Metadata.GetTableName() ?? entry.Metadata.ClrType.Name,
+                entry.Metadata.ClrType.Name, op, keys, oldValues, newValues));
+        }
+        return changes;
     }
 
     private async Task DispatchDomainEventsAsync()

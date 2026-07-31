@@ -29,6 +29,7 @@ export interface SoItem {
 }
 
 export interface SoCreate {
+  txnCode?: string;
   date?: string;
   custCode: string; locnCode: string; currCode: string; divnCode: string;
   smCode: string; termCode: string;

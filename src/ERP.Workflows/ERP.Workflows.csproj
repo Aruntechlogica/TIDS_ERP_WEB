@@ -6,14 +6,21 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
-  <!-- Approval Center persistence. Uses the EF Core 10 SQLite provider to match
-       the rest of the solution (Microsoft.EntityFrameworkCore 10.0.9).
-       NOTE: Elsa packages were removed — Elsa 3.5.3 dragged in an EF Core 8/9
-       SQLite provider that is binary-incompatible with EF Core 10
-       (MissingMethodException at query time). Re-add Elsa only when a build
-       targeting EF Core 10 is available. -->
+  <!-- Elsa 3.7.1 targets .NET 10 and its EFCore provider depends on EF Core 10,
+       so it coexists with the solution's EF Core 10 (the 3.5.3 conflict is gone).
+       Three EF providers are referenced so the store is configurable per client
+       via Workflows:Provider (Sqlite | SqlServer | PostgreSql). -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.9" />
+    <PackageReference Include="Elsa" Version="3.7.1" />
+    <PackageReference Include="Elsa.Persistence.EFCore.Sqlite" Version="3.7.1" />
+    <PackageReference Include="Elsa.Persistence.EFCore.SqlServer" Version="3.7.1" />
+    <PackageReference Include="Elsa.Persistence.EFCore.PostgreSql" Version="3.7.1" />
+    <PackageReference Include="Dapper" Version="2.1.79" />
+  </ItemGroup>
+
+  <!-- For the EntityChangedNotification bridge (MediatR flows in transitively). -->
+  <ItemGroup>
+    <ProjectReference Include="..\ERP.Application\ERP.Application.csproj" />
   </ItemGroup>
 
 </Project>

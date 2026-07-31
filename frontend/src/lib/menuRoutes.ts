@@ -41,8 +41,27 @@ function nameVariants(key: string): string[] {
 }
 
 /** The route for a menu, or null when the screen isn't built yet. */
-export function routeForMenu(menuId: string, menuName?: string): string | null {
+export function routeForMenu(
+  menuId: string,
+  menuName?: string,
+  txnType?: string | null,
+  txnCode?: string | null,
+): string | null {
   if (MENU_ROUTES[menuId]) return MENU_ROUTES[menuId];
+
+  // Transaction screens driven by ADM_MENU.MENU_TXN_TYPE/CODE. One screen serves
+  // every leaf of a txn type — e.g. all 'INV' sub-menus (Credit, Cash, Wholesale,
+  // Export, Delivery Note, …) share /txn/INV, distinguished by the code. When the
+  // menu carries a MENU_TXN_CODE the screen is locked to it; when it's null the
+  // screen lets the user pick the code from OM_TXN for that type.
+  if (txnType) {
+    const t = txnType.trim().toUpperCase();
+    const base = t === 'INV' ? '/txn/INV' : t === 'SO' ? '/sales-order' : null;
+    if (base) {
+      const code = txnCode?.trim().toUpperCase();
+      return code ? `${base}/${code}` : base;
+    }
+  }
 
   // Match the menu name to a registered master (e.g. "Company" → /m/company).
   // Legacy menus are inconsistently pluralised ("Reasons", "Terms", "Expenses")
@@ -55,6 +74,15 @@ export function routeForMenu(menuId: string, menuName?: string): string | null {
   // Transaction screens (not masters).
   const n = (menuName ?? '').toLowerCase();
   if (/sales?\s*order|sale order/.test(n)) return '/sales-order';
+
+  // Fallback for the Sales Invoice leaves while ADM_MENU.MENU_TXN_TYPE/CODE aren't
+  // populated yet: the legacy labels carry the OM_TXN code in brackets, e.g.
+  // "Cash Invoice [ISV]", "Debit Note [DNT]". Route those to the shared INV screen;
+  // a non-specific "[ALL]" (or no bracket) opens the document-type picker instead.
+  if (/invoice|delivery note|debit note/.test(n)) {
+    const bracket = (menuName ?? '').match(/\[([a-z0-9]+)\]/i)?.[1]?.toUpperCase();
+    return bracket && bracket !== 'ALL' ? `/txn/INV/${bracket}` : '/txn/INV';
+  }
 
   // Legacy name-based fallbacks for the hand-built admin screens.
   if (/user/.test(n) && /manage|master|setup/.test(n)) return '/users';

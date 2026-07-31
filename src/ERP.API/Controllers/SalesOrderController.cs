@@ -137,7 +137,8 @@ public class SalesOrderController : ControllerBase
         {
             SohSysId = nextHead,
             SohCompCode = comp,
-            SohTxnCode = "SO",                    // TODO: real transaction code
+            // The menu's MENU_TXN_CODE (OM_TXN.TXN_CODE) when supplied; "SO" otherwise.
+            SohTxnCode = string.IsNullOrWhiteSpace(dto.TxnCode) ? "SO" : dto.TxnCode!.Trim().ToUpperInvariant(),
             SohNo = 0,                            // TODO: document numbering
             SohDt = dto.Date ?? now,
             SohRefFrom = "DIR",                   // direct entry
@@ -210,6 +211,8 @@ public class SalesOrderController : ControllerBase
 
 public class SalesOrderDto
 {
+    /// <summary>The menu's MENU_TXN_CODE → SOH_TXN_CODE. Falls back to "SO".</summary>
+    public string? TxnCode { get; set; }
     public string? CompCode { get; set; }
     public DateTime? Date { get; set; }
     public string? CustCode { get; set; }

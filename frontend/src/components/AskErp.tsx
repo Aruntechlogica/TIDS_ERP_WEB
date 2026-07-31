@@ -82,7 +82,7 @@ export default function AskErp() {
                 value={q}
                 onChange={e => setQ(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && ask(q)}
-                placeholder="e.g. what is waiting for my approval?"
+                placeholder="e.g. which companies do I have access to?"
                 className="flex-1 text-sm outline-none placeholder:text-slate-400"
               />
               <button onClick={() => ask(q)} disabled={!q.trim() || busy}

@@ -2,11 +2,13 @@
 // A transaction, not a master — document numbering, base-unit conversion and tax
 // are deferred (see SalesOrderController), so this is a working data-entry cut.
 import { useState, useEffect, useCallback } from 'react';
+import { useParams } from 'react-router-dom';
 import { Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText } from 'lucide-react';
 import {
   fetchSalesOrders, createSalesOrder, type SoListRow, type SoItem,
 } from '../lib/salesOrders';
 import { listMaster, type MasterRow } from '../lib/master';
+import { useTxnCode } from '../lib/useTxnCode';
 import SearchableSelect from './SearchableSelect';
 
 const ACCENT = '#2a54c0';
@@ -22,6 +24,11 @@ const toOpts = (rows: MasterRow[], v: string, l: string): Opt[] =>
   rows.map(r => ({ value: asStr(r[v]), label: asStr(r[l]) || asStr(r[v]) }));
 
 export default function SalesOrder() {
+  const { txnCode: routeCode } = useParams();
+  // Locked to the menu's MENU_TXN_CODE when present; otherwise the user picks
+  // the document type from OM_TXN (TXN_TYPE = 'SO').
+  const { code, setCode, options: codeOpts, needsPick } = useTxnCode('SO', routeCode);
+
   const [mode, setMode] = useState<'list' | 'new'>('list');
   const [rows, setRows] = useState<SoListRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -37,7 +44,7 @@ export default function SalesOrder() {
   useEffect(() => { load(); }, [load]);
 
   if (mode === 'new') {
-    return <SalesOrderForm onBack={() => setMode('list')} onSaved={m => { flash('ok', m); setMode('list'); load(); }} />;
+    return <SalesOrderForm txnCode={code} onBack={() => setMode('list')} onSaved={m => { flash('ok', m); setMode('list'); load(); }} />;
   }
 
   return (
@@ -47,10 +54,21 @@ export default function SalesOrder() {
       )}
       <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
-          <h3 className="text-sm font-semibold text-slate-700">Sales Orders <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-slate-100 text-slate-500">{rows.length}</span></h3>
+          <div className="flex items-center gap-3">
+            <h3 className="text-sm font-semibold text-slate-700">Sales Orders <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-slate-100 text-slate-500">{rows.length}</span></h3>
+            {/* Menu carried a MENU_TXN_CODE → show it read-only; otherwise let the
+                user choose the document type from OM_TXN. */}
+            {needsPick ? (
+              <div className="w-56">
+                <SearchableSelect value={code} onChange={setCode} options={codeOpts} placeholder="Select document type…" />
+              </div>
+            ) : code ? (
+              <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-[#2a54c0]/10 text-[#2a54c0] border border-[#2a54c0]/20">{code}</span>
+            ) : null}
+          </div>
           <div className="flex items-center gap-2">
             <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-            <button onClick={() => setMode('new')} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
+            <button onClick={() => setMode('new')} disabled={needsPick && !code} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: GRADIENT }}>
               <Plus size={16} /> New Sales Order
             </button>
           </div>
@@ -99,7 +117,7 @@ export default function SalesOrder() {
   );
 }
 
-function SalesOrderForm({ onBack, onSaved }: { onBack: () => void; onSaved: (msg: string) => void }) {
+function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack: () => void; onSaved: (msg: string) => void }) {
   const [h, setH] = useState({
     date: today(), custCode: '', locnCode: '', currCode: '', divnCode: '',
     smCode: '', termCode: '', lpoNo: '', lpoDt: today(), lcNo: '', remark: '',
@@ -140,7 +158,7 @@ function SalesOrderForm({ onBack, onSaved }: { onBack: () => void; onSaved: (msg
 
     setSaving(true);
     try {
-      const r = await createSalesOrder({ ...h, items });
+      const r = await createSalesOrder({ txnCode, ...h, items });
       onSaved(`Sales order saved (${r.no || `#${r.sysId}`}).`);
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };

@@ -1,0 +1,567 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ERP.Application.Common.Interfaces;
+using ERP.Domain.Entities;
+using ERP.Persistence;
+
+namespace ERP.API.Controllers;
+
+/// <summary>
+/// Sales invoices — the OT_INVOICE_* transaction, not a master. ONE controller
+/// serves every ADM_MENU leaf whose MENU_TXN_TYPE = 'INV' (Credit, Cash,
+/// Wholesale, Export, Sampling, Delivery Note, Debit Note, Service, …); the
+/// caller passes the menu's MENU_TXN_CODE as <c>txnCode</c> and it is stored in
+/// INVH_TXN_CODE so every document type shares the same table and screen.
+///
+/// Header (INVH_SYS_ID) is generated, the lines carry the item quantities, and
+/// the header totals — net, tax and inclusive — are computed from the lines.
+///
+/// DEFERRED (matching SalesOrderController), with safe placeholders:
+///   • INVH_NO document numbering — saved as 0 until the numbering source is wired.
+///   • INVI_QTY_BU base-unit conversion — set equal to INVI_QTY until the UOM
+///     factor table is available.
+///   • Line/header discount — 0 until the discount rules are wired.
+///   • INVX_MAIN_ACNT_CODE tax-GL account — no tax-setup master exists yet, so it
+///     is filled with <see cref="TaxMainAcntPlaceholder"/>. Replace when the
+///     tax-account source is available.
+/// Tax IS computed and written: OT_INVOICE_TAX gets one 'I' row per taxed line
+/// from the per-line tax % supplied by the caller.
+/// </summary>
+[Authorize]
+[ApiController]
+[Route("api/invoices")]
+public class InvoiceController : ControllerBase
+{
+    // TODO: source the tax GL account from the tax-setup master once it exists.
+    private const string TaxMainAcntPlaceholder = "000000";
+
+    private readonly ERPDbContext _db;
+    private readonly ICurrentUserService _currentUser;
+    private readonly ISqlQuery _sql;
+
+    public InvoiceController(ERPDbContext db, ICurrentUserService currentUser, ISqlQuery sql)
+    {
+        _db = db;
+        _currentUser = currentUser;
+        _sql = sql;
+    }
+
+    // ── Currency assigned to a customer's sub-account (FM_SUB_CURR). Returns the
+    //    mapped currency, or the AED default when the sub-account has no row. ──
+    [HttpGet("sub-currency/{subAcnt}")]
+    public async Task<IActionResult> SubCurrency(string subAcnt, CancellationToken ct)
+    {
+        const string sql = @"SELECT SCURR_CURR_CODE FROM FM_SUB_CURR
+                             WHERE SCURR_SUB_ACNT_CODE = :Sub AND (SCURR_FRZ_FLAG IS NULL OR SCURR_FRZ_FLAG <> 'Y')
+                             ORDER BY SCURR_SYS_ID DESC";
+        var rows = await _sql.QueryAsync<string>(sql, new { Sub = subAcnt }, ct);
+        var curr = rows.FirstOrDefault();
+        return Ok(new { currCode = string.IsNullOrWhiteSpace(curr) ? "AED" : curr });
+    }
+
+    // ── Locations for the lookup dropdown (OM_LOCATION), scoped to the caller's
+    //    company and excluding frozen rows. ──
+    [HttpGet("locations")]
+    public async Task<IActionResult> Locations(CancellationToken ct)
+    {
+        var comp = _currentUser.CompCode;
+        var q = _db.OmLocations.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(comp))
+            q = q.Where(l => l.CompCode == comp || l.CompCode == null);
+
+        var rows = await q
+            .Where(l => l.FrzFlag == null || l.FrzFlag != "Y")
+            .OrderBy(l => l.LocnCode)
+            .Select(l => new { locnCode = l.LocnCode, locnName = l.LocnName })
+            .ToListAsync(ct);
+        return Ok(rows);
+    }
+
+    // ── Preview the next document number WITHOUT consuming it. Reads the same
+    //    OM_TXN_DOC_RANGE row O_GEN_DOC_NO hands out from, so the new form can show
+    //    the number the invoice will get. The real allocation still happens on save
+    //    (inside the transaction), so two open forms both previewing the same number
+    //    is fine — whoever saves first takes it and the range advances. ──
+    [HttpGet("next-no")]
+    public async Task<IActionResult> NextNo([FromQuery] string txnCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(txnCode)) return BadRequest("txnCode is required.");
+        var comp = _currentUser.CompCode;
+        if (string.IsNullOrWhiteSpace(comp)) return Ok(new { no = 0 });
+
+        const string sql = @"SELECT NVL(TXND_CURR_NO, 0) FROM OM_TXN_DOC_RANGE
+                             WHERE TXND_COMP_CODE = :Comp AND TXND_TXN_CODE = :Txn";
+        var rows = await _sql.QueryAsync<decimal?>(sql,
+            new { Comp = comp, Txn = txnCode.Trim().ToUpperInvariant() }, ct);
+        return Ok(new { no = (long)(rows.FirstOrDefault() ?? 0m) });
+    }
+
+    // ── List (optionally by txn code, so each sub-menu shows only its own docs) ──
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] string? txnCode, CancellationToken ct)
+    {
+        var comp = _currentUser.CompCode;
+        var q = _db.OtInvoiceHeads.AsQueryable();
+        if (comp != null) q = q.Where(h => h.InvhCompCode == comp);
+        if (!string.IsNullOrWhiteSpace(txnCode)) q = q.Where(h => h.InvhTxnCode == txnCode);
+
+        var rows = await q
+            .OrderByDescending(h => h.InvhSysId)
+            .Take(500)
+            .Select(h => new
+            {
+                sysId = h.InvhSysId,
+                no = h.InvhNo,
+                txnCode = h.InvhTxnCode,
+                date = h.InvhDt,
+                custCode = h.InvhCustCode,
+                custName = h.InvhCustName,
+                divnCode = h.InvhDivnCode,
+                locnCode = h.InvhLocnCode,
+                currCode = h.InvhCurrCode,
+                docTotal = h.InvhDocTotal,
+                totTax = h.InvhTotTax,
+                totIncTax = h.InvhTotIncTax,
+                aprStatus = h.InvhAprStatus,
+            })
+            .ToListAsync(ct);
+        return Ok(rows);
+    }
+
+    // ── Single (header + lines + tax) ───────────────────────────────────
+    [HttpGet("{sysId:long}")]
+    public async Task<IActionResult> Get(long sysId, CancellationToken ct)
+    {
+        var h = await _db.OtInvoiceHeads.FirstOrDefaultAsync(x => x.InvhSysId == sysId, ct);
+        if (h is null) return NotFound();
+
+        // Pull the raw columns first, then shape in memory. The boolean (foc) and the
+        // divide-by-zero-guarded tax % don't translate to Oracle SQL — projecting them
+        // server-side makes EF emit a bare FALSE literal (ORA-00904).
+        var itemRows = await _db.OtInvoiceItems
+            .Where(i => i.InviInvhSysId == sysId)
+            .OrderBy(i => i.InviSlNo)
+            .Select(i => new
+            {
+                i.InviSysId, i.InviSlNo, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviRate,
+                i.InviDiscPerc, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal, i.InviFocFlag, i.InviItemDesc1,
+            })
+            .ToListAsync(ct);
+
+        var items = itemRows.Select(i => new
+        {
+            sysId = i.InviSysId, slNo = i.InviSlNo, itemCode = i.InviItemCode,
+            uomCode = i.InviUomCode, qty = i.InviQty, rate = i.InviRate,
+            discPerc = i.InviDiscPerc, fcVal = i.InviFcVal,
+            taxCode = i.InviTaxCode, taxVal = i.InviFcTaxVal,
+            // Reconstruct the entered tax % from the stored line value / tax.
+            taxPerc = i.InviFcVal != 0 ? Math.Round((i.InviFcTaxVal ?? 0) / i.InviFcVal * 100m, 2) : 0m,
+            foc = i.InviFocFlag == "Y", desc = i.InviItemDesc1,
+        }).ToList();
+
+        var tax = await _db.OtInvoiceTaxes
+            .Where(t => t.InvxInvhSysId == sysId)
+            .Select(t => new
+            {
+                sysId = t.InvxSysId, inviSysId = t.InvxInviSysId, taxCode = t.InvxTaxCode,
+                taxPerc = t.InvxTaxPerc, taxVal = t.InvxTaxVal, taxableAmt = t.InvxTaxableAmt,
+            })
+            .ToListAsync(ct);
+
+        return Ok(new { header = ToHeaderDto(h), items, tax });
+    }
+
+    // ── Create (header + lines + tax in one transaction) ────────────────
+    [HttpPost]
+    public async Task<IActionResult> Create([FromBody] InvoiceDto dto, CancellationToken ct)
+    {
+        var err = Validate(dto);
+        if (err != null) return BadRequest(err);
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var comp = _currentUser.CompCode ?? dto.CompCode ?? "";
+        var now = DateTime.Now;
+        var docDt = dto.Date ?? now;
+
+        // sys_id columns are plain NUMBERs with no sequence here, so allocate MAX+1.
+        // Good enough for now; a real sequence removes the race window.
+        var nextHead = (await _db.OtInvoiceHeads.MaxAsync(x => (long?)x.InvhSysId, ct) ?? 0) + 1;
+        var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
+        var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
+
+        // Build lines + tax (may be empty — the two-step add saves the header first).
+        var (lines, taxes, net, taxTotal) =
+            BuildLines(dto.Items, nextHead, nextItem, nextTax, dto.DivnCode, uid, now);
+
+        var head = new OtInvoiceHead
+        {
+            InvhSysId = nextHead,
+            InvhCompCode = comp,
+            InvhDivnCode = dto.DivnCode ?? "",
+            InvhTxnCode = (dto.TxnCode ?? "INV").Trim().ToUpperInvariant(),
+            InvhNo = 0,                                  // set from O_GEN_DOC_NO on save
+            InvhDt = docDt,
+            InvhAcntYearMth = new DateTime(docDt.Year, docDt.Month, 1),
+            InvhRefFrom = string.IsNullOrWhiteSpace(dto.RefFrom) ? "DIR" : dto.RefFrom!.Trim().ToUpperInvariant(),
+            InvhRefTxnCode = Blank(dto.RefTxnCode),
+            InvhRefNo = dto.RefNo,
+            InvhLocnCode = dto.LocnCode ?? "",
+            InvhDelLocnCode = string.IsNullOrWhiteSpace(dto.DelLocnCode) ? (dto.LocnCode ?? "") : dto.DelLocnCode!,
+            InvhSmCode = dto.SmCode ?? "",
+            InvhCustCode = dto.CustCode ?? "",
+            InvhType = string.IsNullOrWhiteSpace(dto.Type) ? "CR" : dto.Type!,
+            InvhTermCode = dto.TermCode ?? "",
+            InvhCurrCode = dto.CurrCode ?? "",
+            InvhExgeRate = dto.ExgeRate ?? 1m,
+            InvhDiscPerc = 0,
+            InvhFcDiscVal = 0,
+            InvhDntofollowFlag = "N",
+            InvhAprStatus = "N",                         // starts unapproved
+            InvhCinFlag = "N",
+            InvhLpoNo = dto.LpoNo,
+            InvhLpoDt = dto.LpoDt,
+            InvhDelDt = dto.DelDt,
+            InvhDeptCode = Blank(dto.DeptCode),
+            InvhRemark = dto.Remark,
+            // Customer Info tab
+            InvhCustName = dto.CustName,
+            InvhCustPhone = Blank(dto.CustPhone),
+            InvhCustAdd1 = Blank(dto.CustAdd1),
+            InvhCustAdd2 = Blank(dto.CustAdd2),
+            InvhCustAdd3 = Blank(dto.CustAdd3),
+            InvhCustCouCode = Blank(dto.CustCouCode),
+            InvhCustCitCode = Blank(dto.CustCitCode),
+            InvhCustAreCode = Blank(dto.CustAreCode),
+            // Delivery Address Info tab
+            InvhDelCustName = Blank(dto.DelCustName),
+            InvhDelAdd1 = Blank(dto.DelAdd1),
+            InvhDelAdd2 = Blank(dto.DelAdd2),
+            InvhDelAdd3 = Blank(dto.DelAdd3),
+            InvhDelCouCode = Blank(dto.DelCouCode),
+            InvhDelCitCode = Blank(dto.DelCitCode),
+            InvhDelAreCode = Blank(dto.DelAreCode),
+            InvhDocTotal = net,
+            InvhTotTax = taxTotal,
+            InvhTotIncTax = net + taxTotal,
+            InvhCrDt = now,
+            InvhCrUid = uid,
+        };
+
+        _db.OtInvoiceHeads.Add(head);
+        _db.OtInvoiceItems.AddRange(lines);
+        _db.OtInvoiceTaxes.AddRange(taxes);
+
+        try
+        {
+            // Allocate the document number and save in one transaction, so the
+            // number the legacy O_GEN_DOC_NO hands out is only consumed if the
+            // invoice actually persists. GenDocNoAsync joins this transaction.
+            await using var trx = await _db.Database.BeginTransactionAsync(ct);
+            head.InvhNo = await _sql.GenDocNoAsync(head.InvhCompCode, head.InvhTxnCode, ct);
+            await _db.SaveChangesAsync(ct);
+            await trx.CommitAsync(ct);
+        }
+        catch (DbUpdateException ex)
+        {
+            return BadRequest(ex.GetBaseException().Message);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest($"Could not generate the document number: {ex.GetBaseException().Message}");
+        }
+
+        return Ok(new { sysId = head.InvhSysId, no = head.InvhNo });
+    }
+
+    // ── Update header (edit uses the same tabbed form) ──────────────────
+    [HttpPut("{sysId:long}")]
+    public async Task<IActionResult> Update(long sysId, [FromBody] InvoiceDto dto, CancellationToken ct)
+    {
+        var err = Validate(dto);
+        if (err != null) return BadRequest(err);
+
+        var head = await _db.OtInvoiceHeads.FirstOrDefaultAsync(x => x.InvhSysId == sysId, ct);
+        if (head is null) return NotFound();
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var docDt = dto.Date ?? head.InvhDt;
+
+        head.InvhDivnCode = dto.DivnCode ?? head.InvhDivnCode;
+        head.InvhDt = docDt;
+        head.InvhAcntYearMth = new DateTime(docDt.Year, docDt.Month, 1);
+        head.InvhRefFrom = string.IsNullOrWhiteSpace(dto.RefFrom) ? head.InvhRefFrom : dto.RefFrom!.Trim().ToUpperInvariant();
+        head.InvhRefTxnCode = Blank(dto.RefTxnCode);
+        head.InvhRefNo = dto.RefNo;
+        head.InvhLocnCode = dto.LocnCode ?? head.InvhLocnCode;
+        head.InvhDelLocnCode = string.IsNullOrWhiteSpace(dto.DelLocnCode) ? head.InvhLocnCode : dto.DelLocnCode!;
+        head.InvhSmCode = dto.SmCode ?? head.InvhSmCode;
+        head.InvhCustCode = dto.CustCode ?? head.InvhCustCode;
+        head.InvhType = string.IsNullOrWhiteSpace(dto.Type) ? head.InvhType : dto.Type!;
+        head.InvhTermCode = dto.TermCode ?? head.InvhTermCode;
+        head.InvhCurrCode = dto.CurrCode ?? head.InvhCurrCode;
+        head.InvhExgeRate = dto.ExgeRate ?? head.InvhExgeRate;
+        head.InvhLpoNo = dto.LpoNo;
+        head.InvhLpoDt = dto.LpoDt;
+        head.InvhDelDt = dto.DelDt;
+        head.InvhDeptCode = Blank(dto.DeptCode);
+        head.InvhRemark = dto.Remark;
+        head.InvhCustName = dto.CustName;
+        head.InvhCustPhone = Blank(dto.CustPhone);
+        head.InvhCustAdd1 = Blank(dto.CustAdd1);
+        head.InvhCustAdd2 = Blank(dto.CustAdd2);
+        head.InvhCustAdd3 = Blank(dto.CustAdd3);
+        head.InvhCustCouCode = Blank(dto.CustCouCode);
+        head.InvhCustCitCode = Blank(dto.CustCitCode);
+        head.InvhCustAreCode = Blank(dto.CustAreCode);
+        head.InvhDelCustName = Blank(dto.DelCustName);
+        head.InvhDelAdd1 = Blank(dto.DelAdd1);
+        head.InvhDelAdd2 = Blank(dto.DelAdd2);
+        head.InvhDelAdd3 = Blank(dto.DelAdd3);
+        head.InvhDelCouCode = Blank(dto.DelCouCode);
+        head.InvhDelCitCode = Blank(dto.DelCitCode);
+        head.InvhDelAreCode = Blank(dto.DelAreCode);
+        head.InvhUpdDt = DateTime.Now;
+        head.InvhUpdUid = uid;
+
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) { return BadRequest(ex.GetBaseException().Message); }
+
+        return Ok(new { sysId = head.InvhSysId, no = head.InvhNo });
+    }
+
+    // ── Replace the item grid for an invoice (the two-step add's second step,
+    //    and edit's item save). Rewrites OT_INVOICE_ITEM / OT_INVOICE_TAX and
+    //    recomputes the header net / tax / inclusive totals. ─────────────────
+    [HttpPost("{sysId:long}/items")]
+    public async Task<IActionResult> SaveItems(long sysId, [FromBody] InvoiceItemsDto dto, CancellationToken ct)
+    {
+        var head = await _db.OtInvoiceHeads.FirstOrDefaultAsync(x => x.InvhSysId == sysId, ct);
+        if (head is null) return NotFound();
+
+        var err = ValidateItems(dto.Items);
+        if (err != null) return BadRequest(err);
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var now = DateTime.Now;
+
+        // Clear the existing grid, then re-insert from scratch — simplest correct
+        // path while sys_ids are MAX+1 rather than sequence-backed.
+        var oldItems = await _db.OtInvoiceItems.Where(i => i.InviInvhSysId == sysId).ToListAsync(ct);
+        var oldTax = await _db.OtInvoiceTaxes.Where(t => t.InvxInvhSysId == sysId).ToListAsync(ct);
+        _db.OtInvoiceItems.RemoveRange(oldItems);
+        _db.OtInvoiceTaxes.RemoveRange(oldTax);
+
+        var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
+        var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
+        var (lines, taxes, net, taxTotal) =
+            BuildLines(dto.Items, sysId, nextItem, nextTax, head.InvhDivnCode, uid, now);
+
+        _db.OtInvoiceItems.AddRange(lines);
+        _db.OtInvoiceTaxes.AddRange(taxes);
+        head.InvhDocTotal = net;
+        head.InvhTotTax = taxTotal;
+        head.InvhTotIncTax = net + taxTotal;
+        head.InvhUpdDt = now;
+        head.InvhUpdUid = uid;
+
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) { return BadRequest(ex.GetBaseException().Message); }
+
+        return Ok(new { sysId, docTotal = net, totTax = taxTotal, totIncTax = net + taxTotal });
+    }
+
+    // Build item + tax rows and the running net / tax totals. Shared by Create
+    // and SaveItems. An empty list yields no rows and zero totals.
+    private static (List<OtInvoiceItem> lines, List<OtInvoiceTax> taxes, decimal net, decimal taxTotal)
+        BuildLines(List<InvoiceItemDto> items, long headSysId, long nextItem, long nextTax,
+                   string? divnCode, string uid, DateTime now)
+    {
+        decimal net = 0, taxTotal = 0;
+        var lines = new List<OtInvoiceItem>();
+        var taxes = new List<OtInvoiceTax>();
+        int sl = 1;
+
+        foreach (var it in items ?? new List<InvoiceItemDto>())
+        {
+            var qty = it.Qty ?? 0;
+            var rate = it.Rate ?? 0;
+            var taxPerc = it.TaxPerc ?? 0;
+            var lineVal = qty * rate;                    // no line discount applied yet
+            var lineTax = Math.Round(lineVal * taxPerc / 100m, 3);
+            net += lineVal;
+            taxTotal += lineTax;
+
+            var lineSysId = nextItem++;
+            lines.Add(new OtInvoiceItem
+            {
+                InviSysId = lineSysId,
+                InviInvhSysId = headSysId,
+                InviItemCode = it.ItemCode ?? "",
+                InviUomCode = it.UomCode ?? "",
+                InviQty = qty,
+                InviQtyLs = it.QtyLs ?? 0,
+                InviQtyBu = qty,                         // TODO: UOM base-unit conversion
+                InviResvUtilQtyBu = 0,
+                InviRate = rate,
+                InviDiscPerc = 0,
+                InviFcDiscVal = 0,
+                InviFcVal = lineVal,
+                InviFocFlag = it.Foc == true ? "Y" : "N",
+                InviDniQtyBu = 0,
+                InviCsriQtyBu = 0,
+                InviUpdStkFlag = "Y",
+                InviItemDesc1 = string.IsNullOrWhiteSpace(it.Desc) ? "0" : it.Desc!,
+                InviFocVal = 0,
+                InviFocRate = 0,
+                InviTaxCode = string.IsNullOrWhiteSpace(it.TaxCode) ? null : it.TaxCode,
+                InviFcTaxVal = lineTax,
+                InviLcTaxVal = lineTax,
+                InviFcValIncTax = lineVal + lineTax,
+                InviSlNo = sl++,
+                InviCrDt = now,
+                InviCrUid = uid,
+            });
+
+            if (taxPerc > 0 && !string.IsNullOrWhiteSpace(it.TaxCode))
+            {
+                taxes.Add(new OtInvoiceTax
+                {
+                    InvxSysId = nextTax++,
+                    InvxType = "I",
+                    InvxInvhSysId = headSysId,
+                    InvxInviSysId = lineSysId,
+                    InvxTaxCode = it.TaxCode!,
+                    InvxTaxPerc = taxPerc,
+                    InvxTaxVal = lineTax,
+                    InvxTaxAfterDisc = "Y",
+                    InvxLcVal = lineTax,
+                    InvxMainAcntCode = TaxMainAcntPlaceholder,   // TODO: real tax GL account
+                    InvxDivnCode = divnCode,
+                    InvxTaxableAmt = lineVal,
+                    InvxRevYn = "N",
+                    InvxCrDt = now,
+                    InvxCrUid = uid,
+                });
+            }
+        }
+
+        return (lines, taxes, net, taxTotal);
+    }
+
+    private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // Header validation. Items are NOT required here — the two-step add saves the
+    // header first, then posts the grid to SaveItems.
+    private static string? Validate(InvoiceDto d)
+    {
+        if (string.IsNullOrWhiteSpace(d.CustCode)) return "Customer is required.";
+        if (string.IsNullOrWhiteSpace(d.LocnCode)) return "Location is required.";
+        if (string.IsNullOrWhiteSpace(d.CurrCode)) return "Currency is required.";
+        if (string.IsNullOrWhiteSpace(d.DivnCode)) return "Division is required.";
+        if (string.IsNullOrWhiteSpace(d.SmCode)) return "Salesman is required.";
+        if (string.IsNullOrWhiteSpace(d.TermCode)) return "Terms are required.";
+        return d.Items is { Count: > 0 } ? ValidateItems(d.Items) : null;
+    }
+
+    private static string? ValidateItems(List<InvoiceItemDto>? items)
+    {
+        if (items is null || items.Count == 0) return "Add at least one item.";
+        foreach (var it in items)
+        {
+            if (string.IsNullOrWhiteSpace(it.ItemCode)) return "Every line needs an item.";
+            if (string.IsNullOrWhiteSpace(it.UomCode)) return "Every line needs a UOM.";
+            if ((it.Qty ?? 0) <= 0) return "Every line needs a quantity.";
+            if ((it.TaxPerc ?? 0) > 0 && string.IsNullOrWhiteSpace(it.TaxCode))
+                return "A line with a tax % also needs a tax code.";
+        }
+        return null;
+    }
+
+    private static object ToHeaderDto(OtInvoiceHead h) => new
+    {
+        sysId = h.InvhSysId, no = h.InvhNo, txnCode = h.InvhTxnCode, date = h.InvhDt,
+        refFrom = h.InvhRefFrom, refTxnCode = h.InvhRefTxnCode, refNo = h.InvhRefNo,
+        custCode = h.InvhCustCode, custName = h.InvhCustName, custPhone = h.InvhCustPhone,
+        locnCode = h.InvhLocnCode, delLocnCode = h.InvhDelLocnCode,
+        currCode = h.InvhCurrCode, divnCode = h.InvhDivnCode, smCode = h.InvhSmCode,
+        termCode = h.InvhTermCode, type = h.InvhType, deptCode = h.InvhDeptCode,
+        exgeRate = h.InvhExgeRate, lpoNo = h.InvhLpoNo, lpoDt = h.InvhLpoDt, delDt = h.InvhDelDt,
+        remark = h.InvhRemark,
+        custAdd1 = h.InvhCustAdd1, custAdd2 = h.InvhCustAdd2, custAdd3 = h.InvhCustAdd3,
+        custCouCode = h.InvhCustCouCode, custCitCode = h.InvhCustCitCode, custAreCode = h.InvhCustAreCode,
+        delCustName = h.InvhDelCustName, delAdd1 = h.InvhDelAdd1, delAdd2 = h.InvhDelAdd2, delAdd3 = h.InvhDelAdd3,
+        delCouCode = h.InvhDelCouCode, delCitCode = h.InvhDelCitCode, delAreCode = h.InvhDelAreCode,
+        docTotal = h.InvhDocTotal, totTax = h.InvhTotTax, totIncTax = h.InvhTotIncTax,
+        aprStatus = h.InvhAprStatus,
+        crUid = h.InvhCrUid, crDt = h.InvhCrDt, updUid = h.InvhUpdUid, updDt = h.InvhUpdDt,
+    };
+}
+
+public class InvoiceItemsDto
+{
+    public List<InvoiceItemDto> Items { get; set; } = new();
+}
+
+public class InvoiceDto
+{
+    /// <summary>The menu's MENU_TXN_CODE → INVH_TXN_CODE. Identifies the document type.</summary>
+    public string? TxnCode { get; set; }
+    public string? Type { get; set; }
+    public string? CompCode { get; set; }
+    public DateTime? Date { get; set; }
+    // Invoice Info tab
+    public string? RefFrom { get; set; }
+    public string? RefTxnCode { get; set; }
+    public int? RefNo { get; set; }
+    public string? CustCode { get; set; }
+    public string? LocnCode { get; set; }
+    public string? DelLocnCode { get; set; }
+    public string? CurrCode { get; set; }
+    public string? DivnCode { get; set; }
+    public string? TermCode { get; set; }
+    public DateTime? LpoDt { get; set; }
+    public DateTime? DelDt { get; set; }
+    // More Info tab
+    public string? SmCode { get; set; }
+    public decimal? ExgeRate { get; set; }
+    public string? LpoNo { get; set; }
+    public string? DeptCode { get; set; }
+    public string? Remark { get; set; }
+    // Customer Info tab
+    public string? CustName { get; set; }
+    public string? CustPhone { get; set; }
+    public string? CustAdd1 { get; set; }
+    public string? CustAdd2 { get; set; }
+    public string? CustAdd3 { get; set; }
+    public string? CustCouCode { get; set; }
+    public string? CustCitCode { get; set; }
+    public string? CustAreCode { get; set; }
+    // Delivery Address Info tab
+    public string? DelCustName { get; set; }
+    public string? DelAdd1 { get; set; }
+    public string? DelAdd2 { get; set; }
+    public string? DelAdd3 { get; set; }
+    public string? DelCouCode { get; set; }
+    public string? DelCitCode { get; set; }
+    public string? DelAreCode { get; set; }
+    public List<InvoiceItemDto> Items { get; set; } = new();
+}
+
+public class InvoiceItemDto
+{
+    public string? ItemCode { get; set; }
+    public string? UomCode { get; set; }
+    public decimal? Qty { get; set; }
+    public decimal? QtyLs { get; set; }
+    public decimal? Rate { get; set; }
+    public bool? Foc { get; set; }
+    public string? Desc { get; set; }
+    public string? TaxCode { get; set; }
+    public decimal? TaxPerc { get; set; }
+}

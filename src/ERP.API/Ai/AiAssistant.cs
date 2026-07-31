@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using ERP.Application.Common.Interfaces;
-using ERP.Workflows.Approvals;
 
 namespace ERP.API.Ai;
 
@@ -48,20 +47,16 @@ public class AiAssistant : IAiAssistant
     private readonly IHttpClientFactory _http;
     private readonly IConfiguration _config;
     private readonly IApplicationDbContext _db;          // Oracle (ERP)
-    private readonly ApprovalsDbContext _approvals;      // SQLite (Approval Center)
     private readonly ILogger<AiAssistant> _log;
 
     public AiAssistant(IHttpClientFactory http, IConfiguration config, IApplicationDbContext db,
-        ApprovalsDbContext approvals, ILogger<AiAssistant> log)
+        ILogger<AiAssistant> log)
     {
-        _http = http; _config = config; _db = db; _approvals = approvals; _log = log;
+        _http = http; _config = config; _db = db; _log = log;
     }
 
     public IReadOnlyList<ReportDef> Reports { get; } = new List<ReportDef>
     {
-        new("pending_approvals", "Items currently awaiting my approval"),
-        new("my_requests",       "Approval requests I have raised, and their status"),
-        new("approvals_summary", "How many approval requests are pending / approved / rejected"),
         new("my_companies",      "The companies I have access to"),
         new("user_count",        "How many users exist, optionally per group", SuperAdminOnly: true),
         new("frozen_users",      "Users whose account is frozen / disabled", SuperAdminOnly: true),
@@ -175,43 +170,6 @@ public class AiAssistant : IAiAssistant
     {
         switch (def.Id)
         {
-            case "pending_approvals":
-            {
-                var rows = (await _approvals.Requests.Include(r => r.Steps)
-                        .Where(r => r.Status == ApprovalStatus.Pending)
-                        .OrderByDescending(r => r.RequestedAt).Take(50).ToListAsync(ct))
-                    .Select(r => new[] { r.Title, $"{r.Currency} {r.Amount:N0}", r.RequestedBy,
-                                         $"Level {r.CurrentLevel}/{r.Steps.Count}" }).ToList();
-                return new AskResult(
-                    rows.Count == 0 ? "Nothing is awaiting approval right now."
-                                    : $"{rows.Count} request{(rows.Count == 1 ? "" : "s")} awaiting approval.",
-                    def.Id, new[] { "Request", "Amount", "Raised by", "Stage" }, rows);
-            }
-
-            case "my_requests":
-            {
-                var rows = (await _approvals.Requests.Include(r => r.Steps)
-                        .Where(r => r.RequestedBy == ctx.UserId)
-                        .OrderByDescending(r => r.RequestedAt).Take(50).ToListAsync(ct))
-                    .Select(r => new[] { r.Title, $"{r.Currency} {r.Amount:N0}", r.Status.ToString(),
-                                         r.RequestedAt.ToString("dd MMM yyyy") }).ToList();
-                return new AskResult(
-                    rows.Count == 0 ? "You haven't raised any approval requests."
-                                    : $"You have raised {rows.Count} request{(rows.Count == 1 ? "" : "s")}.",
-                    def.Id, new[] { "Request", "Amount", "Status", "Raised" }, rows);
-            }
-
-            case "approvals_summary":
-            {
-                var all = await _approvals.Requests.ToListAsync(ct);
-                var rows = all.GroupBy(r => r.Status)
-                    .Select(g => new[] { g.Key.ToString(), g.Count().ToString() }).ToList();
-                return new AskResult(
-                    all.Count == 0 ? "There are no approval requests yet."
-                                   : $"{all.Count} approval request{(all.Count == 1 ? "" : "s")} in total.",
-                    def.Id, new[] { "Status", "Count" }, rows);
-            }
-
             case "my_companies":
             {
                 var comps = await (

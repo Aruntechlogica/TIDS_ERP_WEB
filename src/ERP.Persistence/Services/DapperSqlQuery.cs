@@ -2,6 +2,7 @@ using System.Data;
 using Dapper;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Configuration;
 using ERP.Application.Common.Interfaces;
 
 namespace ERP.Persistence.Services;
@@ -16,8 +17,19 @@ namespace ERP.Persistence.Services;
 public class DapperSqlQuery : ISqlQuery
 {
     private readonly ERPDbContext _context;
+    // Schema owning the legacy packages/procedures. Each ERP schema (ERPTIDS,
+    // ERPTRAIN, …) owns its own copy, so by default we call unqualified and let
+    // Oracle resolve against the connecting user's schema. Set "Oracle:Schema"
+    // in configuration only when the app connects as a different user that must
+    // reach another schema's copy (via an explicit grant).
+    private readonly string _schemaPrefix;
 
-    public DapperSqlQuery(ERPDbContext context) => _context = context;
+    public DapperSqlQuery(ERPDbContext context, IConfiguration config)
+    {
+        _context = context;
+        var schema = config["Oracle:Schema"]?.Trim();
+        _schemaPrefix = string.IsNullOrEmpty(schema) ? string.Empty : $"{schema}.";
+    }
 
     public async Task<IReadOnlyList<T>> QueryAsync<T>(string sql, object? param = null, CancellationToken ct = default)
         => await RunAsync(async (conn, tx) =>
@@ -31,6 +43,19 @@ public class DapperSqlQuery : ISqlQuery
 
     public Task<int> ExecuteAsync(string sql, object? param = null, CancellationToken ct = default)
         => RunAsync((conn, tx) => conn.ExecuteAsync(Cmd(sql, param, tx, ct)), ct);
+
+    public Task<long> GenDocNoAsync(string compCode, string txnCode, CancellationToken ct = default)
+        => RunAsync(async (conn, tx) =>
+        {
+            var p = new DynamicParameters();
+            p.Add("P_COMP_CODE", compCode);
+            p.Add("P_TXN_CODE", txnCode);
+            p.Add("P_DOC_NO", 0m, DbType.Decimal, ParameterDirection.InputOutput);
+            await conn.ExecuteAsync(new CommandDefinition(
+                $"BEGIN {_schemaPrefix}O_GEN_DOC_NO(:P_COMP_CODE, :P_TXN_CODE, :P_DOC_NO); END;",
+                p, transaction: tx, cancellationToken: ct));
+            return (long)p.Get<decimal>("P_DOC_NO");
+        }, ct);
 
     private static CommandDefinition Cmd(string sql, object? param, IDbTransaction? tx, CancellationToken ct)
         => new(sql, param, transaction: tx, cancellationToken: ct);

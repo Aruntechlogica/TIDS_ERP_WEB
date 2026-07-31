@@ -237,14 +237,21 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   }, [config.key, routeId, isEdit]);
 
   const set = (name: string, v: unknown) => {
-    // Clear dependents: a sub account valid for the old main account is not
-    // necessarily a legal pairing under the new one.
-    for (const dep of config.fields) {
-      if (dep.optionsFrom?.filterBy?.field === name) {
-        setForm(prev => ({ ...prev, [dep.name]: '' }));
+    setForm(prev => {
+      const next = { ...prev, [name]: v };
+      // Clear dependents: a sub account valid for the old main account is not
+      // necessarily a legal pairing under the new one.
+      for (const dep of config.fields) {
+        if (dep.optionsFrom?.filterBy?.field === name) next[dep.name] = '';
+        // Mirror the source into fields that track it, but only while the user
+        // hasn't typed their own value (still blank or still equal to the old source).
+        if (dep.mirrorFrom === name) {
+          const cur = prev[dep.name];
+          if (cur === undefined || cur === '' || cur === prev[name]) next[dep.name] = v;
+        }
       }
-    }
-    setForm(f => ({ ...f, [name]: v }));
+      return next;
+    });
     setFieldErr(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
   };
 

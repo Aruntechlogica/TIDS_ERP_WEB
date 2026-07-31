@@ -28,6 +28,13 @@ export interface MasterFieldConfig {
    */
   defaultValue?: string | number | boolean;
   /**
+   * Mirror another field's value into this one while the user hasn't typed their own.
+   * Used where the two columns are the same by convention — e.g. a customer's Sub
+   * Account IS the customer code (OM_CUSTOMER_TRG01 keys FM_MAIN_SUB on the code).
+   * Tracks the source until the user edits this field, then leaves it alone.
+   */
+  mirrorFrom?: string;
+  /**
    * Populate a 'select' from another registered master instead of static options,
    * e.g. the Company dropdown on Division. Loaded once when the form opens.
    */
@@ -540,7 +547,7 @@ export const MASTERS: Record<string, MasterConfig> = {
       { name: 'custCsCode', label: 'Customer Class', type: 'text', maxLength: 5, upper: true, section: 'Customer Info' },
       { name: 'custDesc', label: 'Description', type: 'text', maxLength: 50, section: 'Customer Info' },
       { name: 'custMainAcntCode', label: 'Main Account', type: 'select', required: true, defaultValue: '110503', section: 'More Info', optionsFrom: { master: 'mainaccount', value: 'mainAcntCode', label: 'mainAcntName' } },
-      { name: 'custSubAcntCode', label: 'Sub Account', type: 'text', maxLength: 10, upper: true, placeholder: 'Defaults to the customer code', section: 'More Info' },
+      { name: 'custSubAcntCode', label: 'Sub Account', type: 'text', maxLength: 10, upper: true, mirrorFrom: 'custCode', placeholder: 'Defaults to the customer code', section: 'More Info' },
       { name: 'custSmCode', label: 'Salesman', type: 'select', section: 'More Info', optionsFrom: { master: 'salesman', value: 'smCode', label: 'smName' } },
       { name: 'custContact', label: 'Contact', type: 'text', maxLength: 15, section: 'More Info' },
       { name: 'custPhone', label: 'Phone', type: 'text', maxLength: 15, section: 'More Info' },

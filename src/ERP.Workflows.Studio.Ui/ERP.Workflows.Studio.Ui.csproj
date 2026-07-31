@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <!-- Elsa Studio — the Blazor Server visual designer. It renders in the browser
+       and talks to the Elsa Server API (ERP.Workflows.Studio) over HTTP, using
+       Elsa's own identity. This is a plain designer client; it holds no ERP data
+       and no ERP auth. -->
+  <ItemGroup>
+    <PackageReference Include="Elsa.Studio" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Core.BlazorServer" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Dashboard" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Login.BlazorServer" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Workflows" Version="3.7.1" />
+    <PackageReference Include="Elsa.Studio.Shell" Version="3.7.1" />
+  </ItemGroup>
+
+</Project>

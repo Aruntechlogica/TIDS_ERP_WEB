@@ -66,6 +66,10 @@ export interface MenuItem {
   menuDispSeqNo: number | null;
   /** Lucide icon name from ADM_MENU.MENU_IMAGE; null falls back to the name rules. */
   menuImage: string | null;
+  /** Transaction type (e.g. 'INV') for Form menus; drives routing to the txn screen. */
+  menuTxnType: string | null;
+  /** Transaction code (e.g. 'ISV') — the specific document type within the txn screen. */
+  menuTxnCode: string | null;
   isSuperAdmin: boolean;
 }
 

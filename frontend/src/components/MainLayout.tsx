@@ -1,5 +1,5 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Settings, Users, LogOut, Menu, ChevronDown, ChevronRight, Star, X, ShieldCheck } from 'lucide-react';
+import { Home, Settings, Users, LogOut, Menu, ChevronDown, ChevronRight, Star, X } from 'lucide-react';
 import { iconForMenu } from '../lib/menuIcons';
 import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from '../lib/auth';
@@ -8,7 +8,6 @@ import { routeForMenu } from '../lib/menuRoutes';
 import MenuSearch from './MenuSearch';
 import MenuTabs, { useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
-import ApprovalsBell from './ApprovalsBell';
 import ChatErp from './ChatErp';
 import ProfileDialog from './ProfileDialog';
 
@@ -27,7 +26,7 @@ interface MenuNode extends MenuItem {
 // master), falling back to '#' when the screen isn't built yet.
 function hrefFor(m: MenuItem): string {
   if (/admin/i.test(m.menuScrName)) return '/admin';
-  return routeForMenu(m.menuId, m.menuScrName) ?? '#';
+  return routeForMenu(m.menuId, m.menuScrName, m.menuTxnType, m.menuTxnCode) ?? '#';
 }
 
 export default function MainLayout() {
@@ -289,21 +288,6 @@ export default function MainLayout() {
             );
           })()}
 
-          {/* Approval Center — available to everyone */}
-          {(() => {
-            const isActive = activeKey === '/approvals';
-            return (
-              <Link to="/approvals" title="Approvals" onClick={() => setActiveKey('/approvals')}
-                className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
-                  isActive ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]' : 'text-slate-600 hover:bg-[#efecf9] hover:text-[#2f5ed0]'
-                }`}
-                style={isActive ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` } : undefined}>
-                <ShieldCheck size={18} strokeWidth={isActive ? 2.25 : 2} />
-                {sidebarOpen && <span>Approvals</span>}
-              </Link>
-            );
-          })()}
-
           {/* SuperAdmin: Users + Menus management */}
           {superAdmin && [
             { to: '/users', label: 'Users', Icon: Users },
@@ -364,9 +348,6 @@ export default function MainLayout() {
           <div className="flex items-center gap-2 sm:gap-3 justify-self-end">
             {/* Natural-language questions over live data, answered on-premises. */}
             <ChatErp />
-            <span className="hidden sm:block w-px h-8 bg-slate-200" />
-            {/* Items awaiting this user's approval. */}
-            <ApprovalsBell />
             <span className="hidden sm:block w-px h-8 bg-slate-200" />
             {/* Profile — opens the sign-in methods (face / fingerprint) dialog. */}
             <button type="button" title="My profile & sign-in methods"
