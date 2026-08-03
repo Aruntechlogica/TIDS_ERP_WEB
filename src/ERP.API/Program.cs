@@ -4,6 +4,7 @@ using ERP.Infrastructure;
 using ERP.Modules.Sales.Infrastructure;
 using ERP.Modules.Purchase.Infrastructure;
 using ERP.Workflows;
+using ERP.API.Mcp;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -29,6 +30,16 @@ builder.Services.AddScoped<ERP.API.Ai.IAiChat, ERP.API.Ai.AiChat>();
 
 // ── MCP: lets an assistant create master records (e.g. a customer, by voice) ──
 builder.Services.AddScoped<ERP.API.Masters.MasterMcpService>();
+
+// ── MCP server (official ModelContextProtocol.AspNetCore SDK) ──
+// Exposes the ERP tool surface (ErpMcpTools) at POST /mcp over Streamable HTTP so any
+// MCP client — ChatGPT, Claude Desktop/Code — can call the tools. The AI client owns
+// the conversation; we own the truth. Access is gated by a shared API key (Mcp:ApiKey),
+// applied below with UseMcpApiKey.
+builder.Services
+    .AddMcpServer()
+    .WithHttpTransport()
+    .WithTools<ERP.API.Mcp.ErpMcpTools>();
 
 // ── Passwordless sign-in (WebAuthn / Windows Hello face + fingerprint) ──
 // ServerDomain/Origins must match the site the browser loads. WebAuthn requires HTTPS.
@@ -94,5 +105,13 @@ app.UseSession();              // must precede auth — WebAuthn challenges live
 app.UseAuthentication();
 app.UseAuthorization();
 
+// Gate the MCP endpoint with the shared API key before anything handles it.
+app.UseMcpApiKey("/mcp");
+
 app.MapControllers();
+
+// MCP server endpoint (Streamable HTTP, JSON-RPC). Auth is the API-key check above,
+// not the ERP JWT, so allow anonymous at the framework level.
+app.MapMcp("/mcp").AllowAnonymous();
+
 app.Run();

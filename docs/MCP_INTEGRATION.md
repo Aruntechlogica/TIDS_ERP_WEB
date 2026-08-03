@@ -5,7 +5,7 @@ They share a name but solve different problems and never talk to each other:
 
 | # | Integration | Role in MCP | Lives in | Transport | Talks to |
 |---|-------------|-------------|----------|-----------|----------|
-| 1 | **ERP‑as‑MCP‑server** | the ERP **is** a server | `src/ERP.API` (`McpController`) | Streamable HTTP, JSON‑RPC 2.0, at `POST /mcp` | Oracle (read) + masters (read/write) |
+| 1 | **ERP‑as‑MCP‑server** | the ERP **is** a server | `src/ERP.API/Mcp` (`ErpMcpTools`, official `ModelContextProtocol.AspNetCore` SDK) | Streamable HTTP at `POST /mcp` | Oracle (read) + masters (read/write) |
 | 2 | **Oracle developer MCP** | a standalone **server** for tooling | `tools/oracle-mcp/index.mjs` (Node) | stdio | Oracle directly, its own login |
 
 A third piece is **not** MCP but reuses the exact same tool surface: the in‑app
@@ -44,64 +44,48 @@ flowchart TD
 
 ---
 
-## 1. ERP‑as‑MCP‑server (`McpController`)
+## 1. ERP‑as‑MCP‑server (`ErpMcpTools`)
 
-**File:** [`src/ERP.API/Controllers/McpController.cs`](../src/ERP.API/Controllers/McpController.cs)
-**Endpoint:** `POST /mcp` — `[Authorize]` (a valid ERP JWT is required)
-**Protocol version:** `2025-06-18`, JSON‑RPC 2.0 over a single HTTP POST.
+**Files:** [`src/ERP.API/Mcp/ErpMcpTools.cs`](../src/ERP.API/Mcp/ErpMcpTools.cs) ·
+[`src/ERP.API/Mcp/McpApiKeyMiddleware.cs`](../src/ERP.API/Mcp/McpApiKeyMiddleware.cs)
+**Endpoint:** `POST /mcp` — Streamable HTTP, wired with the official
+**`ModelContextProtocol.AspNetCore`** SDK (`AddMcpServer().WithHttpTransport()
+.WithTools<ErpMcpTools>()` + `app.MapMcp("/mcp")`).
+**Access:** a shared **API key** (`Mcp:ApiKey`), sent as the `X-API-Key` header
+(or `Authorization: Bearer`). The endpoint is `AllowAnonymous` at the framework
+level; the key check is the gate. An unset key makes `/mcp` return `503`.
 
-This makes the ERP itself an MCP server, so any MCP client (Claude Desktop,
-Claude Code) can query the ERP through the *same* guard rails as the in‑app
-assistant.
+Instead of hand‑rolling JSON‑RPC, each capability is a plain method decorated
+with `[McpServerTool]` + `[Description]`. **The `Description` text is the contract**
+— it is what the AI client reads to decide when and how to call the tool. The SDK
+handles `initialize` / `tools/list` / `tools/call` / batching for us.
 
-### JSON‑RPC methods handled
+Any MCP client (ChatGPT, Claude Desktop/Code) points at `POST /mcp` with the API
+key and gets the tools below — the client owns the conversation, the ERP owns the
+truth.
 
-| Method | Behaviour |
-|--------|-----------|
-| `initialize` | Returns protocol version, `serverInfo` (`tids-erp`), and `instructions`. |
-| `ping` | Empty result. |
-| `tools/list` | Report tools + master tools the caller is allowed to see. |
-| `tools/call` | Runs one tool and returns MCP `content` text. |
-| notifications (no `id`) | Acknowledged silently (returns `null` → HTTP 202). |
-| unknown | JSON‑RPC error `-32601`. |
-
-Batches (a JSON array of requests) are supported; an all‑notification batch
-returns `202 Accepted` with no body.
-
-### Tools exposed
-
-**Report tools** — generated from `IAiAssistant.Reports`. They take **no
-arguments** (each is scoped entirely by *who* is asking):
-
-- `pending_approvals`, `my_requests`, `approvals_summary`, `my_companies`
-- `user_count`, `frozen_users` — **SuperAdmin‑only**: filtered out of
-  `tools/list` *and* re‑checked on call.
-
-**Master tools** — from `MasterMcpService`:
+### Tools exposed (from `ErpMcpTools`)
 
 | Tool | Purpose |
 |------|---------|
 | `list_masters` | Which master screens can be read/created. |
 | `describe_master` | Field names, types, which are required — call before creating. |
 | `search_master` | Turn a spoken name (“retail group”) into the code a FK needs. |
-| `create_master` | Write one master row. Writes to the DB. |
+| `create_master` | Write one master row. **Writes to the DB.** |
+| `list_reports` | The read‑only reports this server can run. |
+| `run_report` | Run one named report and return its rows as text. |
 
-> Unlike the in‑app chat, the MCP server’s `create_master` **does write
-> immediately** (the MCP client’s own approval prompt is the human gate).
+`create_master` and the read tools delegate to the same `MasterMcpService` /
+`IAiAssistant` used by the in‑app chat, so there is still no free‑form SQL and no
+table/column name from the caller.
 
 ### Who the caller is
 
-`Caller()` builds the `AskContext` **from the request’s JWT**, never from the
-payload:
-
-```csharp
-private AskContext Caller() => new(
-    _currentUser.UserId ?? "SYSTEM",
-    _currentUser.CompCode,
-    User.IsInRole("SuperAdmin") || /* IsSuperAdmin claim */ );
-```
-
-So an MCP client cannot widen its scope or ask “on behalf of” someone else.
+There is **no per‑user login** on this transport — access is by shared API key —
+so reports run as the **SYSTEM** identity with `IsSuperAdmin = false`. That keeps
+SuperAdmin‑only reports unreachable. Master writes are audit‑stamped as SYSTEM.
+If you need per‑user scoping instead, swap the API‑key gate for the ERP JWT and
+build `AskContext` from `ICurrentUserService` + role claims.
 
 ---
 
@@ -304,7 +288,8 @@ builder.Services.AddScoped<MasterMcpService>();
 
 | Concern | File |
 |---------|------|
-| MCP server (JSON‑RPC) | `src/ERP.API/Controllers/McpController.cs` |
+| MCP server (SDK tools) | `src/ERP.API/Mcp/ErpMcpTools.cs` |
+| MCP API‑key gate | `src/ERP.API/Mcp/McpApiKeyMiddleware.cs` |
 | Master read/write core | `src/ERP.API/Masters/MasterMcpService.cs` |
 | Whitelisted reports | `src/ERP.API/Ai/AiAssistant.cs` |
 | Chat tool loop (proposes creates) | `src/ERP.API/Ai/AiChat.cs` |
