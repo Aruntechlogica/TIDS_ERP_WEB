@@ -25,13 +25,43 @@ var signingKey = config["Elsa:SigningKey"]
                  ?? "CHANGE-ME-dev-signing-key-please-set-Elsa__SigningKey-32b+";
 var studioOrigin = config["Elsa:StudioOrigin"] ?? "http://localhost:14000";
 
+// Custom admin credentials (optional). UseAdminUserProvider ignores config and is
+// hardcoded to admin/password, so to change them we register a config-based user +
+// role provider with a HASHED password instead.
+var adminUser = config["Elsa:Admin:AdminUserName"];
+var adminPass = config["Elsa:Admin:AdminPassword"];
+var useCustomAdmin = !string.IsNullOrWhiteSpace(adminUser) && !string.IsNullOrWhiteSpace(adminPass)
+    && !(string.Equals(adminUser, "admin", StringComparison.OrdinalIgnoreCase) && adminPass == "password");
+
 builder.Services.AddElsa(elsa =>
 {
     // Elsa's OWN identity — separate admin login for the designer.
     elsa.UseIdentity(identity =>
     {
         identity.TokenOptions = options => options.SigningKey = signingKey;
-        identity.UseAdminUserProvider();          // credentials from Elsa:Admin (default admin/password)
+
+        if (useCustomAdmin)
+        {
+            var hashed = new Elsa.Identity.Services.DefaultSecretHasher().HashSecret(adminPass!);
+            identity.UseConfigurationBasedUserProvider(o => o.Users.Add(new Elsa.Identity.Entities.User
+            {
+                Id = "admin",
+                Name = adminUser!,
+                HashedPassword = hashed.EncodeSecret(),
+                HashedPasswordSalt = hashed.EncodeSalt(),
+                Roles = new List<string> { "admin" },
+            }));
+            identity.UseConfigurationBasedRoleProvider(o => o.Roles.Add(new Elsa.Identity.Entities.Role
+            {
+                Id = "admin",
+                Name = "admin",
+                Permissions = new List<string> { "*" },
+            }));
+        }
+        else
+        {
+            identity.UseAdminUserProvider();          // default admin / password
+        }
     });
     elsa.UseDefaultAuthentication();
 
@@ -60,13 +90,6 @@ builder.Services.AddElsa(elsa =>
     // The REST API the Studio UI calls.
     elsa.UseWorkflowsApi();
 });
-
-// Override the built-in admin/password with Elsa:Admin from config. Runs as
-// PostConfigure so it applies AFTER UseAdminUserProvider (which sets the defaults
-// during AddElsa) — otherwise the defaults would win. No UI to change these.
-var adminSection = builder.Configuration.GetSection("Elsa:Admin");
-if (adminSection.Exists())
-    builder.Services.PostConfigure<Elsa.Identity.Options.DefaultAdminUserOptions>(adminSection.Bind);
 
 // Allow the Studio UI origin to call the API.
 builder.Services.AddCors(cors => cors.AddDefaultPolicy(p => p
