@@ -1,0 +1,253 @@
+# Elsa Workflows — Database Triggers in the Application Layer
+
+## Why this exists
+
+Parts of the ERP's business logic live **inside Oracle as database triggers** —
+code that runs automatically when a row changes. For example, `OM_CUSTOMER_TRG01`
+copies each customer row from `OM_CUSTOMER` into `FM_CUSTOMER`.
+
+Triggers **do not travel with the application**. If the ERP is pointed at a
+database that has no triggers (e.g. Cassandra), that logic silently stops running.
+
+The fix: reproduce trigger logic in the **application** as **Elsa workflows**, so
+the ERP behaves the same on any database, and so the logic can be **versioned and
+edited per client** — without redeploying code.
+
+> **Elsa** is an open-source .NET workflow engine with a browser-based visual
+> designer (Elsa Studio). We use it to hold the trigger-equivalent logic.
+
+---
+
+## The moving parts
+
+```mermaid
+flowchart TD
+    subgraph ERP["ERP.API (the main app)"]
+      DB[ERPDbContext.SaveChangesAsync]
+      WF[ERP.Workflows<br/>engine + trigger bridge]
+      DB -->|row changed event| WF
+    end
+
+    STORE[(Workflow store<br/>SQLite / SqlServer / PostgreSql)]
+    WF -->|reads workflow definitions| STORE
+
+    subgraph DESIGN["Authoring (separate processes)"]
+      API[ERP.Workflows.Studio<br/>:5099 · workflow API + own login]
+      UI[ERP.Workflows.Studio.Ui<br/>:14000 · Elsa Studio designer]
+      UI -->|HTTP /elsa/api| API
+      API -->|reads/writes definitions| STORE
+    end
+```
+
+| Project | Role |
+|---|---|
+| **ERP.Workflows** | The engine, hosted inside `ERP.API`. Registers Elsa, holds the workflows, and runs the entity-change → workflow bridge. |
+| **ERP.Workflows.Studio** | Separate ASP.NET host = the Elsa **Server API** + its **own admin login**. The designer talks to it. Isolated process ⇒ never clashes with the ERP JWT. |
+| **ERP.Workflows.Studio.Ui** | Separate Blazor host of **Elsa Studio** — the ready-made browser designer. |
+
+The three share **one workflow store**, so a workflow authored in Studio is
+executed by the ERP runtime.
+
+---
+
+## How a "trigger as a workflow" runs
+
+```mermaid
+sequenceDiagram
+    participant U as User / API
+    participant Db as ERPDbContext
+    participant Med as MediatR
+    participant Br as EntityChangeWorkflowBridge
+    participant Wf as CustomerTriggerWorkflow
+
+    U->>Db: save an OM_CUSTOMER row
+    Note over Db: only if Triggers:Mode = Workflow
+    Db->>Db: snapshot the change (table, op, old/new by column)
+    Db->>Db: base.SaveChangesAsync()  (write the row)
+    Db->>Med: publish EntityChangedNotification
+    Med->>Br: Handle(notification)
+    Br->>Br: map table "OM_CUSTOMER" → CustomerTriggerWorkflow
+    Br->>Wf: run workflow (change in IEntityChangeContext)
+    Wf->>Wf: INSERT / UPDATE / DELETE FM_CUSTOMER via ISqlQuery
+```
+
+### The switch: `Triggers:Mode`
+
+| Value | Meaning |
+|---|---|
+| `Database` | The connected DB has its native triggers. The app raises **nothing** — zero overhead. (Current Oracle setup.) |
+| `Workflow` | The connected DB has **no** triggers. The app runs the logic through Elsa. |
+
+This prevents double-writes: exactly one side does the work.
+
+> ⚠️ Never run `Workflow` mode against a database that still has the native
+> trigger — both would write and you'd get duplicate/again errors.
+
+---
+
+## The first ported trigger — `OM_CUSTOMER_TRG01`
+
+The Oracle trigger keeps `FM_CUSTOMER` in sync with `OM_CUSTOMER`:
+
+| Operation | What it does |
+|---|---|
+| INSERT | inserts 5 columns into `FM_CUSTOMER` (code, name, short name, main account, VAT no) |
+| UPDATE | updates the customer's `FM_CUSTOMER` row (~27 columns) |
+| DELETE | deletes the `FM_CUSTOMER` row |
+
+Reproduced in [`ApplyCustomerTrigger`](../src/ERP.Workflows/Activities/ApplyCustomerTrigger.cs),
+run by [`CustomerTriggerWorkflow`](../src/ERP.Workflows/Workflows/CustomerTriggerWorkflow.cs),
+using `ISqlQuery` on the app's shared DB connection.
+
+---
+
+## Key files
+
+| File | What it is |
+|---|---|
+| `src/ERP.Workflows/WorkflowsModule.cs` | `AddErpWorkflows` — registers Elsa (management + runtime) with the configurable EF store, plus the bridge. |
+| `src/ERP.Workflows/Bridge/EntityChangeWorkflowBridge.cs` | MediatR handler mapping a changed table → its workflow. |
+| `src/ERP.Workflows/Bridge/IEntityChangeContext.cs` | Scoped carrier that hands the change to the workflow's activities. |
+| `src/ERP.Workflows/Activities/ApplyCustomerTrigger.cs` | The OM_CUSTOMER → FM_CUSTOMER logic. |
+| `src/ERP.Workflows/Workflows/CustomerTriggerWorkflow.cs` | The workflow that runs it. |
+| `src/ERP.Application/Common/Events/EntityChangedNotification.cs` | The "row changed" event (table, op, keys, old/new values by **column name**). |
+| `src/ERP.Persistence/ERPDbContext.cs` | Raises the event in `SaveChangesAsync`, gated by `Triggers:Mode`. |
+| `src/ERP.Workflows.Studio/Program.cs` | Elsa Server API + admin login. |
+| `src/ERP.Workflows.Studio.Ui/Program.cs` | Elsa Studio designer host. |
+
+---
+
+## Configuration
+
+Set the **same** `Workflows` block in `ERP.API` and `ERP.Workflows.Studio` so the
+runtime and the designer share one store.
+
+`src/ERP.API/appsettings.json`:
+```json
+"Workflows": {
+  "Provider": "Sqlite",
+  "ConnectionString": "Data Source=elsa.db;Cache=Shared"
+},
+"Triggers": {
+  "Mode": "Database"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `Triggers:Mode` | `Database` (native triggers) or `Workflow` (app runs the logic) |
+| `Workflows:Provider` | `Sqlite` \| `SqlServer` \| `PostgreSql` |
+| `Workflows:ConnectionString` | Store connection (must match in ERP + Studio) |
+
+> **SQLite sharing:** a relative `elsa.db` resolves to each app's own folder — two
+> different files. Use the **same absolute path** in both, or a shared
+> SqlServer/PostgreSql, so the designer and the ERP see the same workflows.
+
+---
+
+## Running the designer
+
+Two terminals in the repo root:
+
+```bash
+dotnet run --project src/ERP.Workflows.Studio --urls http://localhost:5099
+```
+```bash
+dotnet run --project src/ERP.Workflows.Studio.Ui
+```
+
+Open **http://localhost:14000**, log in `admin` / `password` (change these before
+real use). `:5099` is API-only — a 404 at its root is expected.
+
+---
+
+## Editing workflows without code
+
+- **Elsa Studio is a ready-made designer** — build/edit workflows visually and
+  publish new versions live; the ERP runtime executes them. Definitions are stored
+  (versioned) in the shared workflow store and can differ per client.
+- **Code vs designer workflows:** the shipped `CustomerTriggerWorkflow` is a
+  **code** workflow, so it appears in Studio **read-only**. To edit in the browser,
+  author a **designer** workflow. The low-level DB step can stay a safe code
+  activity; the flow/conditions/parameters around it are editable in the designer.
+
+---
+
+## Setup notes / gotchas (learned the hard way)
+
+**Elsa engine (ERP.Workflows / ERP.Workflows.Studio):**
+- Requires Elsa **3.7.1** — it targets .NET 10 and its EF provider depends on EF
+  Core 10, so it coexists with the solution. (Elsa 3.5.3 pulled EF Core 8/9 and
+  crashed — that's why an earlier attempt was removed.)
+- EF store attach lives in `Elsa.Persistence.EFCore.Modules.*`; provider methods
+  (`UseSqlite/UseSqlServer/UsePostgreSql`) are in
+  `Elsa.Persistence.EFCore.Extensions.*` and clash as type-vs-namespace, so they
+  are imported via `using static`.
+- `UseLiquid` needs the extra `Elsa.Liquid` package; `UseJavaScript` is included.
+
+**Elsa Studio designer (ERP.Workflows.Studio.Ui):**
+- `builder.WebHost.UseStaticWebAssets()` is required, or `_framework`/`_content`
+  assets 404 when the environment is Production.
+- The token is attached to API calls by setting
+  `BackendApiConfig.ConfigureHttpClientBuilder → AuthenticationHandler =
+  typeof(AuthenticatingApiHttpMessageHandler)`. Without it every API call is 401.
+- Login needs `services.UseElsaIdentity()` (else an `IAuthorizationService` DI
+  error at startup).
+- In `Pages/_Host.cshtml`: render the app with `render-mode="Server"` (not
+  `ServerPrerendered`); the MudExtensions assets are under
+  `_content/CodeBeam.MudBlazor.Extensions/`; and `designer.entry.js` is an ES
+  module — load it with `<script type="module">`.
+
+---
+
+## Deploying to a live Windows/IIS server
+
+### The engine (inside ERP.API) — uses the existing app pool
+
+- Elsa is compiled into ERP.API. When `Workflows:Enabled = true` it runs in the
+  **existing ERP site + app pool** — no new IIS site or pool needed.
+- The app pool identity must be able to **write the workflow store**:
+  - SQLite (`Data Source=elsa.db`): the app folder must be writable, OR point it at
+    a writable path (`Data Source=D:\\erp-data\\elsa.db`).
+  - Recommended for servers: a shared **SQL Server / PostgreSQL**
+    (`"Provider": "SqlServer"` + connection string) the app pool can reach.
+- **Keep `Triggers:Mode = Database` on the live Oracle DB.** The native trigger
+  already runs; `Workflow` mode would double-write. With `Enabled = true` +
+  `Mode = Database`, the engine is loaded but idle (it does not run the customer
+  workflow) — that only kicks in on a trigger-less database.
+- Elsa cannot affect other apps on the server: in-process library, isolated app
+  pool, no system-wide install.
+
+### The Studio designer — its own IIS site(s), internal only
+
+The designer is two separate apps; host them as **new IIS sites/app pools**, and
+keep them **off the public internet** (VPN/intranet only).
+
+1. Publish each project:
+   ```bash
+   dotnet publish src/ERP.Workflows.Studio     -c Release -o C:\inetpub\elsa-api
+   dotnet publish src/ERP.Workflows.Studio.Ui  -c Release -o C:\inetpub\elsa-studio
+   ```
+2. Create an IIS site for each folder (own app pool, "No Managed Code"), each on its
+   own port/host binding — e.g. API on `:5099`, UI on `:14000`.
+3. Point them at the **same shared store** as ERP.API (set the same `Workflows`
+   section), and set the UI's `Backend:Url` to the API site
+   (`http://<host>:5099/elsa/api`) and the API's `Elsa:StudioOrigin` to the UI site.
+4. **Security before it is reachable by anyone:**
+   - Change the admin password (default `admin` / `password`).
+   - Set a real `Elsa:SigningKey` (replace the `CHANGE-ME` placeholder).
+   - Restrict access to internal networks; never expose it publicly.
+
+> Simplest alternative: don't host Studio on the server at all — run it locally
+> (`dotnet run`) on an admin machine when you need to design workflows. The store
+> is shared, so what you design is still executed by the live ERP.
+
+## Roadmap
+
+| Phase | Status |
+|---|---|
+| 1. Elsa engine + configurable store + `Triggers:Mode` | ✅ done |
+| 2. Entity-change → workflow bridge | ✅ done |
+| 3. First trigger (`OM_CUSTOMER_TRG01`) ported | ✅ done |
+| 4. Elsa Studio designer (browser, isolated auth) | ✅ built & running |
+| Next | Port remaining triggers one by one; optionally re-create the customer trigger as an editable **designer** workflow. |

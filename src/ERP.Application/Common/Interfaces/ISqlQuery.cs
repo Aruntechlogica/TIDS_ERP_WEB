@@ -27,4 +27,13 @@ public interface ISqlQuery
 
     /// <summary>Rows affected by an INSERT/UPDATE/DELETE or a PL/SQL block.</summary>
     Task<int> ExecuteAsync(string sql, object? param = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Generate the next document number for a company/transaction by calling the
+    /// legacy O_GEN_DOC_NO procedure (IN OUT P_DOC_NO), resolved against the
+    /// connecting user's schema (override with "Oracle:Schema"). Runs on the same
+    /// connection/transaction as EF, so the number is allocated within the
+    /// invoice's save.
+    /// </summary>
+    Task<long> GenDocNoAsync(string compCode, string txnCode, CancellationToken ct = default);
 }

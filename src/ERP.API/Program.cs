@@ -17,7 +17,9 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSalesModule(builder.Configuration);
 builder.Services.AddPurchaseModule(builder.Configuration);
 
-// ── Workflow engine (Elsa) — isolated, persists to its own SQLite store ──
+// ── Elsa workflow engine — runs legacy-trigger logic in the app so the ERP
+//    behaves the same on trigger-less databases. Store is configurable per client
+//    (Workflows:Provider / Workflows:ConnectionString). ──
 builder.Services.AddErpWorkflows(builder.Configuration);
 
 // ── "Ask your ERP" — natural language over live data via a local LM Studio model ──
@@ -80,21 +82,6 @@ builder.Services.AddCors(options =>
          .AllowCredentials()));
 
 var app = builder.Build();
-
-// Ensure the Approval Center's SQLite store exists.
-// Never fatal: if the store can't be created (e.g. the IIS app pool identity has
-// no write access to the site folder), log it and carry on — the Approval Center
-// is one feature and must not take down login and the rest of the ERP.
-try
-{
-    await app.Services.InitApprovalsStoreAsync();
-}
-catch (Exception ex)
-{
-    app.Logger.LogError(ex, "Approval Center store could not be initialised. " +
-        "The rest of the API will still run; check write permissions on the site folder " +
-        "or set ConnectionStrings:ApprovalsDb to a writable path.");
-}
 
 if (app.Environment.IsDevelopment())
 {

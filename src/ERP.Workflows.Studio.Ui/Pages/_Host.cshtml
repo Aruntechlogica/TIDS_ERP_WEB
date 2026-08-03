@@ -1,0 +1,33 @@
+@page "/"
+@namespace ERP.Workflows.Studio.Ui.Pages
+@using Microsoft.AspNetCore.Components.Web
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+@{ Layout = null; }
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="~/" />
+    <title>ERP Workflows — Studio</title>
+    <link rel="stylesheet" href="_content/MudBlazor/MudBlazor.min.css" />
+    <link rel="stylesheet" href="_content/CodeBeam.MudBlazor.Extensions/MudExtensions.min.css" />
+    <link rel="stylesheet" href="_content/Radzen.Blazor/css/material-base.css" />
+    <link rel="stylesheet" href="_content/Elsa.Studio.Shell/css/shell.css" />
+    <link rel="stylesheet" href="_content/Elsa.Studio.Workflows.Designer/designer.css" />
+    <component type="typeof(HeadOutlet)" render-mode="Server" />
+</head>
+<body>
+    @* render-mode MUST be Server (not ServerPrerendered): the auth token is read via
+       JS interop, which isn't available during prerender — prerendering makes the
+       first API call go out unauthenticated (401). *@
+    <component type="typeof(Elsa.Studio.Shell.App)" render-mode="Server" />
+    <div id="blazor-error-ui">An unhandled error has occurred. <a href="" class="reload">Reload</a></div>
+    <script src="_content/MudBlazor/MudBlazor.min.js"></script>
+    <script src="_content/CodeBeam.MudBlazor.Extensions/MudExtensions.min.js"></script>
+    <script src="_content/Radzen.Blazor/Radzen.Blazor.js"></script>
+    @* The flow-designer bundle is an ES module — load it as type="module". *@
+    <script type="module" src="_content/Elsa.Studio.Workflows.Designer/designer.entry.js"></script>
+    <script src="_framework/blazor.server.js"></script>
+</body>
+</html>

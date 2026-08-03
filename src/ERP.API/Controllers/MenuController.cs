@@ -34,6 +34,10 @@ public class MenuController : ControllerBase
         public int? MenuDispSeqNo { get; set; }
         /// <summary>Lucide icon name for the sidebar; null falls back to the name rules.</summary>
         public string? MenuImage { get; set; }
+        /// <summary>Transaction type (e.g. 'INV') — lets the sidebar route Form menus to the right txn screen.</summary>
+        public string? MenuTxnType { get; set; }
+        /// <summary>Transaction code (e.g. 'ISV') — the specific document type within the txn screen.</summary>
+        public string? MenuTxnCode { get; set; }
         public bool IsSuperAdmin { get; set; }
     }
 
@@ -158,6 +162,8 @@ public class MenuController : ControllerBase
         MenuLevel = m.MenuLevel,
         MenuDispSeqNo = m.MenuDispSeqNo,
         MenuImage = m.MenuImage,
+        MenuTxnType = m.MenuTxnType,
+        MenuTxnCode = m.MenuTxnCode,
         IsSuperAdmin = isSuperAdmin,
     };
 }

@@ -1,0 +1,62 @@
+name: Deploy Elsa Studio to TECHIIS
+
+# Runs only when the Elsa Studio projects change (or when triggered manually),
+# so the main ERP deploy is never affected. Same self-hosted runner + app_offline
+# + robocopy pattern as deploy.yml.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/ERP.Workflows.Studio/**'
+      - 'src/ERP.Workflows.Studio.Ui/**'
+      - 'src/ERP.Workflows/**'
+      - '.github/workflows/deploy-elsa.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+
+    env:
+      API_DIR:   C:\inetpub\elsa-api
+      UI_DIR:    C:\inetpub\elsa-studio
+      API_OUT:   ${{ github.workspace }}\out\elsa-api
+      UI_OUT:    ${{ github.workspace }}\out\elsa-studio
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── Publish both apps into the workspace ──
+      - name: Publish Elsa API
+        run: dotnet publish src/ERP.Workflows.Studio/ERP.Workflows.Studio.csproj -c Release -o "${{ env.API_OUT }}"
+
+      - name: Publish Elsa Studio UI
+        run: dotnet publish src/ERP.Workflows.Studio.Ui/ERP.Workflows.Studio.Ui.csproj -c Release -o "${{ env.UI_OUT }}"
+
+      # ── Take both sites offline so IIS releases the DLLs ──
+      - name: Stop Elsa API
+        run: '"stopping for deploy" | Out-File -FilePath "${{ env.API_DIR }}\app_offline.htm" -Encoding utf8'
+
+      - name: Stop Elsa Studio UI
+        run: '"stopping for deploy" | Out-File -FilePath "${{ env.UI_DIR }}\app_offline.htm" -Encoding utf8'
+
+      # ── Copy files. No /MIR (nothing outside the source is deleted).
+      #    /XF protects app_offline.htm and appsettings.Production.json (server-only
+      #    secrets: SigningKey, admin credentials, store connection, backend URL). ──
+      - name: Copy Elsa API
+        run: |
+          robocopy "${{ env.API_OUT }}" "${{ env.API_DIR }}" /E /XF app_offline.htm appsettings.Production.json
+          if ($LASTEXITCODE -lt 8) { exit 0 } else { exit $LASTEXITCODE }
+
+      - name: Copy Elsa Studio UI
+        run: |
+          robocopy "${{ env.UI_OUT }}" "${{ env.UI_DIR }}" /E /XF app_offline.htm appsettings.Production.json
+          if ($LASTEXITCODE -lt 8) { exit 0 } else { exit $LASTEXITCODE }
+
+      # ── Bring both sites back online ──
+      - name: Start Elsa API
+        run: Remove-Item "${{ env.API_DIR }}\app_offline.htm" -ErrorAction SilentlyContinue
+
+      - name: Start Elsa Studio UI
+        run: Remove-Item "${{ env.UI_DIR }}\app_offline.htm" -ErrorAction SilentlyContinue
