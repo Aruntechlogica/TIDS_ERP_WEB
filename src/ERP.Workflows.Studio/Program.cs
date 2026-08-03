@@ -25,12 +25,6 @@ var signingKey = config["Elsa:SigningKey"]
                  ?? "CHANGE-ME-dev-signing-key-please-set-Elsa__SigningKey-32b+";
 var studioOrigin = config["Elsa:StudioOrigin"] ?? "http://localhost:14000";
 
-// Admin login credentials — override the built-in admin/password by setting
-// Elsa:Admin:AdminUserName / Elsa:Admin:AdminPassword in appsettings. There is no
-// UI to change these; the admin is a config account.
-builder.Services.Configure<Elsa.Identity.Options.DefaultAdminUserOptions>(
-    builder.Configuration.GetSection("Elsa:Admin"));
-
 builder.Services.AddElsa(elsa =>
 {
     // Elsa's OWN identity — separate admin login for the designer.
@@ -66,6 +60,13 @@ builder.Services.AddElsa(elsa =>
     // The REST API the Studio UI calls.
     elsa.UseWorkflowsApi();
 });
+
+// Override the built-in admin/password with Elsa:Admin from config. Runs as
+// PostConfigure so it applies AFTER UseAdminUserProvider (which sets the defaults
+// during AddElsa) — otherwise the defaults would win. No UI to change these.
+var adminSection = builder.Configuration.GetSection("Elsa:Admin");
+if (adminSection.Exists())
+    builder.Services.PostConfigure<Elsa.Identity.Options.DefaultAdminUserOptions>(adminSection.Bind);
 
 // Allow the Studio UI origin to call the API.
 builder.Services.AddCors(cors => cors.AddDefaultPolicy(p => p
