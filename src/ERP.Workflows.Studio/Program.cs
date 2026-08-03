@@ -89,6 +89,10 @@ builder.Services.AddElsa(elsa =>
 
     // The REST API the Studio UI calls.
     elsa.UseWorkflowsApi();
+
+    // Custom "Sync Customer" block, so the OM_CUSTOMER→FM_CUSTOMER logic can be
+    // built/edited visually in the designer.
+    elsa.AddActivity<ERP.Workflows.Studio.Activities.SyncCustomerActivity>();
 });
 
 // Allow the Studio UI origin to call the API.

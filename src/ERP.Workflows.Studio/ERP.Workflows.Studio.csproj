@@ -19,6 +19,9 @@
     <PackageReference Include="Elsa.Persistence.EFCore.Sqlite" Version="3.7.1" />
     <PackageReference Include="Elsa.Persistence.EFCore.SqlServer" Version="3.7.1" />
     <PackageReference Include="Elsa.Persistence.EFCore.PostgreSql" Version="3.7.1" />
+    <!-- For the custom "Sync Customer" activity to reach the ERP's Oracle DB. -->
+    <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.9.1" />
+    <PackageReference Include="Dapper" Version="2.1.79" />
   </ItemGroup>
 
 </Project>
