@@ -25,13 +25,19 @@ var signingKey = config["Elsa:SigningKey"]
                  ?? "CHANGE-ME-dev-signing-key-please-set-Elsa__SigningKey-32b+";
 var studioOrigin = config["Elsa:StudioOrigin"] ?? "http://localhost:14000";
 
+// Admin login credentials — override the built-in admin/password by setting
+// Elsa:Admin:AdminUserName / Elsa:Admin:AdminPassword in appsettings. There is no
+// UI to change these; the admin is a config account.
+builder.Services.Configure<Elsa.Identity.Options.DefaultAdminUserOptions>(
+    builder.Configuration.GetSection("Elsa:Admin"));
+
 builder.Services.AddElsa(elsa =>
 {
     // Elsa's OWN identity — separate admin login for the designer.
     elsa.UseIdentity(identity =>
     {
         identity.TokenOptions = options => options.SigningKey = signingKey;
-        identity.UseAdminUserProvider();          // default admin / password (change for prod)
+        identity.UseAdminUserProvider();          // credentials from Elsa:Admin (default admin/password)
     });
     elsa.UseDefaultAuthentication();
 
