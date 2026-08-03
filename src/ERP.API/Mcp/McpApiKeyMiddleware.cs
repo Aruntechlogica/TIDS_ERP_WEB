@@ -60,6 +60,16 @@ public static class McpApiKeyMiddleware
             return key.Length > 0;
         }
 
+        // Fallback: the key in the query string (…/mcp?key=…). This exists because the
+        // claude.ai / ChatGPT connector UIs cannot send a custom header — they only take
+        // a URL. Query strings can appear in proxy/server logs, so prefer the header for
+        // machine-to-machine clients (Claude Desktop/Code) and use this only for web UIs.
+        if (context.Request.Query.TryGetValue("key", out var q) && !string.IsNullOrWhiteSpace(q))
+        {
+            key = q.ToString();
+            return true;
+        }
+
         key = string.Empty;
         return false;
     }
