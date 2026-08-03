@@ -28,6 +28,12 @@
     <script src="_content/Radzen.Blazor/Radzen.Blazor.js"></script>
     @* The flow-designer bundle is an ES module — load it as type="module". *@
     <script type="module" src="_content/Elsa.Studio.Workflows.Designer/designer.entry.js"></script>
+    @* BlazorMonaco code editor (used by the workflow designer for expressions).
+       jsInterop.js defines the global 'blazorMonaco'; must load before blazor.server.js. *@
+    <script src="_content/BlazorMonaco/jsInterop.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/loader.js"></script>
+    <script>require.config({ paths: { vs: '_content/BlazorMonaco/lib/monaco-editor/min/vs' } });</script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/editor/editor.main.js"></script>
     <script src="_framework/blazor.server.js"></script>
 </body>
 </html>
