@@ -70,6 +70,20 @@ export const fetchSubCurrency = (subAcnt: string) =>
 export const fetchLocations = () =>
   api<{ locnCode: string; locnName: string }[]>('/api/invoices/locations');
 
+/** "Ref From" options for a txn code (OM_TXN_HARDLINK → OM_TXN_TYPE). */
+export const fetchRefFrom = (txnCode: string) =>
+  api<{ code: string; label: string }[]>(`/api/invoices/ref-from?txnCode=${encodeURIComponent(txnCode)}`);
+
+/** "Ref Code" options: previous txn codes (OM_TXN_LINK) of the chosen Ref From type. */
+export const fetchRefCodes = (txnCode: string, refType: string) =>
+  api<{ code: string; label: string }[]>(
+    `/api/invoices/ref-codes?txnCode=${encodeURIComponent(txnCode)}&refType=${encodeURIComponent(refType)}`);
+
+/** Item search for the invoice grid popup (OM_ITEM + stock), by location + term. */
+export type ItemHit = { itemCode: string; itemName: string; uomCode: string | null; barCode: string | null; stock: number };
+export const searchItems = (term: string, locn: string) =>
+  api<ItemHit[]>(`/api/invoices/items?term=${encodeURIComponent(term)}&locn=${encodeURIComponent(locn)}`);
+
 /** Preview the next document number for a txn code — read-only, not consumed. */
 export const fetchNextInvoiceNo = (txnCode: string) =>
   api<{ no: number }>(`/api/invoices/next-no?txnCode=${encodeURIComponent(txnCode)}`);

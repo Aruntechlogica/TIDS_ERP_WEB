@@ -16,12 +16,13 @@ import {
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency,
-  fetchNextInvoiceNo, fetchLocations,
+  fetchNextInvoiceNo, fetchLocations, fetchRefFrom, fetchRefCodes,
   type InvListRow, type InvItem, type InvHeader,
 } from '../lib/invoices';
 import { listMaster, type MasterRow } from '../lib/master';
 import { useTxnCode } from '../lib/useTxnCode';
 import SearchableSelect from './SearchableSelect';
+import ItemPicker from './ItemPicker';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -215,6 +216,29 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
   const [record, setRecord] = useState<{ no?: number; aprStatus?: string; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [refFromOpts, setRefFromOpts] = useState<Opt[]>([]);
+  const [refCodeOpts, setRefCodeOpts] = useState<Opt[]>([]);
+
+  // "Ref From" options come from OM_TXN_HARDLINK for this txn code.
+  useEffect(() => {
+    if (!code) return;
+    let live = true;
+    fetchRefFrom(code)
+      .then(rows => { if (live) setRefFromOpts(rows.map(r => ({ value: r.code, label: r.label }))); })
+      .catch(() => { if (live) setRefFromOpts([]); });
+    return () => { live = false; };
+  }, [code]);
+
+  // "Ref Code" options depend on the txn code AND the chosen Ref From (OM_TXN_LINK).
+  useEffect(() => {
+    if (!code || !h.refFrom) { setRefCodeOpts([]); return; }
+    let live = true;
+    // Show the exact code (TXNL_PREV_TXN_CODE) as the value/label; the name is a hint.
+    fetchRefCodes(code, h.refFrom)
+      .then(rows => { if (live) setRefCodeOpts(rows.map(r => ({ value: r.code, label: r.code, hint: r.label }))); })
+      .catch(() => { if (live) setRefCodeOpts([]); });
+    return () => { live = false; };
+  }, [code, h.refFrom]);
 
   // Edit: load the existing invoice header + items.
   useEffect(() => {
@@ -401,8 +425,8 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
                   <div><label className={label}>Code</label><input className={ro} value={code} readOnly /></div>
                   <div><label className={label}>Doc No</label><input className={ro} value={record.no ?? 0} readOnly /></div>
                   <div><label className={label}>Date</label><input type="date" className={field} value={asStr(h.date)} onChange={e => set({ date: e.target.value })} /></div>
-                  <div><label className={label}>Ref From</label><SearchableSelect value={asStr(h.refFrom)} onChange={v => set({ refFrom: v })} options={REF_FROM_OPTS} placeholder="Enter Reference From" /></div>
-                  <div><label className={label}>Ref Code</label><input className={field} value={asStr(h.refTxnCode)} maxLength={3} onChange={e => set({ refTxnCode: e.target.value.toUpperCase() })} /></div>
+                  <div><label className={label}>Ref From</label><SearchableSelect value={asStr(h.refFrom)} onChange={v => set({ refFrom: v })} options={refFromOpts.length ? refFromOpts : REF_FROM_OPTS} placeholder="Enter Reference From" /></div>
+                  <div><label className={label}>Ref Code</label><SearchableSelect value={asStr(h.refTxnCode)} onChange={v => set({ refTxnCode: v })} options={refCodeOpts} placeholder="Select…" /></div>
                   <div><label className={label}>Ref No.</label><input type="number" className={field} value={asStr(h.refNo)} onChange={e => set({ refNo: e.target.value === '' ? null : num(e.target.value) })} /></div>
                   <div data-field="divnCode"><label className={label}>Division *</label><SearchableSelect value={asStr(h.divnCode)} onChange={v => set({ divnCode: v })} options={opts.division ?? []} placeholder="Select…" />{errMsg('divnCode')}</div>
                   <div data-field="custCode"><label className={label}>Customer *</label><SearchableSelect value={asStr(h.custCode)} onChange={onCustomer} options={opts.customer ?? []} placeholder="Select…" />{errMsg('custCode')}</div>
@@ -527,6 +551,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
         <ItemsModal
           title={title}
           initial={items}
+          locn={asStr(h.locnCode)}
           onClose={() => setShowItems(false)}
           onSave={saveItems}
         />
@@ -537,9 +562,11 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
 
 // Large modal collecting the item grid — the second step of adding an invoice,
 // and the item editor when editing.
-function ItemsModal({ title, initial, onClose, onSave }:
-  { title: string; initial: InvItem[]; onClose: () => void; onSave: (lines: InvItem[]) => Promise<void> }) {
-  const [items, setItems] = useState<InvItem[]>(initial.length ? initial : []);
+function ItemsModal({ title, initial, locn, onClose, onSave }:
+  { title: string; initial: InvItem[]; locn: string; onClose: () => void; onSave: (lines: InvItem[]) => Promise<void> }) {
+  // Start with one blank line so the grid opens ready to type, rather than empty.
+  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', taxCode: '', taxPerc: 0 });
+  const [items, setItems] = useState<InvItem[]>(initial.length ? initial : [emptyLine()]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
@@ -550,7 +577,7 @@ function ItemsModal({ title, initial, onClose, onSave }:
     tax: items.reduce((s, it) => s + lineTax(it), 0),
   }), [items]);
 
-  const addLine = () => setItems(p => [...p, { itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', taxCode: '', taxPerc: 0 }]);
+  const addLine = () => setItems(p => [...p, emptyLine()]);
   const setLine = (i: number, patch: Partial<InvItem>) => setItems(p => p.map((it, ix) => ix === i ? { ...it, ...patch } : it));
   const delLine = (i: number) => setItems(p => p.filter((_, ix) => ix !== i));
 
@@ -604,7 +631,7 @@ function ItemsModal({ title, initial, onClose, onSave }:
               ) : items.map((it, i) => (
                 <tr key={i}>
                   <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
-                  <td className="px-2 py-1.5"><input className={cell} value={it.itemCode} maxLength={20} onChange={e => setLine(i, { itemCode: e.target.value.toUpperCase() })} placeholder="Item code" /></td>
+                  <td className="px-2 py-1.5"><ItemPicker className={cell} value={it.itemCode} locn={locn} onChange={code => setLine(i, { itemCode: code })} onPick={h => setLine(i, { itemCode: h.itemCode, desc: it.desc?.trim() ? it.desc : h.itemName, uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode })} placeholder="Item code" /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLine(i, { qty: num(e.target.value) })} /></td>

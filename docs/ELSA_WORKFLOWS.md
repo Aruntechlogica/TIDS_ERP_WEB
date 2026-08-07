@@ -168,8 +168,47 @@ real use). `:5099` is API-only — a 404 at its root is expected.
   (versioned) in the shared workflow store and can differ per client.
 - **Code vs designer workflows:** the shipped `CustomerTriggerWorkflow` is a
   **code** workflow, so it appears in Studio **read-only**. To edit in the browser,
-  author a **designer** workflow. The low-level DB step can stay a safe code
-  activity; the flow/conditions/parameters around it are editable in the designer.
+  author a **designer** workflow using the custom block below.
+
+---
+
+## The editable customer trigger — `SyncCustomerActivity`
+
+**File:** [`src/ERP.Workflows.Studio/Activities/SyncCustomerActivity.cs`](../src/ERP.Workflows.Studio/Activities/SyncCustomerActivity.cs)
+
+A custom Elsa activity (group **ERP → Customer**, type `ERP.SyncCustomerActivity`)
+that reproduces `OM_CUSTOMER_TRG01` **as an editable designer block**:
+
+- **INSERT** → the trigger's 5-column `FM_CUSTOMER` insert.
+- **UPDATE** → the trigger's full ~27-column update, by `CUST_CODE`.
+- **DELETE** → delete by `CUST_CODE`.
+
+It connects to the ERP's Oracle DB with its own connection string
+(`Erp:OracleConnectionString`, set in the Studio server's config) and runs the SQL
+with Dapper. Registered in the Studio server via
+`elsa.AddActivity<SyncCustomerActivity>()`, so it shows in the toolbox.
+
+**Ready-made workflow:** [`docs/samples/customer-sync.export.json`](samples/customer-sync.export.json)
+is an importable "Customer Sync" workflow (Flowchart root + the block, valid demo
+values). In Studio: **Workflows → Definitions → ▾ menu → Import**. Then edit the
+fields, **Publish**, **Run**.
+
+> **Import format matters:** the Studio UI validates against the schema, so an
+> import file must be Elsa's own **export** format (top-level `$schema`, `root` as
+> `Elsa.Flowchart` with `activities`/`connections`). A bare custom-activity root
+> renders as *"no designer registered for its type"*. Generate the file by importing
+> a draft via `POST /elsa/api/workflow-definitions/import`, then `POST
+> .../{definitionId}/export` and ship that.
+
+**Two ways to model the three operations:**
+- **One block** — set `Operation` to INSERT/UPDATE/DELETE (the switch is inside the
+  activity).
+- **Visual** — a `Switch` on `Operation` with three branches, one block each
+  (matches the trigger's `IF INSERTING / UPDATING / DELETING` visually).
+
+**Column limits that bite (from the table DDL):** `FM_CUSTOMER.CUST_CODE` is
+`VARCHAR2(6)` (a 7-char code → `ORA-12899`), and `CUST_SHORT_NAME` is `NOT NULL`
+(empty → `ORA-01400`). Provide valid values.
 
 ---
 
@@ -197,6 +236,11 @@ real use). `:5099` is API-only — a 404 at its root is expected.
   `ServerPrerendered`); the MudExtensions assets are under
   `_content/CodeBeam.MudBlazor.Extensions/`; and `designer.entry.js` is an ES
   module — load it with `<script type="module">`.
+- The designer needs the **BlazorMonaco** editor scripts or opening a workflow
+  throws *"blazorMonaco was undefined"*. Add before `blazor.server.js`:
+  `_content/BlazorMonaco/jsInterop.js`,
+  `_content/BlazorMonaco/lib/monaco-editor/min/vs/loader.js`, an inline
+  `require.config({ paths: { vs: '…/min/vs' } })`, then `…/vs/editor/editor.main.js`.
 
 ---
 
@@ -242,12 +286,70 @@ keep them **off the public internet** (VPN/intranet only).
 > (`dotnet run`) on an admin machine when you need to design workflows. The store
 > is shared, so what you design is still executed by the live ERP.
 
+### CI/CD — GitHub Actions (`.github/workflows/deploy-elsa.yml`)
+
+A **separate** workflow from the ERP deploy, so it only runs when the Elsa projects
+change (`paths:` filter) or on manual dispatch. Same self-hosted-runner +
+`app_offline.htm` + `robocopy` pattern as `deploy.yml`:
+
+- Publishes `ERP.Workflows.Studio` → `C:\inetpub\elsa-api` and
+  `ERP.Workflows.Studio.Ui` → `C:\inetpub\elsa-studio`.
+- `robocopy … /XF app_offline.htm appsettings.Production.json` — so **server-only
+  secrets survive** every deploy.
+
+**Server-only `appsettings.Production.json` (protected from overwrite):**
+- `C:\inetpub\elsa-api`: `Workflows` store, `Elsa:SigningKey`, `Elsa:Admin`
+  (custom login), and `Erp:OracleConnectionString` (for the Sync Customer block).
+- `C:\inetpub\elsa-studio`: `Backend:Url` = `http://localhost:5099/elsa/api`.
+- `C:\inetpub\tids-erp-api`: set `Workflows:Enabled` here to control the engine on
+  live without a code change.
+
+### Two IIS gotchas that produce runtime errors
+
+1. **App-pool write access (500 on Workflows → Definitions).** The deploy runner
+   (`NT AUTHORITY\NETWORK SERVICE`) getting write is **not** enough — the *site's
+   app-pool identity* (`IIS AppPool\elsa-api`) must also have **Modify** on
+   `C:\inetpub\elsa-api`, or SQLite `elsa.db` can't be written and every store call
+   500s:
+   ```powershell
+   icacls "C:\inetpub\elsa-api" /grant "IIS AppPool\elsa-api:(OI)(CI)M" /T
+   ```
+2. **Firewall for the designer.** `localhost:14000` works over RDP but external
+   access times out until you open the port:
+   ```powershell
+   New-NetFirewallRule -DisplayName "Elsa Studio UI 14000" -Direction Inbound -Protocol TCP -LocalPort 14000 -Action Allow
+   ```
+   Only `14000` needs opening — the UI calls the API server-side on localhost.
+
+### Custom Studio admin login (config-based, hashed)
+
+`UseAdminUserProvider()` is **hardcoded to admin/password and ignores config**. To
+set real credentials, the Studio server registers a **config-based user + role
+provider** with a hashed password (see `Program.cs`):
+
+- Reads `Elsa:Admin:AdminUserName` / `Elsa:Admin:AdminPassword` (plaintext) from
+  config, hashes with `new DefaultSecretHasher().HashSecret(pwd)`
+  (`EncodeSecret()` / `EncodeSalt()`), registers a `User` with role `admin`, and a
+  `Role` "admin" with permissions `["*"]`.
+- Falls back to the built-in `admin`/`password` when `Elsa:Admin` is unset or equals
+  the defaults.
+
 ## Roadmap
 
 | Phase | Status |
 |---|---|
 | 1. Elsa engine + configurable store + `Triggers:Mode` | ✅ done |
 | 2. Entity-change → workflow bridge | ✅ done |
-| 3. First trigger (`OM_CUSTOMER_TRG01`) ported | ✅ done |
-| 4. Elsa Studio designer (browser, isolated auth) | ✅ built & running |
-| Next | Port remaining triggers one by one; optionally re-create the customer trigger as an editable **designer** workflow. |
+| 3. First trigger (`OM_CUSTOMER_TRG01`) ported (code) | ✅ done |
+| 4. Elsa Studio designer — deployed to IIS, isolated auth, custom login | ✅ done |
+| 5. Editable `SyncCustomerActivity` + importable "Customer Sync" workflow | ✅ done |
+| 6. CI/CD (`deploy-elsa.yml`) for the Studio apps | ✅ done |
+| Next | (a) Auto-fire the designer workflow on ERP customer save (ERP dispatches the stored definition, shared store). (b) Port remaining triggers one by one. |
+
+## Where things run (summary)
+
+| Piece | Process | Port | Purpose |
+|---|---|---|---|
+| Elsa engine + bridge | inside `tids-erp-api` | (ERP's) | runs code trigger workflows on data changes (when `Triggers:Mode=Workflow`) |
+| Elsa Server API | `elsa-api` | 5099 | workflow store API + admin login for the designer |
+| Elsa Studio UI | `elsa-studio` | 14000 | the browser designer (internal only) |

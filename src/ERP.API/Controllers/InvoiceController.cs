@@ -83,6 +83,77 @@ public class InvoiceController : ControllerBase
         return Ok(rows);
     }
 
+    // ── "Ref From" options for a txn code (OM_TXN_HARDLINK joined to OM_TXN_TYPE).
+    //    Returns the transaction types this document may reference from. ──
+    [HttpGet("ref-from")]
+    public async Task<IActionResult> RefFrom([FromQuery] string txnCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(txnCode)) return BadRequest("txnCode is required.");
+        const string sql = @"SELECT TXNH_TT_CODE AS TtCode,
+                                    (SELECT TT_DESC FROM OM_TXN_TYPE WHERE TT_CODE = TXNH_TT_CODE) AS TtDesc
+                             FROM OM_TXN_HARDLINK
+                             WHERE TXNH_TXN_CODE = :Txn
+                             ORDER BY TXNH_TT_CODE";
+        var rows = await _sql.QueryAsync<RefFromRow>(sql, new { Txn = txnCode.Trim().ToUpperInvariant() }, ct);
+        return Ok(rows.Select(r => new { code = r.TtCode, label = string.IsNullOrWhiteSpace(r.TtDesc) ? r.TtCode : r.TtDesc }));
+    }
+
+    private sealed class RefFromRow { public string? TtCode { get; set; } public string? TtDesc { get; set; } }
+
+    // ── "Ref Code" options: the previous txn codes (OM_TXN_LINK) whose transaction
+    //    type matches the chosen "Ref From", for this txn code. ──
+    [HttpGet("ref-codes")]
+    public async Task<IActionResult> RefCodes([FromQuery] string txnCode, [FromQuery] string refType, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(txnCode) || string.IsNullOrWhiteSpace(refType))
+            return Ok(System.Array.Empty<object>());
+        const string sql = @"SELECT L.TXNL_PREV_TXN_CODE AS PrevCode, T.TXN_NAME AS TxnName
+                             FROM OM_TXN_LINK L, OM_TXN T
+                             WHERE L.TXNL_TXN_CODE = :Txn
+                               AND T.TXN_TYPE = :RefType
+                               AND L.TXNL_PREV_TXN_CODE = T.TXN_CODE
+                             ORDER BY L.TXNL_PREV_TXN_CODE";
+        var rows = await _sql.QueryAsync<RefCodeRow>(sql,
+            new { Txn = txnCode.Trim().ToUpperInvariant(), RefType = refType.Trim().ToUpperInvariant() }, ct);
+        return Ok(rows.Select(r => new { code = r.PrevCode, label = string.IsNullOrWhiteSpace(r.TxnName) ? r.PrevCode : r.TxnName }));
+    }
+
+    private sealed class RefCodeRow { public string? PrevCode { get; set; } public string? TxnName { get; set; } }
+
+    // ── Item search for the invoice item grid. Returns code, name and available
+    //    stock (OM_ITEM + OS_LOCN_CURR_STK), scoped to the caller's company and the
+    //    given location. `term` matches against code or name. ──
+    [HttpGet("items")]
+    public async Task<IActionResult> Items([FromQuery] string? term, [FromQuery] string? locn, CancellationToken ct)
+    {
+        var comp = _currentUser.CompCode ?? "";
+        var like = "%" + (term ?? "").Trim().ToUpperInvariant() + "%";
+        const string sql = @"SELECT * FROM (
+            SELECT DISTINCT i.ITEM_CODE AS ItemCode, i.ITEM_NAME AS ItemName,
+                   i.ITEM_UOM_CODE AS UomCode, b.IUB_BAR_CODE AS BarCode,
+                   CASE WHEN i.ITEM_CATEGORY = '2' THEN 100
+                        ELSE NVL(s.LCS_STK_QTY_BU,0) + NVL(s.LCS_RCVD_QTY_BU,0)
+                             - NVL(s.LCS_ISSD_QTY_BU,0) - NVL(s.LCS_RESV_QTY_BU,0)
+                   END AS Stock
+            FROM OM_ITEM i
+                 LEFT JOIN OS_LOCN_CURR_STK s ON s.LCS_ITEM_CODE = i.ITEM_CODE
+                 LEFT JOIN (SELECT IUB_ITEM_CODE, MIN(IUB_BAR_CODE) AS IUB_BAR_CODE
+                              FROM OM_ITEM_UOM_BARCODE GROUP BY IUB_ITEM_CODE) b
+                   ON b.IUB_ITEM_CODE = i.ITEM_CODE
+            WHERE i.ITEM_CATEGORY <> '1' AND i.ITEM_FRZ_FLAG = 'N'
+              AND ( i.ITEM_CATEGORY = '2'
+                    OR ( s.LCS_COMP_CODE = :Comp AND s.LCS_LOCN_CODE = :Locn
+                         AND (NVL(s.LCS_STK_QTY_BU,0) + NVL(s.LCS_RCVD_QTY_BU,0)
+                              - NVL(s.LCS_ISSD_QTY_BU,0) - NVL(s.LCS_RESV_QTY_BU,0)) > 0 ) )
+              AND UPPER(i.ITEM_CODE || ' ' || i.ITEM_NAME) LIKE :Term
+            ORDER BY i.ITEM_CODE
+        ) WHERE ROWNUM <= 50";
+        var rows = await _sql.QueryAsync<ItemSearchRow>(sql, new { Comp = comp, Locn = locn ?? "", Term = like }, ct);
+        return Ok(rows.Select(r => new { itemCode = r.ItemCode, itemName = r.ItemName, uomCode = r.UomCode, barCode = r.BarCode, stock = r.Stock }));
+    }
+
+    private sealed class ItemSearchRow { public string? ItemCode { get; set; } public string? ItemName { get; set; } public string? UomCode { get; set; } public string? BarCode { get; set; } public decimal? Stock { get; set; } }
+
     // ── Preview the next document number WITHOUT consuming it. Reads the same
     //    OM_TXN_DOC_RANGE row O_GEN_DOC_NO hands out from, so the new form can show
     //    the number the invoice will get. The real allocation still happens on save
