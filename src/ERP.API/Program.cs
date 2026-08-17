@@ -110,6 +110,23 @@ app.UseMcpApiKey("/mcp");
 
 app.MapControllers();
 
+// The MCP transport is guarded by a shared API key (?key=/X-API-Key), NOT OAuth.
+// Web connector UIs (claude.ai / ChatGPT) probe these OAuth discovery paths first and,
+// if they get anything other than a clean 404, try Dynamic Client Registration and fail
+// ("Couldn't register with the sign-in service"). Return 404 so they skip OAuth entirely
+// and fall back to the key in the URL.
+string[] oauthDiscoveryPaths =
+{
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
+};
+foreach (var path in oauthDiscoveryPaths)
+{
+    app.MapGet(path, () => Results.NotFound()).AllowAnonymous();
+}
+
 // MCP server endpoint (Streamable HTTP, JSON-RPC). Auth is the API-key check above,
 // not the ERP JWT, so allow anonymous at the framework level.
 app.MapMcp("/mcp").AllowAnonymous();

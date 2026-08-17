@@ -208,6 +208,51 @@ public static class MasterRegistry
                 UpdatedAtProp = nameof(OmCountry.CouUpdDt),
             },
 
+            // ── City (OM_CITY) — keyed by code + country; used to populate the
+            //    country-filtered City dropdowns on the Customer master. ──
+            ["city"] = new MasterDef
+            {
+                EntityType = typeof(OmCity),
+                KeyProps = new[] { nameof(OmCity.CitCode), nameof(OmCity.CitCouCode) },
+                DisplayProp = nameof(OmCity.CitName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCity.CitCode), editable: false),
+                    new MasterField(nameof(OmCity.CitCouCode)),
+                    new MasterField(nameof(OmCity.CitName)),
+                    new MasterField(nameof(OmCity.CitShortName)),
+                    new MasterField(nameof(OmCity.CitFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCity.CitFrzFlag),
+                CreatedByProp = nameof(OmCity.CitCrUid),
+                CreatedAtProp = nameof(OmCity.CitCrDt),
+                UpdatedByProp = nameof(OmCity.CitUpdUid),
+                UpdatedAtProp = nameof(OmCity.CitUpdDt),
+            },
+
+            // ── Area (OM_AREA) — keyed by code + city + country; used to populate the
+            //    country+city-filtered Area dropdowns on the Customer master. ──
+            ["area"] = new MasterDef
+            {
+                EntityType = typeof(OmArea),
+                KeyProps = new[] { nameof(OmArea.AreCode), nameof(OmArea.AreCitCode), nameof(OmArea.AreCouCode) },
+                DisplayProp = nameof(OmArea.AreName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmArea.AreCode), editable: false),
+                    new MasterField(nameof(OmArea.AreCitCode)),
+                    new MasterField(nameof(OmArea.AreCouCode)),
+                    new MasterField(nameof(OmArea.AreName)),
+                    new MasterField(nameof(OmArea.AreShortName)),
+                    new MasterField(nameof(OmArea.AreFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmArea.AreFrzFlag),
+                CreatedByProp = nameof(OmArea.AreCrUid),
+                CreatedAtProp = nameof(OmArea.AreCrDt),
+                UpdatedByProp = nameof(OmArea.AreUpdUid),
+                UpdatedAtProp = nameof(OmArea.AreUpdDt),
+            },
+
             // ── Division (FM_DIVISION) — composite key: company + division code. ──
             ["division"] = new MasterDef
             {

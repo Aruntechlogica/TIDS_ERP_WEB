@@ -9,10 +9,11 @@
 // header, then a large modal collects the item grid. Editing reuses the same
 // form. Numbering and base-unit conversion are deferred server-side; tax IS
 // computed from a per-line tax code + %.
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText, Package, AlertTriangle,
+  Download, Upload, Printer, Search, Calendar,
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency,
@@ -32,6 +33,52 @@ const asStr = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (v == null || v === '' ? 0 : Number(v));
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Date().toISOString().slice(0, 10);
+
+// ── Date-filter presets for the list. Returns an inclusive [from, to] as yyyy-mm-dd. ──
+type DatePreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'thisMonth' | 'lastMonth' | 'thisYear' | 'lastYear' | 'custom';
+const DATE_PRESETS: { key: DatePreset; label: string }[] = [
+  { key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' },
+  { key: 'last7', label: 'Last 7 Days' }, { key: 'last30', label: 'Last 30 Days' },
+  { key: 'thisMonth', label: 'This Month' }, { key: 'lastMonth', label: 'Last Month' },
+  { key: 'thisYear', label: 'This Year' }, { key: 'lastYear', label: 'Last Year' },
+  { key: 'custom', label: 'Custom Range' },
+];
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const dateRangeFor = (p: DatePreset, from?: string, to?: string): { from: string; to: string } => {
+  const now = new Date(); const y = now.getFullYear(); const m = now.getMonth();
+  const d0 = (dt: Date) => { dt.setHours(0, 0, 0, 0); return dt; };
+  switch (p) {
+    case 'today': return { from: iso(now), to: iso(now) };
+    case 'yesterday': { const d = d0(new Date()); d.setDate(d.getDate() - 1); return { from: iso(d), to: iso(d) }; }
+    case 'last7': { const d = d0(new Date()); d.setDate(d.getDate() - 6); return { from: iso(d), to: iso(now) }; }
+    case 'last30': { const d = d0(new Date()); d.setDate(d.getDate() - 29); return { from: iso(d), to: iso(now) }; }
+    case 'thisMonth': return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
+    case 'lastMonth': return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
+    case 'thisYear': return { from: iso(new Date(y, 0, 1)), to: iso(new Date(y, 11, 31)) };
+    case 'lastYear': return { from: iso(new Date(y - 1, 0, 1)), to: iso(new Date(y - 1, 11, 31)) };
+    case 'custom': return { from: from || iso(now), to: to || iso(now) };
+  }
+};
+
+// ── CSV / print helpers for the item grid (no external library) ──
+const CSV_COLS = ['Item', 'Description', 'UOM', 'Qty', 'Rate', 'FOC', 'Tax Code', 'Tax %'] as const;
+const csvCell = (v: unknown) => { const s = asStr(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const htmlEsc = (v: unknown) => asStr(v).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
+// Split one CSV line, honouring quoted fields that may contain commas or "" escapes.
+const parseCsvLine = (line: string): string[] => {
+  const out: string[] = []; let cur = ''; let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+};
 
 const TXN_TITLES: Record<string, string> = {
   ISV: 'Credit Invoice', CSV: 'Cash Invoice', WSV: 'Wholesale Invoice',
@@ -78,17 +125,29 @@ export default function SalesInvoice() {
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3500); };
 
+  // List toolbar: free-text search + a date-range filter (see the Date Filter modal).
+  const [search, setSearch] = useState('');
+  const [dateRange, setDateRange] = useState<{ from: string; to: string } | null>(null);
+  const [showDateFilter, setShowDateFilter] = useState(false);
+
   // Lookup lists are loaded ONCE here and shared with the form, rather than
   // refetched on every New/Edit open — each list is a full table read, so
   // reloading all seven every time the form mounts is what makes Edit feel slow.
   const [opts, setOpts] = useState<Record<string, Opt[]>>({});
   const [custRows, setCustRows] = useState<MasterRow[]>([]);
+  // Raw city/area rows kept so City/Area can be filtered by the chosen Country
+  // (and, for Area, the chosen City) — the same cascade as the Customer master.
+  const [cityRows, setCityRows] = useState<MasterRow[]>([]);
+  const [areaRows, setAreaRows] = useState<MasterRow[]>([]);
   useEffect(() => {
     Promise.all([
       listMaster('customer'), listMaster('division'), listMaster('currency'),
       listMaster('salesman'), listMaster('term'), listMaster('country'), fetchLocations(),
-    ]).then(([cust, divn, curr, sm, term, cou, locn]) => {
+      listMaster('city'), listMaster('area'),
+    ]).then(([cust, divn, curr, sm, term, cou, locn, city, area]) => {
       setCustRows(cust);
+      setCityRows(city);
+      setAreaRows(area);
       setOpts({
         customer: toOpts(cust, 'custCode', 'custName'),
         division: divn.map(d => ({ value: asStr(d.divnCode), label: `${asStr(d.divnName)} (${asStr(d.compCode)})` })),
@@ -110,13 +169,59 @@ export default function SalesInvoice() {
   }, [code]);
   useEffect(() => { setMode('list'); load(); }, [load]);
 
+  // Rows after the search box and date filter are applied — this is what the
+  // table renders and what Export/PDF act on, so the output matches the screen.
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter(r => {
+      if (q && !`${r.no ?? ''} ${r.custName ?? ''} ${r.custCode ?? ''} ${r.divnCode ?? ''}`.toLowerCase().includes(q)) return false;
+      if (dateRange) { const d = asStr(r.date).slice(0, 10); if (d < dateRange.from || d > dateRange.to) return false; }
+      return true;
+    });
+  }, [rows, search, dateRange]);
+
+  const LIST_COLS = ['Doc No', 'Date', 'Customer', 'Division', 'Net', 'Tax', 'Total', 'Status'] as const;
+  const listRow = (r: InvListRow) => [
+    r.no || `#${r.sysId}`, asStr(r.date).slice(0, 10), r.custName || r.custCode, r.divnCode,
+    money(num(r.docTotal)), money(num(r.totTax)), money(num(r.totIncTax)),
+    r.aprStatus === 'A' ? 'Approved' : 'Draft',
+  ];
+
+  const exportListCsv = () => {
+    if (!visibleRows.length) return flash('err', 'Nothing to export.');
+    const lines = [LIST_COLS.join(',')];
+    visibleRows.forEach(r => lines.push(listRow(r).map(csvCell).join(',')));
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${(title || 'invoices').replace(/\s+/g, '_')}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportListPdf = () => {
+    if (!visibleRows.length) return flash('err', 'Nothing to print.');
+    const w = window.open('', '_blank', 'width=1000,height=700');
+    if (!w) return flash('err', 'Pop-up blocked — allow pop-ups to export PDF.');
+    const head = LIST_COLS.map(c => `<th>${htmlEsc(c)}</th>`).join('');
+    const body = visibleRows.map(r => `<tr>${listRow(r).map((v, i) => `<td class="${i >= 4 && i <= 6 ? 'r' : ''}">${htmlEsc(v)}</td>`).join('')}</tr>`).join('');
+    const when = dateRange ? ` &middot; ${dateRange.from} to ${dateRange.to}` : '';
+    w.document.write(`<!doctype html><html><head><title>${htmlEsc(title)}</title>
+      <style>body{font:12px system-ui,Arial;margin:24px;color:#0f172a}
+      h2{margin:0 0 4px}.sub{color:#64748b;margin:0 0 14px;font-size:12px}
+      table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:5px 8px;text-align:left}
+      th{background:#f1f5f9;font-size:10px;text-transform:uppercase}.r{text-align:right}</style></head><body>
+      <h2>${htmlEsc(title || 'Invoices')}</h2><p class="sub">${visibleRows.length} record(s)${when}</p>
+      <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+
   if (mode === 'form') {
     return (
       <InvoiceForm
         code={code} title={title} editId={editId}
-        opts={opts} custRows={custRows}
+        opts={opts} custRows={custRows} cityRows={cityRows} areaRows={areaRows}
         onBack={() => setMode('list')}
-        onSaved={m => { flash('ok', m); setMode('list'); load(); }}
+        onSaved={(m, o) => { flash('ok', m); if (!o?.stay) { setMode('list'); load(); } }}
       />
     );
   }
@@ -136,19 +241,39 @@ export default function SalesInvoice() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search here…"
+                className="w-52 pl-8 pr-2 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7]" />
+            </div>
+            <button onClick={() => setShowDateFilter(true)} title="Date Filter"
+              className={`h-9 w-9 flex items-center justify-center rounded-full border hover:shadow-sm ${dateRange ? 'text-white border-transparent' : 'border-slate-200 bg-white text-[#e11d74]'}`}
+              style={dateRange ? { background: 'linear-gradient(135deg,#e11d74,#a3155a)' } : undefined}><Calendar size={15} /></button>
+            <button onClick={exportListCsv} disabled={!visibleRows.length} title="Export to Excel (CSV)" className="h-9 w-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
+            <button onClick={exportListPdf} disabled={!visibleRows.length} title="Export PDF" className="h-9 w-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-rose-600 hover:border-rose-400 hover:shadow-sm disabled:opacity-40"><FileText size={15} /></button>
             <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
             <button onClick={() => { setEditId(null); setMode('form'); }} disabled={!code} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: GRADIENT }}>
               <Plus size={16} /> {code ? title : 'Invoice'}
             </button>
           </div>
         </div>
+        {dateRange && (
+          <div className="px-5 py-2 border-b border-slate-100 bg-[#e11d74]/5 flex items-center gap-2 text-xs text-slate-600">
+            <Calendar size={13} className="text-[#e11d74]" />
+            <span>Date: <strong>{dateRange.from}</strong> → <strong>{dateRange.to}</strong></span>
+            <button onClick={() => setDateRange(null)} className="ml-1 text-[#e11d74] hover:underline">clear</button>
+          </div>
+        )}
         <div className="flex-1 overflow-auto">
           {loading ? (
             <div className="h-full flex items-center justify-center text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
-          ) : rows.length === 0 ? (
+          ) : visibleRows.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
               <FileText size={28} className="text-slate-300" />
-              <p className="text-sm text-slate-400">{code ? `No ${title.toLowerCase()} documents yet.` : 'Select a document type to begin.'}</p>
+              <p className="text-sm text-slate-400">
+                {rows.length > 0 ? 'No records match the search / date filter.'
+                  : code ? `No ${title.toLowerCase()} documents yet.` : 'Select a document type to begin.'}
+              </p>
             </div>
           ) : (
             <table className="w-full text-sm">
@@ -165,7 +290,7 @@ export default function SalesInvoice() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {rows.map(r => (
+                {visibleRows.map(r => (
                   <tr key={r.sysId} onClick={() => { setEditId(r.sysId); setMode('form'); }} className="hover:bg-slate-50 cursor-pointer">
                     <td className="px-4 py-3 font-mono text-slate-700">{r.no || `#${r.sysId}`}</td>
                     <td className="px-4 py-3 text-slate-600">{asStr(r.date).slice(0, 10)}</td>
@@ -186,6 +311,62 @@ export default function SalesInvoice() {
           )}
         </div>
       </div>
+      {showDateFilter && (
+        <DateFilterModal
+          current={dateRange}
+          onClose={() => setShowDateFilter(false)}
+          onApply={r => { setDateRange(r); setShowDateFilter(false); }}
+          onClear={() => { setDateRange(null); setShowDateFilter(false); }}
+        />
+      )}
+    </div>
+  );
+}
+
+// The list's Date Filter popup: pick a preset (or a custom range) on the Date column.
+function DateFilterModal({ current, onClose, onApply, onClear }:
+  { current: { from: string; to: string } | null; onClose: () => void;
+    onApply: (r: { from: string; to: string }) => void; onClear: () => void }) {
+  const [preset, setPreset] = useState<DatePreset>('today');
+  const [from, setFrom] = useState(current?.from ?? today());
+  const [to, setTo] = useState(current?.to ?? today());
+  const apply = () => onApply(preset === 'custom' ? { from, to } : dateRangeFor(preset));
+
+  return (
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="relative px-6 py-4 border-b border-slate-100 text-center">
+          <h2 className="text-base font-semibold text-slate-800 flex items-center justify-center gap-2"><Calendar size={17} /> Date Filter</h2>
+          <button onClick={onClose} className="absolute right-4 top-4 text-slate-400 hover:text-slate-600"><X size={18} /></button>
+        </div>
+        <div className="px-6 py-5">
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Filter Type</p>
+          <div className="grid grid-cols-2 gap-2">
+            {DATE_PRESETS.map(p => (
+              <button key={p.key} onClick={() => setPreset(p.key)}
+                className={`px-3 py-2.5 rounded-lg text-sm font-medium border ${preset === p.key ? 'text-white border-transparent' : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'}`}
+                style={preset === p.key ? { background: 'linear-gradient(135deg,#6a96f7,#2a54c0)' } : undefined}>
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {preset === 'custom' && (
+            <div className="grid grid-cols-2 gap-3 mt-4">
+              <div><label className="text-xs font-medium text-slate-500 mb-1 block">From</label>
+                <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7]" /></div>
+              <div><label className="text-xs font-medium text-slate-500 mb-1 block">To</label>
+                <input type="date" value={to} onChange={e => setTo(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7]" /></div>
+            </div>
+          )}
+        </div>
+        <div className="px-6 py-4 bg-slate-50 flex justify-between gap-3">
+          <button onClick={onClear} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-white border border-slate-200">Clear filter</button>
+          <div className="flex gap-3">
+            <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white flex items-center gap-2"><X size={15} /> Cancel</button>
+            <button onClick={apply} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2" style={{ background: GRADIENT }}><Search size={15} /> Search</button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -203,10 +384,10 @@ const creditLimitOf = (row?: MasterRow): number | null => {
   return null;
 };
 
-function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
+function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, onBack, onSaved }:
   { code: string; title: string; editId: number | null;
-    opts: Record<string, Opt[]>; custRows: MasterRow[];
-    onBack: () => void; onSaved: (msg: string) => void }) {
+    opts: Record<string, Opt[]>; custRows: MasterRow[]; cityRows: MasterRow[]; areaRows: MasterRow[];
+    onBack: () => void; onSaved: (msg: string, opts?: { stay?: boolean }) => void }) {
   const [h, setH] = useState<InvHeader>(() => ({ ...emptyHeader(), txnCode: code }));
   const [items, setItems] = useState<InvItem[]>([]);
   const [tab, setTab] = useState<Tab>('Invoice Info');
@@ -216,6 +397,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
   const [record, setRecord] = useState<{ no?: number; aprStatus?: string; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
   const [refFromOpts, setRefFromOpts] = useState<Opt[]>([]);
   const [refCodeOpts, setRefCodeOpts] = useState<Opt[]>([]);
 
@@ -276,6 +458,15 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
       const next = { ...fe }; keys.forEach(k => delete next[k]); return next;
     });
   };
+
+  // City is valid for the chosen Country; Area for the chosen Country+City. Empty
+  // parents → empty list, mirroring the Customer master's cascading dropdowns.
+  const cityOptsFor = (cou: string): Opt[] =>
+    cou ? cityRows.filter(r => asStr(r.citCouCode) === cou)
+      .map(r => ({ value: asStr(r.citCode), label: asStr(r.citName) || asStr(r.citCode) })) : [];
+  const areaOptsFor = (cou: string, cit: string): Opt[] =>
+    (cou && cit) ? areaRows.filter(r => asStr(r.areCouCode) === cou && asStr(r.areCitCode) === cit)
+      .map(r => ({ value: asStr(r.areCode), label: asStr(r.areName) || asStr(r.areCode) })) : [];
 
   // Selecting a customer pulls its name, phone, addresses and salesman from the
   // customer master — the invoice's own copy of the address block.
@@ -362,7 +553,11 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
         setShowItems(true);                 // step two: collect the item grid
       } else {
         await updateInvoice(savedId, { ...h, txnCode: code });
-        onSaved(`${title} ${record.no || `#${savedId}`} updated.`);
+        setSaving(false);
+        const msg = `${title} ${record.no || `#${savedId}`} updated.`;
+        setOk(msg);
+        setTimeout(() => setOk(''), 4000);
+        onSaved(msg, { stay: true });
       }
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
@@ -385,6 +580,12 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
         <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-red-600 text-white text-sm max-w-md">
           <span className="flex-1">{err}</span>
           <button onClick={() => setErr('')} className="text-white/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
+      {ok && (
+        <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-emerald-600 text-white text-sm max-w-md">
+          <span className="flex-1">{ok}</span>
+          <button onClick={() => setOk('')} className="text-white/70 hover:text-white"><X size={14} /></button>
         </div>
       )}
       <div className="flex-1 min-h-0 bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
@@ -458,9 +659,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
                   <div><label className={label}>Address 1</label><input className={field} value={asStr(h.custAdd1)} maxLength={30} onChange={e => set({ custAdd1: e.target.value })} /></div>
                   <div><label className={label}>Address 2</label><input className={field} value={asStr(h.custAdd2)} maxLength={30} onChange={e => set({ custAdd2: e.target.value })} /></div>
                   <div><label className={label}>Address 3</label><input className={field} value={asStr(h.custAdd3)} maxLength={30} onChange={e => set({ custAdd3: e.target.value })} /></div>
-                  <div><label className={label}>Country</label><SearchableSelect value={asStr(h.custCouCode)} onChange={v => set({ custCouCode: v })} options={opts.country ?? []} placeholder="Select…" /></div>
-                  <div><label className={label}>City</label><input className={field} value={asStr(h.custCitCode)} maxLength={5} onChange={e => set({ custCitCode: e.target.value.toUpperCase() })} /></div>
-                  <div><label className={label}>Area</label><input className={field} value={asStr(h.custAreCode)} maxLength={5} onChange={e => set({ custAreCode: e.target.value.toUpperCase() })} /></div>
+                  <div><label className={label}>Country</label><SearchableSelect value={asStr(h.custCouCode)} onChange={v => set({ custCouCode: v, custCitCode: '', custAreCode: '' })} options={opts.country ?? []} placeholder="Select…" /></div>
+                  <div><label className={label}>City</label><SearchableSelect value={asStr(h.custCitCode)} onChange={v => set({ custCitCode: v, custAreCode: '' })} options={cityOptsFor(asStr(h.custCouCode))} placeholder={h.custCouCode ? 'Select…' : 'Pick country first'} /></div>
+                  <div><label className={label}>Area</label><SearchableSelect value={asStr(h.custAreCode)} onChange={v => set({ custAreCode: v })} options={areaOptsFor(asStr(h.custCouCode), asStr(h.custCitCode))} placeholder={h.custCitCode ? 'Select…' : 'Pick city first'} /></div>
                 </div>
               )}
 
@@ -470,9 +671,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, onBack, onSaved }:
                   <div><label className={label}>Address 1</label><input className={field} value={asStr(h.delAdd1)} maxLength={30} onChange={e => set({ delAdd1: e.target.value })} /></div>
                   <div><label className={label}>Address 2</label><input className={field} value={asStr(h.delAdd2)} maxLength={30} onChange={e => set({ delAdd2: e.target.value })} /></div>
                   <div><label className={label}>Address 3</label><input className={field} value={asStr(h.delAdd3)} maxLength={30} onChange={e => set({ delAdd3: e.target.value })} /></div>
-                  <div><label className={label}>Country</label><SearchableSelect value={asStr(h.delCouCode)} onChange={v => set({ delCouCode: v })} options={opts.country ?? []} placeholder="Select…" /></div>
-                  <div><label className={label}>City</label><input className={field} value={asStr(h.delCitCode)} maxLength={5} onChange={e => set({ delCitCode: e.target.value.toUpperCase() })} /></div>
-                  <div><label className={label}>Area</label><input className={field} value={asStr(h.delAreCode)} maxLength={5} onChange={e => set({ delAreCode: e.target.value.toUpperCase() })} /></div>
+                  <div><label className={label}>Country</label><SearchableSelect value={asStr(h.delCouCode)} onChange={v => set({ delCouCode: v, delCitCode: '', delAreCode: '' })} options={opts.country ?? []} placeholder="Select…" /></div>
+                  <div><label className={label}>City</label><SearchableSelect value={asStr(h.delCitCode)} onChange={v => set({ delCitCode: v, delAreCode: '' })} options={cityOptsFor(asStr(h.delCouCode))} placeholder={h.delCouCode ? 'Select…' : 'Pick country first'} /></div>
+                  <div><label className={label}>Area</label><SearchableSelect value={asStr(h.delAreCode)} onChange={v => set({ delAreCode: v })} options={areaOptsFor(asStr(h.delCouCode), asStr(h.delCitCode))} placeholder={h.delCitCode ? 'Select…' : 'Pick city first'} /></div>
                 </div>
               )}
 
@@ -581,6 +782,87 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
   const setLine = (i: number, patch: Partial<InvItem>) => setItems(p => p.map((it, ix) => ix === i ? { ...it, ...patch } : it));
   const delLine = (i: number) => setItems(p => p.filter((_, ix) => ix !== i));
 
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Export the current lines as CSV (opens in Excel). Client-side, nothing leaves the browser.
+  const exportCsv = () => {
+    const rows = [CSV_COLS.join(',')];
+    items.forEach(it => rows.push([
+      it.itemCode, it.desc ?? '', it.uomCode, it.qty, it.rate,
+      it.foc ? 'Y' : 'N', it.taxCode ?? '', it.taxPerc ?? 0,
+    ].map(csvCell).join(',')));
+    const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${title.replace(/\s+/g, '_')}_items.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Blank template (header row + one example line) so users fill it in and import back.
+  const downloadTemplate = () => {
+    const example = ['ITEM001', 'Example description', 'PCS', 1, 0, 'N', '', 0];
+    const blob = new Blob(['﻿' + [CSV_COLS.join(','), example.map(csvCell).join(',')].join('\r\n')],
+      { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'invoice_items_template.csv'; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Import lines from a CSV using the same columns as the export. Replaces the grid.
+  const importCsv = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? '');
+      const lines = text.split(/\r?\n/).filter(l => l.trim());
+      if (!lines.length) return setErr('The file is empty.');
+      const start = /item/i.test(lines[0]) ? 1 : 0;   // skip a header row if present
+      const parsed: InvItem[] = [];
+      for (let i = start; i < lines.length; i++) {
+        const c = parseCsvLine(lines[i]);
+        if (!(c[0] ?? '').trim()) continue;
+        parsed.push({
+          itemCode: c[0].trim(), desc: c[1] ?? '', uomCode: (c[2] ?? '').trim(),
+          qty: num(c[3]) || 1, rate: num(c[4]), foc: /^\s*y/i.test(c[5] ?? ''),
+          taxCode: (c[6] ?? '').trim(), taxPerc: num(c[7]),
+        });
+      }
+      if (!parsed.length) return setErr('No item rows found in the file.');
+      setItems(parsed);
+      setErr('');
+    };
+    reader.readAsText(file);
+  };
+
+  // Print just the item grid in a clean printable window.
+  const printGrid = () => {
+    const w = window.open('', '_blank', 'width=900,height=650');
+    if (!w) return setErr('Pop-up blocked — allow pop-ups to print.');
+    const body = items.map((it, i) => `<tr>
+      <td>${i + 1}</td><td>${htmlEsc(it.itemCode)}</td><td>${htmlEsc(it.desc)}</td>
+      <td>${htmlEsc(it.uomCode)}</td><td class="r">${htmlEsc(it.qty)}</td>
+      <td class="r">${money(num(it.rate))}</td><td class="c">${it.foc ? 'Y' : ''}</td>
+      <td>${htmlEsc(it.taxCode)}</td><td class="r">${htmlEsc(it.taxPerc)}</td>
+      <td class="r">${money(lineNet(it))}</td></tr>`).join('');
+    w.document.write(`<!doctype html><html><head><title>${htmlEsc(title)} — Items</title>
+      <style>body{font:13px system-ui,Arial;margin:24px;color:#0f172a}
+      h2{margin:0 0 12px}table{width:100%;border-collapse:collapse}
+      th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}
+      th{background:#f1f5f9;font-size:11px;text-transform:uppercase}
+      .r{text-align:right}.c{text-align:center}
+      tfoot td{font-weight:600}</style></head><body>
+      <h2>${htmlEsc(title)} — Items</h2>
+      <table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>UOM</th>
+      <th>Qty</th><th>Rate</th><th>FOC</th><th>Tax</th><th>Tax %</th><th>Value</th></tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr><td colspan="9" class="r">Net</td><td class="r">${money(totals.net)}</td></tr>
+      <tr><td colspan="9" class="r">Tax</td><td class="r">${money(totals.tax)}</td></tr>
+      <tr><td colspan="9" class="r">Total</td><td class="r">${money(totals.net + totals.tax)}</td></tr></tfoot>
+      </table></body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+
   const save = async () => {
     setErr('');
     if (items.length === 0) return setErr('Add at least one item.');
@@ -604,7 +886,13 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
 
         <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
           <button onClick={addLine} title="Add item line" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm"><Plus size={16} /></button>
-          <span className="text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
+          <button onClick={exportCsv} disabled={!items.length} title="Export to Excel (CSV)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
+          <button onClick={downloadTemplate} title="Download import template" className="h-8 px-2.5 flex items-center gap-1 rounded-full border border-slate-200 bg-white text-slate-500 text-xs hover:border-slate-300 hover:shadow-sm"><FileText size={13} /> Template</button>
+          <button onClick={() => fileRef.current?.click()} title="Import from CSV (fill the template first)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#7c3aed] hover:border-[#a855f7] hover:shadow-sm"><Upload size={15} /></button>
+          <button onClick={printGrid} disabled={!items.length} title="Print items" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:shadow-sm disabled:opacity-40"><Printer size={15} /></button>
+          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
+            onChange={e => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ''; }} />
+          <span className="ml-1 text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto">

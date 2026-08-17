@@ -93,6 +93,10 @@ builder.Services.AddElsa(elsa =>
     // Custom "Sync Customer" block, so the OM_CUSTOMER→FM_CUSTOMER logic can be
     // built/edited visually in the designer.
     elsa.AddActivity<ERP.Workflows.Studio.Activities.SyncCustomerActivity>();
+
+    // Custom "Check Invoice Date" block, mirroring TRG_CHECK_INV_DATE:
+    // validates OT_INVOICE_HEAD.INVH_DT is inside the company's current month.
+    elsa.AddActivity<ERP.Workflows.Studio.Activities.CheckInvoiceDateActivity>();
 });
 
 // Allow the Studio UI origin to call the API.

@@ -32,6 +32,8 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<FmCompany> FmCompanies => Set<FmCompany>();
     public DbSet<FmCurrency> FmCurrencies => Set<FmCurrency>();
     public DbSet<OmCountry> OmCountries => Set<OmCountry>();
+    public DbSet<OmCity> OmCities => Set<OmCity>();
+    public DbSet<OmArea> OmAreas => Set<OmArea>();
     public DbSet<OmExpense> OmExpenses => Set<OmExpense>();
     public DbSet<FmMainAccount> FmMainAccounts => Set<FmMainAccount>();
     public DbSet<FmSubAccount> FmSubAccounts => Set<FmSubAccount>();
@@ -245,6 +247,39 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.CouCrUid).HasColumnName("COU_CR_UID").HasMaxLength(10);
             entity.Property(e => e.CouUpdUid).HasColumnName("COU_UPD_UID").HasMaxLength(10);
             entity.Property(e => e.CouUpdDt).HasColumnName("COU_UPD_DT");
+        });
+
+        builder.Entity<OmCity>(entity =>
+        {
+            entity.ToTable("OM_CITY");
+            // CIT_CODE is unique only within a country, so the key is the code+country pair.
+            entity.HasKey(e => new { e.CitCode, e.CitCouCode });
+            entity.Property(e => e.CitCode).HasColumnName("CIT_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.CitCouCode).HasColumnName("CIT_COU_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.CitName).HasColumnName("CIT_NAME").HasMaxLength(30);
+            entity.Property(e => e.CitShortName).HasColumnName("CIT_SHORT_NAME").HasMaxLength(15);
+            entity.Property(e => e.CitFrzFlag).HasColumnName("CIT_FRZ_FLAG").HasMaxLength(1).HasDefaultValue("N");
+            entity.Property(e => e.CitCrDt).HasColumnName("CIT_CR_DT");
+            entity.Property(e => e.CitCrUid).HasColumnName("CIT_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CitUpdUid).HasColumnName("CIT_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CitUpdDt).HasColumnName("CIT_UPD_DT");
+        });
+
+        builder.Entity<OmArea>(entity =>
+        {
+            entity.ToTable("OM_AREA");
+            // ARE_CODE is unique only within a city+country, so the key is the triple.
+            entity.HasKey(e => new { e.AreCode, e.AreCitCode, e.AreCouCode });
+            entity.Property(e => e.AreCode).HasColumnName("ARE_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.AreCitCode).HasColumnName("ARE_CIT_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.AreCouCode).HasColumnName("ARE_COU_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.AreName).HasColumnName("ARE_NAME").HasMaxLength(30);
+            entity.Property(e => e.AreShortName).HasColumnName("ARE_SHORT_NAME").HasMaxLength(15);
+            entity.Property(e => e.AreFrzFlag).HasColumnName("ARE_FRZ_FLAG").HasMaxLength(1).HasDefaultValue("N");
+            entity.Property(e => e.AreCrDt).HasColumnName("ARE_CR_DT");
+            entity.Property(e => e.AreCrUid).HasColumnName("ARE_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.AreUpdUid).HasColumnName("ARE_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.AreUpdDt).HasColumnName("ARE_UPD_DT");
         });
 
         builder.Entity<OmExpense>(entity =>

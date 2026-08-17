@@ -211,6 +211,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
 
   // Sectioned fields become tabs; unsectioned ones stay pinned above them, since
@@ -242,7 +243,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       // Clear dependents: a sub account valid for the old main account is not
       // necessarily a legal pairing under the new one.
       for (const dep of config.fields) {
-        if (dep.optionsFrom?.filterBy?.field === name) next[dep.name] = '';
+        const fb = dep.optionsFrom?.filterBy;
+        const parents = fb ? (Array.isArray(fb) ? fb : [fb]) : [];
+        if (parents.some(c => c.field === name)) next[dep.name] = '';
         // Mirror the source into fields that track it, but only while the user
         // hasn't typed their own value (still blank or still equal to the old source).
         if (dep.mirrorFrom === name) {
@@ -313,7 +316,14 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     try {
       if (isEdit) {
         await updateMaster(config.key, routeId, form);
-        navigate(backTo, { state: { flash: `${config.title} updated.` } });
+        // Stay on the edit form after saving; refresh from the server so any
+        // DB-side changes (computed columns, trims) are reflected, and show an
+        // in-place success toast instead of bouncing back to the list.
+        try { setForm({ ...emptyForm(config), ...(await getMaster(config.key, routeId)) }); } catch { /* keep current form */ }
+        setSaving(false);
+        const msg = `${config.title} updated.`;
+        setOk(msg);
+        setTimeout(() => setOk(''), 4000);
       } else {
         const saved = await createMaster(config.key, form);
         // A master with a child panel continues straight to its edit page — children
@@ -354,9 +364,12 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     if (!src) return undefined;
     let rows = lookupRows[f.name] ?? [];
     if (src.filterBy) {
-      const parent = asStr(form[src.filterBy.field]);
-      // No parent chosen yet → no valid combinations to offer.
-      rows = parent ? rows.filter(r => asStr(r[src.filterBy!.on]) === parent) : [];
+      // One or several parent fields must all match (e.g. Area needs Country AND City).
+      const conds = Array.isArray(src.filterBy) ? src.filterBy : [src.filterBy];
+      // Any unfilled parent → no valid combinations to offer.
+      rows = conds.every(c => asStr(form[c.field]))
+        ? rows.filter(r => conds.every(c => asStr(r[c.on]) === asStr(form[c.field])))
+        : [];
     }
     return rows.map(r => ({ value: asStr(r[src.value]), label: asStr(r[src.label]) || asStr(r[src.value]) }));
   };
@@ -463,6 +476,12 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-red-600 text-white text-sm max-w-md">
           <span className="flex-1">{err}</span>
           <button onClick={() => setErr('')} className="text-white/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
+      {ok && (
+        <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-emerald-600 text-white text-sm max-w-md">
+          <span className="flex-1">{ok}</span>
+          <button onClick={() => setOk('')} className="text-white/70 hover:text-white"><X size={14} /></button>
         </div>
       )}
       {/* One unified card: header + (form | side panel) + actions. */}

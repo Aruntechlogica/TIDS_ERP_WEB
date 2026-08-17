@@ -46,9 +46,10 @@ export interface MasterFieldConfig {
      * Narrow the list to rows whose `on` column equals the current value of another
      * field. Used where the database only accepts valid COMBINATIONS — e.g. Sub
      * Account must be a row in FM_MAIN_SUB for the chosen Main Account, not just any
-     * sub account.
+     * sub account. Pass an array to require SEVERAL fields at once — e.g. Area is
+     * valid only for a given Country AND City pair.
      */
-    filterBy?: { field: string; on: string };
+    filterBy?: { field: string; on: string } | { field: string; on: string }[];
   };
   /** Groups the field under a titled section on the form. Fields with no section share the first group. */
   section?: string;
@@ -562,14 +563,14 @@ export const MASTERS: Record<string, MasterConfig> = {
       { name: 'custInvAdd2', label: '', type: 'text', maxLength: 30, placeholder: 'Line 2', section: 'Invoice Address' },
       { name: 'custInvAdd3', label: '', type: 'text', maxLength: 30, placeholder: 'Line 3', section: 'Invoice Address' },
       { name: 'custCouCode', label: 'Country', type: 'select', section: 'Invoice Address', optionsFrom: { master: 'country', value: 'couCode', label: 'couName' } },
-      { name: 'custCitCode', label: 'City', type: 'text', maxLength: 5, upper: true, section: 'Invoice Address' },
-      { name: 'custAreCode', label: 'Area', type: 'text', maxLength: 5, upper: true, section: 'Invoice Address' },
+      { name: 'custCitCode', label: 'City', type: 'select', section: 'Invoice Address', optionsFrom: { master: 'city', value: 'citCode', label: 'citName', filterBy: { field: 'custCouCode', on: 'citCouCode' } } },
+      { name: 'custAreCode', label: 'Area', type: 'select', section: 'Invoice Address', optionsFrom: { master: 'area', value: 'areCode', label: 'areName', filterBy: [{ field: 'custCouCode', on: 'areCouCode' }, { field: 'custCitCode', on: 'areCitCode' }] } },
       { name: 'custDelAdd1', label: 'Delivery Address', type: 'text', maxLength: 50, placeholder: 'Line 1', section: 'Delivery Address' },
       { name: 'custDelAdd2', label: '', type: 'text', maxLength: 30, placeholder: 'Line 2', section: 'Delivery Address' },
       { name: 'custDelAdd3', label: '', type: 'text', maxLength: 30, placeholder: 'Line 3', section: 'Delivery Address' },
       { name: 'custDelCouCode', label: 'Country', type: 'select', section: 'Delivery Address', optionsFrom: { master: 'country', value: 'couCode', label: 'couName' } },
-      { name: 'custDelCitCode', label: 'City', type: 'text', maxLength: 5, upper: true, section: 'Delivery Address' },
-      { name: 'custDelAreCode', label: 'Area', type: 'text', maxLength: 5, upper: true, section: 'Delivery Address' },
+      { name: 'custDelCitCode', label: 'City', type: 'select', section: 'Delivery Address', optionsFrom: { master: 'city', value: 'citCode', label: 'citName', filterBy: { field: 'custDelCouCode', on: 'citCouCode' } } },
+      { name: 'custDelAreCode', label: 'Area', type: 'select', section: 'Delivery Address', optionsFrom: { master: 'area', value: 'areCode', label: 'areName', filterBy: [{ field: 'custDelCouCode', on: 'areCouCode' }, { field: 'custDelCitCode', on: 'areCitCode' }] } },
       { name: 'custBldgName', label: 'Building', type: 'text', maxLength: 2000, section: 'Delivery Address' },
       { name: 'custFlatNo', label: 'Flat No.', type: 'text', maxLength: 15, section: 'Delivery Address' },
       { name: 'custRouteCode', label: 'Route', type: 'text', maxLength: 15, upper: true, section: 'Visit On' },
