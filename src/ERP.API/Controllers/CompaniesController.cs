@@ -21,32 +21,28 @@ public class CompaniesController : ControllerBase
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserService _currentUser;
     private readonly IAuthService _auth;
-    private readonly ISqlQuery _sql;
 
     public CompaniesController(IApplicationDbContext context, ICurrentUserService currentUser,
-                               IAuthService auth, ISqlQuery sql)
+                               IAuthService auth)
     {
         _context = context;
         _currentUser = currentUser;
         _auth = auth;
-        _sql = sql;
     }
 
     // ── Current accounting year for a company ───────────────────────────
     // FM_COMP_ACNT_YEAR holds a row per year flagged previous / current / next;
-    // 'C' is the one in progress. Dapper rather than EF — the table has no entity
-    // and only this one value is needed.
+    // 'C' is the one in progress.
     [HttpGet("{compCode}/accounting-year")]
     public async Task<IActionResult> AccountingYear(string compCode)
     {
-        // TO_CHAR so the value maps cleanly whether the column is NUMBER or VARCHAR2 —
-        // Dapper cannot bind an Oracle NUMBER straight to string.
-        var year = await _sql.QueryFirstOrDefaultAsync<string>(
-            @"SELECT TO_CHAR(CAY_ACNT_YEAR) FROM FM_COMP_ACNT_YEAR
-               WHERE CAY_COMP_CODE = :CompCode AND CAY_PREV_CURR_NEXT = 'C'",
-            new { CompCode = compCode });
+        var yr = await _context.FmCompAcntYears
+            .Where(x => x.CayCompCode == compCode && x.CayPrevCurrNext == "C")
+            .Select(x => (int?)x.CayAcntYear)
+            .FirstOrDefaultAsync();
 
-        return Ok(new { compCode, year });
+        // Preserve the old string shape (TO_CHAR): null when no current-year row.
+        return Ok(new { compCode, year = yr?.ToString() });
     }
 
     private static bool IsY(string? flag) =>

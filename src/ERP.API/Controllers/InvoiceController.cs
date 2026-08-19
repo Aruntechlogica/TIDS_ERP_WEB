@@ -44,12 +44,18 @@ public class InvoiceController : ControllerBase
     private readonly ERPDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly ISqlQuery _sql;
+    private readonly FluentValidation.IValidator<InvoiceDto> _dateValidator;
 
-    public InvoiceController(ERPDbContext db, ICurrentUserService currentUser, ISqlQuery sql)
+    public InvoiceController(
+        ERPDbContext db,
+        ICurrentUserService currentUser,
+        ISqlQuery sql,
+        FluentValidation.IValidator<InvoiceDto> dateValidator)
     {
         _db = db;
         _currentUser = currentUser;
         _sql = sql;
+        _dateValidator = dateValidator;
     }
 
     // ── Currency assigned to a customer's sub-account (FM_SUB_CURR). Returns the
@@ -57,11 +63,11 @@ public class InvoiceController : ControllerBase
     [HttpGet("sub-currency/{subAcnt}")]
     public async Task<IActionResult> SubCurrency(string subAcnt, CancellationToken ct)
     {
-        const string sql = @"SELECT SCURR_CURR_CODE FROM FM_SUB_CURR
-                             WHERE SCURR_SUB_ACNT_CODE = :Sub AND (SCURR_FRZ_FLAG IS NULL OR SCURR_FRZ_FLAG <> 'Y')
-                             ORDER BY SCURR_SYS_ID DESC";
-        var rows = await _sql.QueryAsync<string>(sql, new { Sub = subAcnt }, ct);
-        var curr = rows.FirstOrDefault();
+        var curr = await _db.FmSubCurrs
+            .Where(x => x.ScurrSubAcntCode == subAcnt && (x.ScurrFrzFlag == null || x.ScurrFrzFlag != "Y"))
+            .OrderByDescending(x => x.ScurrSysId)
+            .Select(x => x.ScurrCurrCode)
+            .FirstOrDefaultAsync(ct);
         return Ok(new { currCode = string.IsNullOrWhiteSpace(curr) ? "AED" : curr });
     }
 
@@ -89,16 +95,20 @@ public class InvoiceController : ControllerBase
     public async Task<IActionResult> RefFrom([FromQuery] string txnCode, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(txnCode)) return BadRequest("txnCode is required.");
-        const string sql = @"SELECT TXNH_TT_CODE AS TtCode,
-                                    (SELECT TT_DESC FROM OM_TXN_TYPE WHERE TT_CODE = TXNH_TT_CODE) AS TtDesc
-                             FROM OM_TXN_HARDLINK
-                             WHERE TXNH_TXN_CODE = :Txn
-                             ORDER BY TXNH_TT_CODE";
-        var rows = await _sql.QueryAsync<RefFromRow>(sql, new { Txn = txnCode.Trim().ToUpperInvariant() }, ct);
-        return Ok(rows.Select(r => new { code = r.TtCode, label = string.IsNullOrWhiteSpace(r.TtDesc) ? r.TtCode : r.TtDesc }));
-    }
+        var txn = txnCode.Trim().ToUpperInvariant();
 
-    private sealed class RefFromRow { public string? TtCode { get; set; } public string? TtDesc { get; set; } }
+        // Left join to OM_TXN_TYPE for the description (the SQL used a correlated subquery).
+        var rows = await (
+            from h in _db.OmTxnHardlinks
+            where h.TxnhTxnCode == txn
+            join t in _db.OmTxnTypes on h.TxnhTtCode equals t.TtCode into tt
+            from t in tt.DefaultIfEmpty()
+            orderby h.TxnhTtCode
+            select new { code = h.TxnhTtCode, desc = t != null ? t.TtDesc : null })
+            .ToListAsync(ct);
+
+        return Ok(rows.Select(r => new { code = r.code, label = string.IsNullOrWhiteSpace(r.desc) ? r.code : r.desc }));
+    }
 
     // ── "Ref Code" options: the previous txn codes (OM_TXN_LINK) whose transaction
     //    type matches the chosen "Ref From", for this txn code. ──
@@ -107,18 +117,19 @@ public class InvoiceController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(txnCode) || string.IsNullOrWhiteSpace(refType))
             return Ok(System.Array.Empty<object>());
-        const string sql = @"SELECT L.TXNL_PREV_TXN_CODE AS PrevCode, T.TXN_NAME AS TxnName
-                             FROM OM_TXN_LINK L, OM_TXN T
-                             WHERE L.TXNL_TXN_CODE = :Txn
-                               AND T.TXN_TYPE = :RefType
-                               AND L.TXNL_PREV_TXN_CODE = T.TXN_CODE
-                             ORDER BY L.TXNL_PREV_TXN_CODE";
-        var rows = await _sql.QueryAsync<RefCodeRow>(sql,
-            new { Txn = txnCode.Trim().ToUpperInvariant(), RefType = refType.Trim().ToUpperInvariant() }, ct);
-        return Ok(rows.Select(r => new { code = r.PrevCode, label = string.IsNullOrWhiteSpace(r.TxnName) ? r.PrevCode : r.TxnName }));
-    }
+        var txn = txnCode.Trim().ToUpperInvariant();
+        var refT = refType.Trim().ToUpperInvariant();
 
-    private sealed class RefCodeRow { public string? PrevCode { get; set; } public string? TxnName { get; set; } }
+        var rows = await (
+            from l in _db.OmTxnLinks
+            join t in _db.OmTxns on l.TxnlPrevTxnCode equals t.TxnCode
+            where l.TxnlTxnCode == txn && t.TxnType == refT
+            orderby l.TxnlPrevTxnCode
+            select new { code = l.TxnlPrevTxnCode, name = t.TxnName })
+            .ToListAsync(ct);
+
+        return Ok(rows.Select(r => new { code = r.code, label = string.IsNullOrWhiteSpace(r.name) ? r.code : r.name }));
+    }
 
     // ── Item search for the invoice item grid. Returns code, name and available
     //    stock (OM_ITEM + OS_LOCN_CURR_STK), scoped to the caller's company and the
@@ -127,32 +138,45 @@ public class InvoiceController : ControllerBase
     public async Task<IActionResult> Items([FromQuery] string? term, [FromQuery] string? locn, CancellationToken ct)
     {
         var comp = _currentUser.CompCode ?? "";
-        var like = "%" + (term ?? "").Trim().ToUpperInvariant() + "%";
-        const string sql = @"SELECT * FROM (
-            SELECT DISTINCT i.ITEM_CODE AS ItemCode, i.ITEM_NAME AS ItemName,
-                   i.ITEM_UOM_CODE AS UomCode, b.IUB_BAR_CODE AS BarCode,
-                   CASE WHEN i.ITEM_CATEGORY = '2' THEN 100
-                        ELSE NVL(s.LCS_STK_QTY_BU,0) + NVL(s.LCS_RCVD_QTY_BU,0)
-                             - NVL(s.LCS_ISSD_QTY_BU,0) - NVL(s.LCS_RESV_QTY_BU,0)
-                   END AS Stock
-            FROM OM_ITEM i
-                 LEFT JOIN OS_LOCN_CURR_STK s ON s.LCS_ITEM_CODE = i.ITEM_CODE
-                 LEFT JOIN (SELECT IUB_ITEM_CODE, MIN(IUB_BAR_CODE) AS IUB_BAR_CODE
-                              FROM OM_ITEM_UOM_BARCODE GROUP BY IUB_ITEM_CODE) b
-                   ON b.IUB_ITEM_CODE = i.ITEM_CODE
-            WHERE i.ITEM_CATEGORY <> '1' AND i.ITEM_FRZ_FLAG = 'N'
-              AND ( i.ITEM_CATEGORY = '2'
-                    OR ( s.LCS_COMP_CODE = :Comp AND s.LCS_LOCN_CODE = :Locn
-                         AND (NVL(s.LCS_STK_QTY_BU,0) + NVL(s.LCS_RCVD_QTY_BU,0)
-                              - NVL(s.LCS_ISSD_QTY_BU,0) - NVL(s.LCS_RESV_QTY_BU,0)) > 0 ) )
-              AND UPPER(i.ITEM_CODE || ' ' || i.ITEM_NAME) LIKE :Term
-            ORDER BY i.ITEM_CODE
-        ) WHERE ROWNUM <= 50";
-        var rows = await _sql.QueryAsync<ItemSearchRow>(sql, new { Comp = comp, Locn = locn ?? "", Term = like }, ct);
-        return Ok(rows.Select(r => new { itemCode = r.ItemCode, itemName = r.ItemName, uomCode = r.UomCode, barCode = r.BarCode, stock = r.Stock }));
-    }
+        var loc = locn ?? "";
+        var t = (term ?? "").Trim().ToUpperInvariant();
 
-    private sealed class ItemSearchRow { public string? ItemCode { get; set; } public string? ItemName { get; set; } public string? UomCode { get; set; } public string? BarCode { get; set; } public decimal? Stock { get; set; } }
+        // Stock rows for THIS company + location only. The view is one row per
+        // company/location/item, so a left join on item yields at most one.
+        var stockAtLoc = _db.OsLocnCurrStks
+            .Where(s => s.LcsCompCode == comp && s.LcsLocnCode == loc);
+
+        var rows = await (
+            from i in _db.OmItems
+            where i.ItemCategory != "1" && i.ItemFrzFlag == "N"
+                  && (i.ItemCode + " " + (i.ItemName ?? "")).ToUpper().Contains(t)
+            join s in stockAtLoc on i.ItemCode equals s.LcsItemCode into ss
+            from s in ss.DefaultIfEmpty()
+            // Service items ('2') always show (stock 100); stocked items only when the
+            // computed available quantity at this location is positive. Keyless entities
+            // can't be compared with != null, so test a column (LcsItemCode) instead —
+            // it is NULL exactly when the left join found no stock row.
+            where i.ItemCategory == "2"
+                  || (s.LcsItemCode != null && s.LcsStkQtyBu + s.LcsRcvdQtyBu - s.LcsIssdQtyBu - s.LcsResvQtyBu > 0)
+            orderby i.ItemCode
+            select new
+            {
+                itemCode = i.ItemCode,
+                itemName = i.ItemName,
+                uomCode = i.ItemUomCode,
+                // MIN barcode per item (was a GROUP BY subquery) as a correlated scalar.
+                barCode = _db.OmItemUomBarcodes
+                    .Where(x => x.IubItemCode == i.ItemCode)
+                    .Min(x => x.IubBarCode),
+                stock = i.ItemCategory == "2"
+                    ? 100m
+                    : (s.LcsItemCode == null ? 0m : s.LcsStkQtyBu + s.LcsRcvdQtyBu - s.LcsIssdQtyBu - s.LcsResvQtyBu),
+            })
+            .Take(50)
+            .ToListAsync(ct);
+
+        return Ok(rows);
+    }
 
     // ── Preview the next document number WITHOUT consuming it. Reads the same
     //    OM_TXN_DOC_RANGE row O_GEN_DOC_NO hands out from, so the new form can show
@@ -166,11 +190,12 @@ public class InvoiceController : ControllerBase
         var comp = _currentUser.CompCode;
         if (string.IsNullOrWhiteSpace(comp)) return Ok(new { no = 0 });
 
-        const string sql = @"SELECT NVL(TXND_CURR_NO, 0) FROM OM_TXN_DOC_RANGE
-                             WHERE TXND_COMP_CODE = :Comp AND TXND_TXN_CODE = :Txn";
-        var rows = await _sql.QueryAsync<decimal?>(sql,
-            new { Comp = comp, Txn = txnCode.Trim().ToUpperInvariant() }, ct);
-        return Ok(new { no = (long)(rows.FirstOrDefault() ?? 0m) });
+        var txn = txnCode.Trim().ToUpperInvariant();
+        var curr = await _db.OmTxnDocRanges
+            .Where(x => x.TxndCompCode == comp && x.TxndTxnCode == txn)
+            .Select(x => (long?)x.TxndCurrNo)
+            .FirstOrDefaultAsync(ct);
+        return Ok(new { no = curr ?? 0 });
     }
 
     // ── List (optionally by txn code, so each sub-menu shows only its own docs) ──
@@ -255,14 +280,22 @@ public class InvoiceController : ControllerBase
         var err = Validate(dto);
         if (err != null) return BadRequest(err);
 
+        // TRG_CHECK_INV_DATE (BEFORE INSERT) as FluentValidation — runs on create only.
+        var dateResult = await _dateValidator.ValidateAsync(dto, ct);
+        if (!dateResult.IsValid)
+            return BadRequest(dateResult.Errors[0].ErrorMessage);
+
         var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
         var comp = _currentUser.CompCode ?? dto.CompCode ?? "";
         var now = DateTime.Now;
         var docDt = dto.Date ?? now;
 
-        // sys_id columns are plain NUMBERs with no sequence here, so allocate MAX+1.
-        // Good enough for now; a real sequence removes the race window.
-        var nextHead = (await _db.OtInvoiceHeads.MaxAsync(x => (long?)x.InvhSysId, ct) ?? 0) + 1;
+        // INVH_SYS_ID: the app-layer port of trigger TRG_INV_HEAD_INCRE, which set
+        // :NEW.INVH_SYS_ID := SEQ_OT_INVOICE_HEAD.NEXTVAL. Using the sequence (rather
+        // than MAX+1) matches the trigger exactly and removes the race window.
+        var nextHead = await _sql.ExecuteScalarAsync<long>(
+            "SELECT SEQ_OT_INVOICE_HEAD.NEXTVAL FROM DUAL", ct: ct);
+        // The line/tax sys_ids still have no sequence, so keep MAX+1 for those.
         var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
         var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
 
@@ -462,8 +495,11 @@ public class InvoiceController : ControllerBase
         {
             var qty = it.Qty ?? 0;
             var rate = it.Rate ?? 0;
+            var discPerc = it.DiscPerc ?? 0;
             var taxPerc = it.TaxPerc ?? 0;
-            var lineVal = qty * rate;                    // no line discount applied yet
+            var gross = qty * rate;
+            var discVal = Math.Round(gross * discPerc / 100m, 3);
+            var lineVal = gross - discVal;               // net of the line discount
             var lineTax = Math.Round(lineVal * taxPerc / 100m, 3);
             net += lineVal;
             taxTotal += lineTax;
@@ -480,8 +516,8 @@ public class InvoiceController : ControllerBase
                 InviQtyBu = qty,                         // TODO: UOM base-unit conversion
                 InviResvUtilQtyBu = 0,
                 InviRate = rate,
-                InviDiscPerc = 0,
-                InviFcDiscVal = 0,
+                InviDiscPerc = discPerc,
+                InviFcDiscVal = discVal,
                 InviFcVal = lineVal,
                 InviFocFlag = it.Foc == true ? "Y" : "N",
                 InviDniQtyBu = 0,
@@ -548,8 +584,6 @@ public class InvoiceController : ControllerBase
             if (string.IsNullOrWhiteSpace(it.ItemCode)) return "Every line needs an item.";
             if (string.IsNullOrWhiteSpace(it.UomCode)) return "Every line needs a UOM.";
             if ((it.Qty ?? 0) <= 0) return "Every line needs a quantity.";
-            if ((it.TaxPerc ?? 0) > 0 && string.IsNullOrWhiteSpace(it.TaxCode))
-                return "A line with a tax % also needs a tax code.";
         }
         return null;
     }
@@ -631,6 +665,7 @@ public class InvoiceItemDto
     public decimal? Qty { get; set; }
     public decimal? QtyLs { get; set; }
     public decimal? Rate { get; set; }
+    public decimal? DiscPerc { get; set; }
     public bool? Foc { get; set; }
     public string? Desc { get; set; }
     public string? TaxCode { get; set; }

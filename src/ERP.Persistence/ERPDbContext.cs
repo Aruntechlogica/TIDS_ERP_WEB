@@ -34,6 +34,20 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<OmCountry> OmCountries => Set<OmCountry>();
     public DbSet<OmCity> OmCities => Set<OmCity>();
     public DbSet<OmArea> OmAreas => Set<OmArea>();
+    // Read-only lookup sets (keyless) — replace the hand-written Dapper SQL.
+    public DbSet<FmCompAcntYear> FmCompAcntYears => Set<FmCompAcntYear>();
+    public DbSet<FmSubCurr> FmSubCurrs => Set<FmSubCurr>();
+    public DbSet<OmTxnDocRange> OmTxnDocRanges => Set<OmTxnDocRange>();
+    public DbSet<OmCompParameter> OmCompParameters => Set<OmCompParameter>();
+    public DbSet<OmTxnHardlink> OmTxnHardlinks => Set<OmTxnHardlink>();
+    public DbSet<OmTxnType> OmTxnTypes => Set<OmTxnType>();
+    public DbSet<OmTxnLink> OmTxnLinks => Set<OmTxnLink>();
+    public DbSet<OmTxn> OmTxns => Set<OmTxn>();
+    public DbSet<FmTransType> FmTransTypes => Set<FmTransType>();
+    public DbSet<FmTransaction> FmTransactions => Set<FmTransaction>();
+    public DbSet<OmItem> OmItems => Set<OmItem>();
+    public DbSet<OmItemUomBarcode> OmItemUomBarcodes => Set<OmItemUomBarcode>();
+    public DbSet<OsLocnCurrStk> OsLocnCurrStks => Set<OsLocnCurrStk>();
     public DbSet<OmExpense> OmExpenses => Set<OmExpense>();
     public DbSet<FmMainAccount> FmMainAccounts => Set<FmMainAccount>();
     public DbSet<FmSubAccount> FmSubAccounts => Set<FmSubAccount>();
@@ -280,6 +294,115 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.AreCrUid).HasColumnName("ARE_CR_UID").HasMaxLength(10);
             entity.Property(e => e.AreUpdUid).HasColumnName("ARE_UPD_UID").HasMaxLength(10);
             entity.Property(e => e.AreUpdDt).HasColumnName("ARE_UPD_DT");
+        });
+
+        // ── Read-only lookup entities (keyless): back the LINQ replacements for the
+        //    former hand-written Dapper queries. HasNoKey => query-only, never tracked. ──
+        builder.Entity<FmCompAcntYear>(entity =>
+        {
+            entity.HasNoKey().ToTable("FM_COMP_ACNT_YEAR");
+            entity.Property(e => e.CayCompCode).HasColumnName("CAY_COMP_CODE");
+            entity.Property(e => e.CayAcntYear).HasColumnName("CAY_ACNT_YEAR");
+            entity.Property(e => e.CayPrevCurrNext).HasColumnName("CAY_PREV_CURR_NEXT");
+        });
+
+        builder.Entity<FmSubCurr>(entity =>
+        {
+            entity.HasNoKey().ToTable("FM_SUB_CURR");
+            entity.Property(e => e.ScurrCurrCode).HasColumnName("SCURR_CURR_CODE");
+            entity.Property(e => e.ScurrSubAcntCode).HasColumnName("SCURR_SUB_ACNT_CODE");
+            entity.Property(e => e.ScurrSysId).HasColumnName("SCURR_SYS_ID");
+            entity.Property(e => e.ScurrFrzFlag).HasColumnName("SCURR_FRZ_FLAG");
+        });
+
+        builder.Entity<OmTxnDocRange>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_TXN_DOC_RANGE");
+            entity.Property(e => e.TxndCompCode).HasColumnName("TXND_COMP_CODE");
+            entity.Property(e => e.TxndTxnCode).HasColumnName("TXND_TXN_CODE");
+            entity.Property(e => e.TxndCurrNo).HasColumnName("TXND_CURR_NO");
+        });
+
+        builder.Entity<OmCompParameter>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_COMP_PARAMETER");
+            entity.Property(e => e.ParaCompCode).HasColumnName("PARA_COMP_CODE");
+            entity.Property(e => e.ParaCode).HasColumnName("PARA_CODE");
+            entity.Property(e => e.ParaValue).HasColumnName("PARA_VALUE");
+        });
+
+        builder.Entity<OmTxnHardlink>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_TXN_HARDLINK");
+            entity.Property(e => e.TxnhTxnCode).HasColumnName("TXNH_TXN_CODE");
+            entity.Property(e => e.TxnhTtCode).HasColumnName("TXNH_TT_CODE");
+        });
+
+        builder.Entity<OmTxnType>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_TXN_TYPE");
+            entity.Property(e => e.TtCode).HasColumnName("TT_CODE");
+            entity.Property(e => e.TtDesc).HasColumnName("TT_DESC");
+        });
+
+        builder.Entity<OmTxnLink>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_TXN_LINK");
+            entity.Property(e => e.TxnlTxnCode).HasColumnName("TXNL_TXN_CODE");
+            entity.Property(e => e.TxnlPrevTxnCode).HasColumnName("TXNL_PREV_TXN_CODE");
+        });
+
+        builder.Entity<OmTxn>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_TXN");
+            entity.Property(e => e.TxnCode).HasColumnName("TXN_CODE");
+            entity.Property(e => e.TxnName).HasColumnName("TXN_NAME");
+            entity.Property(e => e.TxnType).HasColumnName("TXN_TYPE");
+        });
+
+        builder.Entity<FmTransType>(entity =>
+        {
+            entity.HasNoKey().ToTable("FM_TRANS_TYPE");
+            entity.Property(e => e.FttCode).HasColumnName("FTT_CODE");
+            entity.Property(e => e.FttName).HasColumnName("FTT_NAME");
+        });
+
+        builder.Entity<FmTransaction>(entity =>
+        {
+            entity.HasNoKey().ToTable("FM_TRANSACTION");
+            entity.Property(e => e.TranCode).HasColumnName("TRAN_CODE");
+            entity.Property(e => e.TranName).HasColumnName("TRAN_NAME");
+            entity.Property(e => e.TranType).HasColumnName("TRAN_TYPE");
+        });
+
+        builder.Entity<OmItem>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_ITEM");
+            entity.Property(e => e.ItemCode).HasColumnName("ITEM_CODE");
+            entity.Property(e => e.ItemName).HasColumnName("ITEM_NAME");
+            entity.Property(e => e.ItemUomCode).HasColumnName("ITEM_UOM_CODE");
+            entity.Property(e => e.ItemCategory).HasColumnName("ITEM_CATEGORY");
+            entity.Property(e => e.ItemFrzFlag).HasColumnName("ITEM_FRZ_FLAG");
+        });
+
+        builder.Entity<OmItemUomBarcode>(entity =>
+        {
+            entity.HasNoKey().ToTable("OM_ITEM_UOM_BARCODE");
+            entity.Property(e => e.IubItemCode).HasColumnName("IUB_ITEM_CODE");
+            entity.Property(e => e.IubBarCode).HasColumnName("IUB_BAR_CODE");
+        });
+
+        builder.Entity<OsLocnCurrStk>(entity =>
+        {
+            // A VIEW, not a table — ToView keeps EF from ever trying to write it.
+            entity.HasNoKey().ToView("OS_LOCN_CURR_STK");
+            entity.Property(e => e.LcsCompCode).HasColumnName("LCS_COMP_CODE");
+            entity.Property(e => e.LcsLocnCode).HasColumnName("LCS_LOCN_CODE");
+            entity.Property(e => e.LcsItemCode).HasColumnName("LCS_ITEM_CODE");
+            entity.Property(e => e.LcsStkQtyBu).HasColumnName("LCS_STK_QTY_BU");
+            entity.Property(e => e.LcsRcvdQtyBu).HasColumnName("LCS_RCVD_QTY_BU");
+            entity.Property(e => e.LcsIssdQtyBu).HasColumnName("LCS_ISSD_QTY_BU");
+            entity.Property(e => e.LcsResvQtyBu).HasColumnName("LCS_RESV_QTY_BU");
         });
 
         builder.Entity<OmExpense>(entity =>

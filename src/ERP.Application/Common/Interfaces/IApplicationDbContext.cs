@@ -29,6 +29,12 @@ public interface IApplicationDbContext
     DbSet<AdmUserComp> AdmUserComps { get; }
     DbSet<AdmUserCompDivision> AdmUserCompDivisions { get; }
     DbSet<AdmUserLocation> AdmUserLocations { get; }
-    
+    DbSet<FmCompAcntYear> FmCompAcntYears { get; }
+    DbSet<OmTxnType> OmTxnTypes { get; }
+    DbSet<FmTransType> FmTransTypes { get; }
+    DbSet<OmTxn> OmTxns { get; }
+    DbSet<FmTransaction> FmTransactions { get; }
+    DbSet<OmCompParameter> OmCompParameters { get; }
+
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
 }

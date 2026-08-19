@@ -29,7 +29,7 @@ export interface InvListRow {
 export interface InvItem {
   itemCode: string; uomCode: string; qty: number | null;
   qtyLs?: number | null; rate: number | null; foc?: boolean; desc?: string;
-  taxCode?: string; taxPerc?: number | null;
+  discPerc?: number | null; taxCode?: string; taxPerc?: number | null;
 }
 
 // The full invoice header — used both to create/update and to load for edit.

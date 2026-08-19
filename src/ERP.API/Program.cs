@@ -23,6 +23,11 @@ builder.Services.AddPurchaseModule(builder.Configuration);
 //    (Workflows:Provider / Workflows:ConnectionString). ──
 builder.Services.AddErpWorkflows(builder.Configuration);
 
+// FluentValidation port of the OT_INVOICE_HEAD trigger TRG_CHECK_INV_DATE, applied
+// on the invoice create path (InvoiceController.Create).
+builder.Services.AddScoped<FluentValidation.IValidator<ERP.API.Controllers.InvoiceDto>,
+                           ERP.API.Validation.InvoiceDtoValidator>();
+
 // ── "Ask your ERP" — natural language over live data via a local LM Studio model ──
 builder.Services.AddHttpClient("ai");
 builder.Services.AddScoped<ERP.API.Ai.IAiAssistant, ERP.API.Ai.AiAssistant>();

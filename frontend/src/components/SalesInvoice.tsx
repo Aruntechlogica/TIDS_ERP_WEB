@@ -13,11 +13,11 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText, Package, AlertTriangle,
-  Download, Upload, Printer, Search, Calendar,
+  Download, Upload, Printer, Search, Calendar, Keyboard,
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency,
-  fetchNextInvoiceNo, fetchLocations, fetchRefFrom, fetchRefCodes,
+  fetchLocations, fetchRefFrom, fetchRefCodes,
   type InvListRow, type InvItem, type InvHeader,
 } from '../lib/invoices';
 import { listMaster, type MasterRow } from '../lib/master';
@@ -61,7 +61,7 @@ const dateRangeFor = (p: DatePreset, from?: string, to?: string): { from: string
 };
 
 // ── CSV / print helpers for the item grid (no external library) ──
-const CSV_COLS = ['Item', 'Description', 'UOM', 'Qty', 'Rate', 'FOC', 'Tax Code', 'Tax %'] as const;
+const CSV_COLS = ['Item', 'Description', 'UOM', 'Qty', 'Rate', 'FOC', 'Disc %', 'Tax %'] as const;
 const csvCell = (v: unknown) => { const s = asStr(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const htmlEsc = (v: unknown) => asStr(v).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
 // Split one CSV line, honouring quoted fields that may contain commas or "" escapes.
@@ -432,22 +432,15 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
       setRecord({ no, aprStatus, crUid, crDt: asStr(crDt), updUid, updDt: updDt ? asStr(updDt) : null });
       setItems(items.map(i => ({
         itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
-        foc: i.foc, desc: i.desc, taxCode: i.taxCode ?? '', taxPerc: num(i.taxPerc),
+        foc: i.foc, desc: i.desc, discPerc: num(i.discPerc), taxPerc: num(i.taxPerc),
       })));
     }).catch(e => setErr((e as Error).message));
   }, [editId, code]);
 
-  // New invoice: preview the next document number so the Doc No box shows the
-  // number this invoice will get, instead of 0. Read-only — it is only truly
-  // reserved on save, where the server allocates it inside the transaction.
-  useEffect(() => {
-    if (editId != null || !code) return;
-    let live = true;
-    fetchNextInvoiceNo(code)
-      .then(r => { if (live && r.no) setRecord(p => (p.no ? p : { ...p, no: r.no })); })
-      .catch(() => { /* leave it at 0 — preview is best-effort */ });
-    return () => { live = false; };
-  }, [editId, code]);
+  // NOTE: no document-number preview. With many users creating invoices at once,
+  // a previewed number is unreliable — whoever saves first takes it. The number is
+  // only ever allocated server-side inside the save transaction, so we show it ONLY
+  // after a successful save (the "{title}-{no}" chip at the top and the Doc No box).
 
   const set = (patch: Partial<InvHeader>) => {
     setH(p => ({ ...p, ...patch }));
@@ -496,8 +489,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // LC = base (AED) via the exchange rate.
   const rate = num(h.exgeRate) || 1;
   const gross = items.reduce((s, it) => s + num(it.qty) * num(it.rate), 0);
-  const disc = 0;
-  const tax = items.reduce((s, it) => s + (num(it.qty) * num(it.rate)) * num(it.taxPerc) / 100, 0);
+  const disc = items.reduce((s, it) => s + num(it.qty) * num(it.rate) * num(it.discPerc) / 100, 0);
+  // Tax applies to the discounted line net.
+  const tax = items.reduce((s, it) => { const g = num(it.qty) * num(it.rate); return s + (g - g * num(it.discPerc) / 100) * num(it.taxPerc) / 100; }, 0);
   const net = gross - disc + tax;
 
   // Required header fields and the tab each lives on.
@@ -593,7 +587,16 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
         <div className="flex items-center justify-between gap-3 px-6 py-2 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <button onClick={onBack} className="h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-[#2a54c0]"><ChevronLeft size={16} /></button>
-            <h1 className="text-sm font-semibold text-slate-800">{editId != null ? `Edit ${title}` : `Add New ${title} Details`}</h1>
+            {savedId != null && record.no != null && record.no > 0 ? (
+              <>
+                <h1 className="text-sm font-semibold text-slate-800">{editId != null ? 'Edit' : 'New'}</h1>
+                <span className="ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-white uppercase tracking-wide" style={{ background: GRADIENT }}>
+                  {title}-{record.no}
+                </span>
+              </>
+            ) : (
+              <h1 className="text-sm font-semibold text-slate-800">{editId != null ? `Edit ${title}` : `Add New ${title} Details`}</h1>
+            )}
           </div>
           <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5">
             <span className="text-[11px] text-slate-400 uppercase tracking-wide">Net Amount</span>
@@ -624,7 +627,6 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
               {tab === 'Invoice Info' && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div><label className={label}>Code</label><input className={ro} value={code} readOnly /></div>
-                  <div><label className={label}>Doc No</label><input className={ro} value={record.no ?? 0} readOnly /></div>
                   <div><label className={label}>Date</label><input type="date" className={field} value={asStr(h.date)} onChange={e => set({ date: e.target.value })} /></div>
                   <div><label className={label}>Ref From</label><SearchableSelect value={asStr(h.refFrom)} onChange={v => set({ refFrom: v })} options={refFromOpts.length ? refFromOpts : REF_FROM_OPTS} placeholder="Enter Reference From" /></div>
                   <div><label className={label}>Ref Code</label><SearchableSelect value={asStr(h.refTxnCode)} onChange={v => set({ refTxnCode: v })} options={refCodeOpts} placeholder="Select…" /></div>
@@ -766,14 +768,19 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 function ItemsModal({ title, initial, locn, onClose, onSave }:
   { title: string; initial: InvItem[]; locn: string; onClose: () => void; onSave: (lines: InvItem[]) => Promise<void> }) {
   // Start with one blank line so the grid opens ready to type, rather than empty.
-  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', taxCode: '', taxPerc: 0 });
+  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxPerc: 0 });
   const [items, setItems] = useState<InvItem[]>(initial.length ? initial : [emptyLine()]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [showKeys, setShowKeys] = useState(false);
 
-  const lineNet = (it: InvItem) => num(it.qty) * num(it.rate);
+  // Gross (qty × rate) → discount → net → tax. Discount applies before tax.
+  const lineGross = (it: InvItem) => num(it.qty) * num(it.rate);
+  const lineDisc = (it: InvItem) => lineGross(it) * num(it.discPerc) / 100;
+  const lineNet = (it: InvItem) => lineGross(it) - lineDisc(it);
   const lineTax = (it: InvItem) => lineNet(it) * num(it.taxPerc) / 100;
   const totals = useMemo(() => ({
+    disc: items.reduce((s, it) => s + lineDisc(it), 0),
     net: items.reduce((s, it) => s + lineNet(it), 0),
     tax: items.reduce((s, it) => s + lineTax(it), 0),
   }), [items]);
@@ -784,12 +791,53 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
 
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Enter moves through the line's fields like Tab; Enter on the last field of the
+  // last row adds a new line and lands on its first field. The computed cells
+  // (Disc Val / Tax Val / Value) have no inputs, so focus skips them naturally.
+  const gridRef = useRef<HTMLTableElement>(null);
+  const focusNewRow = useRef(false);
+  useEffect(() => {
+    if (!focusNewRow.current) return;
+    focusNewRow.current = false;
+    gridRef.current?.querySelector<HTMLElement>('tbody tr:last-child input')?.focus();
+  }, [items.length]);
+
+  // Index of the tbody row that contains the given element.
+  const rowIndexOf = (el: HTMLElement) => {
+    const tr = el.closest('tr');
+    const rows = Array.from(gridRef.current?.querySelectorAll('tbody tr') ?? []);
+    return tr ? rows.indexOf(tr) : -1;
+  };
+
+  const onGridKey = (e: React.KeyboardEvent) => {
+    // Alt shortcuts are handled by a window-level listener (see below) so they work
+    // from any cell/button and are keyboard-layout independent (e.code, not e.key).
+    // Let ItemPicker's own Enter (pick the highlighted item) win first — it calls
+    // preventDefault, so on that keystroke we don't also advance.
+    if (e.key !== 'Enter' || e.defaultPrevented) return;
+    const el = e.target as HTMLElement;
+    if (!(el instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    const inputs = Array.from(gridRef.current?.querySelectorAll<HTMLInputElement>('tbody input') ?? []);
+    const idx = inputs.indexOf(el);
+    if (idx === -1) return;
+    if (idx < inputs.length - 1) {
+      const next = inputs[idx + 1];
+      next.focus();
+      if (next.type === 'text' || next.type === 'number') next.select();
+    } else {
+      // Last field of the last row → spawn a new line and focus it.
+      focusNewRow.current = true;
+      addLine();
+    }
+  };
+
   // Export the current lines as CSV (opens in Excel). Client-side, nothing leaves the browser.
   const exportCsv = () => {
     const rows = [CSV_COLS.join(',')];
     items.forEach(it => rows.push([
       it.itemCode, it.desc ?? '', it.uomCode, it.qty, it.rate,
-      it.foc ? 'Y' : 'N', it.taxCode ?? '', it.taxPerc ?? 0,
+      it.foc ? 'Y' : 'N', it.discPerc ?? 0, it.taxPerc ?? 0,
     ].map(csvCell).join(',')));
     const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -801,7 +849,7 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
 
   // Blank template (header row + one example line) so users fill it in and import back.
   const downloadTemplate = () => {
-    const example = ['ITEM001', 'Example description', 'PCS', 1, 0, 'N', '', 0];
+    const example = ['ITEM001', 'Example description', 'PCS', 1, 0, 'N', 0, 0];
     const blob = new Blob(['﻿' + [CSV_COLS.join(','), example.map(csvCell).join(',')].join('\r\n')],
       { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -825,7 +873,7 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
         parsed.push({
           itemCode: c[0].trim(), desc: c[1] ?? '', uomCode: (c[2] ?? '').trim(),
           qty: num(c[3]) || 1, rate: num(c[4]), foc: /^\s*y/i.test(c[5] ?? ''),
-          taxCode: (c[6] ?? '').trim(), taxPerc: num(c[7]),
+          discPerc: num(c[6]), taxPerc: num(c[7]),
         });
       }
       if (!parsed.length) return setErr('No item rows found in the file.');
@@ -843,7 +891,8 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
       <td>${i + 1}</td><td>${htmlEsc(it.itemCode)}</td><td>${htmlEsc(it.desc)}</td>
       <td>${htmlEsc(it.uomCode)}</td><td class="r">${htmlEsc(it.qty)}</td>
       <td class="r">${money(num(it.rate))}</td><td class="c">${it.foc ? 'Y' : ''}</td>
-      <td>${htmlEsc(it.taxCode)}</td><td class="r">${htmlEsc(it.taxPerc)}</td>
+      <td class="r">${htmlEsc(it.discPerc)}</td><td class="r">${money(lineDisc(it))}</td>
+      <td class="r">${htmlEsc(it.taxPerc)}</td><td class="r">${money(lineTax(it))}</td>
       <td class="r">${money(lineNet(it))}</td></tr>`).join('');
     w.document.write(`<!doctype html><html><head><title>${htmlEsc(title)} — Items</title>
       <style>body{font:13px system-ui,Arial;margin:24px;color:#0f172a}
@@ -854,11 +903,12 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
       tfoot td{font-weight:600}</style></head><body>
       <h2>${htmlEsc(title)} — Items</h2>
       <table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>UOM</th>
-      <th>Qty</th><th>Rate</th><th>FOC</th><th>Tax</th><th>Tax %</th><th>Value</th></tr></thead>
+      <th>Qty</th><th>Rate</th><th>FOC</th><th>Disc %</th><th>Disc Val</th><th>Tax %</th><th>Tax Val</th><th>Value</th></tr></thead>
       <tbody>${body}</tbody>
-      <tfoot><tr><td colspan="9" class="r">Net</td><td class="r">${money(totals.net)}</td></tr>
-      <tr><td colspan="9" class="r">Tax</td><td class="r">${money(totals.tax)}</td></tr>
-      <tr><td colspan="9" class="r">Total</td><td class="r">${money(totals.net + totals.tax)}</td></tr></tfoot>
+      <tfoot><tr><td colspan="11" class="r">Disc</td><td class="r">${money(totals.disc)}</td></tr>
+      <tr><td colspan="11" class="r">Net</td><td class="r">${money(totals.net)}</td></tr>
+      <tr><td colspan="11" class="r">Tax</td><td class="r">${money(totals.tax)}</td></tr>
+      <tr><td colspan="11" class="r">Total</td><td class="r">${money(totals.net + totals.tax)}</td></tr></tfoot>
       </table></body></html>`);
     w.document.close(); w.focus(); w.print();
   };
@@ -867,10 +917,41 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
     setErr('');
     if (items.length === 0) return setErr('Add at least one item.');
     if (items.some(it => !it.itemCode.trim() || !it.uomCode.trim() || num(it.qty) <= 0)) return setErr('Every line needs an item, UOM and quantity.');
-    if (items.some(it => num(it.taxPerc) > 0 && !(it.taxCode ?? '').trim())) return setErr('A line with a tax % also needs a tax code.');
     setSaving(true);
     try { await onSave(items); } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
+
+  // Global shortcut listener for the modal. Uses e.code (physical key) so it is
+  // keyboard-layout independent, and lives on window so it fires from any cell or
+  // button — not only when focus is inside the grid. Re-created on each items
+  // change so the handlers always see the current lines.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Ctrl/Cmd + S → save (guard the browser's own Save dialog).
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); if (!saving) save(); return; }
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      switch (e.code) {
+        case 'KeyN': e.preventDefault(); focusNewRow.current = true; addLine(); break;
+        case 'KeyS': e.preventDefault(); if (!saving) save(); break;
+        case 'KeyP': e.preventDefault(); if (items.length) printGrid(); break;
+        case 'KeyE': e.preventDefault(); if (items.length) exportCsv(); break;
+        case 'KeyD': {           // duplicate the current line
+          e.preventDefault();
+          const i = rowIndexOf(document.activeElement as HTMLElement);
+          if (i >= 0) setItems(p => [...p.slice(0, i + 1), { ...p[i] }, ...p.slice(i + 1)]);
+          break;
+        }
+        case 'Delete': {         // delete the current line
+          e.preventDefault();
+          const i = rowIndexOf(document.activeElement as HTMLElement);
+          if (i >= 0) delLine(i);
+          break;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [items, saving]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const cell = 'w-full px-2 py-1.5 text-sm rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7]';
 
@@ -892,21 +973,61 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
           <button onClick={printGrid} disabled={!items.length} title="Print items" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:shadow-sm disabled:opacity-40"><Printer size={15} /></button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ''; }} />
+
+          {/* Keyboard shortcuts help */}
+          <div className="relative">
+            <button onClick={() => setShowKeys(v => !v)} title="Keyboard shortcuts"
+              className={`h-8 w-8 flex items-center justify-center rounded-full border bg-white hover:shadow-sm ${showKeys ? 'border-[#6a96f7] text-[#2a54c0]' : 'border-slate-200 text-slate-500 hover:border-slate-300'}`}>
+              <Keyboard size={15} />
+            </button>
+            {showKeys && (
+              <>
+                <div className="fixed inset-0 z-[120]" onClick={() => setShowKeys(false)} />
+                <div className="absolute left-0 top-10 z-[130] w-72 rounded-xl border border-slate-200 bg-white shadow-xl p-3 text-sm">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold text-slate-700 flex items-center gap-1.5"><Keyboard size={14} /> Shortcuts</span>
+                    <button onClick={() => setShowKeys(false)} className="text-slate-400 hover:text-slate-600"><X size={14} /></button>
+                  </div>
+                  <ul className="space-y-1.5 text-slate-600">
+                    {[
+                      ['Enter', 'Move to the next field'],
+                      ['Enter (last cell)', 'Add a new item line'],
+                      ['Alt + N', 'Add a new item line'],
+                      ['Alt + D', 'Duplicate the current line'],
+                      ['Alt + Delete', 'Delete the current line'],
+                      ['Ctrl + S / Alt + S', 'Save items'],
+                      ['Alt + P', 'Print items'],
+                      ['Alt + E', 'Export to Excel (CSV)'],
+                      ['↑ / ↓', 'Move in the item search'],
+                      ['Esc', 'Close the item search'],
+                    ].map(([k, d]) => (
+                      <li key={k} className="flex items-center justify-between gap-3">
+                        <span className="text-slate-500">{d}</span>
+                        <kbd className="shrink-0 px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-mono text-slate-700">{k}</kbd>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </>
+            )}
+          </div>
+
           <span className="ml-1 text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto">
-          <table className="w-full text-sm">
+          <table ref={gridRef} onKeyDown={onGridKey} className="w-full text-sm">
             <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
               <tr>
                 <th className="px-2 py-2 text-left w-10">#</th>
-                <th className="px-2 py-2 text-left">Item *</th>
-                <th className="px-2 py-2 text-left">Description</th>
+                <th className="px-2 py-2 text-left w-32">Item *</th>
+                <th className="px-2 py-2 text-left min-w-[16rem]">Description</th>
                 <th className="px-2 py-2 text-left w-20">UOM *</th>
                 <th className="px-2 py-2 text-right w-24">Qty *</th>
                 <th className="px-2 py-2 text-right w-28">Rate</th>
                 <th className="px-2 py-2 text-center w-12">FOC</th>
-                <th className="px-2 py-2 text-left w-20">Tax</th>
+                <th className="px-2 py-2 text-right w-16">Disc %</th>
+                <th className="px-2 py-2 text-right w-24">Disc Val</th>
                 <th className="px-2 py-2 text-right w-16">Tax %</th>
                 <th className="px-2 py-2 text-right w-24">Tax Val</th>
                 <th className="px-2 py-2 text-right w-28">Value</th>
@@ -915,7 +1036,7 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.length === 0 ? (
-                <tr><td colSpan={12} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
+                <tr><td colSpan={13} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
               ) : items.map((it, i) => (
                 <tr key={i}>
                   <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
@@ -925,7 +1046,8 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLine(i, { qty: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLine(i, { rate: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
-                  <td className="px-2 py-1.5"><input className={cell} value={it.taxCode ?? ''} maxLength={5} onChange={e => setLine(i, { taxCode: e.target.value.toUpperCase() })} placeholder="Code" /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLine(i, { discPerc: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.taxPerc)} onChange={e => setLine(i, { taxPerc: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineTax(it))}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
@@ -938,6 +1060,7 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
 
         <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/60">
           <div className="flex items-center gap-6 text-sm">
+            <span className="text-slate-500">Disc <b className="tabular-nums text-slate-800">{money(totals.disc)}</b></span>
             <span className="text-slate-500">Net <b className="tabular-nums text-slate-800">{money(totals.net)}</b></span>
             <span className="text-slate-500">Tax <b className="tabular-nums text-slate-800">{money(totals.tax)}</b></span>
             <span className="text-slate-500">Total <b className="tabular-nums text-slate-900">{money(totals.net + totals.tax)}</b></span>

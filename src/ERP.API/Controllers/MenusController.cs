@@ -23,13 +23,11 @@ public class MenusController : ControllerBase
 {
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserService _currentUser;
-    private readonly ISqlQuery _sql;
 
-    public MenusController(IApplicationDbContext context, ICurrentUserService currentUser, ISqlQuery sql)
+    public MenusController(IApplicationDbContext context, ICurrentUserService currentUser)
     {
         _context = context;
         _currentUser = currentUser;
-        _sql = sql;
     }
 
     // ── Full menu catalogue as a flat list (main + sub, with level) ─────
@@ -277,10 +275,12 @@ public class MenusController : ControllerBase
         var m = NormalizeModule(module);
         if (m == null) return BadRequest("Module must be 'F' (Finance) or 'O' (Operation).");
 
-        var sql = m == "O"
-            ? "SELECT TT_CODE AS Code, TT_DESC AS Name FROM OM_TXN_TYPE ORDER BY TT_DESC"
-            : "SELECT FTT_CODE AS Code, FTT_NAME AS Name FROM FM_TRANS_TYPE ORDER BY FTT_NAME";
-        return Ok(await _sql.QueryAsync<TxnLookupDto>(sql));
+        var rows = m == "O"
+            ? await _context.OmTxnTypes.OrderBy(t => t.TtDesc)
+                .Select(t => new TxnLookupDto { Code = t.TtCode, Name = t.TtDesc }).ToListAsync()
+            : await _context.FmTransTypes.OrderBy(t => t.FttName)
+                .Select(t => new TxnLookupDto { Code = t.FttCode, Name = t.FttName }).ToListAsync();
+        return Ok(rows);
     }
 
     [HttpGet("txn-codes/{module}/{txnType}")]
@@ -289,18 +289,25 @@ public class MenusController : ControllerBase
         var m = NormalizeModule(module);
         if (m == null) return BadRequest("Module must be 'F' (Finance) or 'O' (Operation).");
 
-        var sql = m == "O"
-            ? "SELECT TXN_CODE AS Code, TXN_NAME AS Name FROM OM_TXN WHERE TXN_TYPE = :TxnType ORDER BY TXN_NAME"
-            // Finance codes exclude anything that already exists as an Operation
-            // txn — those belong to the Operation module and would be duplicates.
-            // The IS NOT NULL guard matters: OM_TXN.TXN_CODE is nullable, and a
-            // single NULL in a NOT IN subquery makes the whole predicate return
-            // no rows at all.
-            : @"SELECT TRAN_CODE AS Code, TRAN_NAME AS Name FROM FM_TRANSACTION
-                WHERE TRAN_TYPE = :TxnType
-                  AND TRAN_CODE NOT IN (SELECT TXN_CODE FROM OM_TXN WHERE TXN_CODE IS NOT NULL)
-                ORDER BY TRAN_NAME";
-        return Ok(await _sql.QueryAsync<TxnLookupDto>(sql, new { TxnType = txnType }));
+        List<TxnLookupDto> rows;
+        if (m == "O")
+        {
+            rows = await _context.OmTxns.Where(t => t.TxnType == txnType).OrderBy(t => t.TxnName)
+                .Select(t => new TxnLookupDto { Code = t.TxnCode, Name = t.TxnName }).ToListAsync();
+        }
+        else
+        {
+            // Finance codes exclude anything that already exists as an Operation txn
+            // (those belong to the Operation module and would be duplicates). Only
+            // non-null OM_TXN codes count — matching the SQL's IS NOT NULL guard.
+            var opCodes = await _context.OmTxns.Where(t => t.TxnCode != null)
+                .Select(t => t.TxnCode).ToListAsync();
+            rows = await _context.FmTransactions
+                .Where(t => t.TranType == txnType && !opCodes.Contains(t.TranCode))
+                .OrderBy(t => t.TranName)
+                .Select(t => new TxnLookupDto { Code = t.TranCode, Name = t.TranName }).ToListAsync();
+        }
+        return Ok(rows);
     }
 
     private static string? NormalizeModule(string? module) =>
@@ -611,8 +618,8 @@ public class MenuEntryDto
 /// <summary>A transaction type or code option for the Menu Entry dropdowns.</summary>
 public class TxnLookupDto
 {
-    public string Code { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
+    public string? Code { get; set; }
+    public string? Name { get; set; }
 }
 
 public class CreateMenuRequest
