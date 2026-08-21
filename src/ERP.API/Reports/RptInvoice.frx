@@ -1,0 +1,511 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Report ScriptLanguage="CSharp" ReportInfo.Created="05/12/2022 15:01:13" ReportInfo.Modified="04/27/2026 14:54:54" ReportInfo.CreatorVersion="2023.2.20.0">
+  <ScriptText>using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Data;
+using FastReport;
+using FastReport.Data;
+using FastReport.Dialog;
+using FastReport.Barcode;
+using FastReport.Table;
+using FastReport.Utils;
+
+namespace FastReport
+{
+  public class ReportScript
+  {
+
+    private string NumberToWords(long number)
+    {
+      if (number == 0) return &quot;ZERO&quot;;
+
+      string words = &quot;&quot;;
+
+      if (number / 1000000000000 &gt; 0)
+      {
+        words += NumberToWords(number / 1000000000000) + &quot; TRILLION &quot;;
+        number %= 1000000000000;
+      }
+
+      if (number / 1000000000 &gt; 0)
+      {
+        words += NumberToWords(number / 1000000000) + &quot; BILLION &quot;;
+        number %= 1000000000;
+      }
+
+      if (number / 1000000 &gt; 0)
+      {
+        words += NumberToWords(number / 1000000) + &quot; MILLION &quot;;
+        number %= 1000000;
+      }
+
+      if (number / 1000 &gt; 0)
+      {
+        words += NumberToWords(number / 1000) + &quot; THOUSAND &quot;;
+        number %= 1000;
+      }
+
+      if (number / 100 &gt; 0)
+      {
+        words += NumberToWords(number / 100) + &quot; HUNDRED &quot;;
+        number %= 100;
+      }
+
+      if (number &gt; 0)
+      {
+        string[] ones = {
+          &quot;&quot;, &quot;ONE&quot;, &quot;TWO&quot;, &quot;THREE&quot;, &quot;FOUR&quot;, &quot;FIVE&quot;, &quot;SIX&quot;, &quot;SEVEN&quot;,
+          &quot;EIGHT&quot;, &quot;NINE&quot;, &quot;TEN&quot;, &quot;ELEVEN&quot;, &quot;TWELVE&quot;, &quot;THIRTEEN&quot;,
+          &quot;FOURTEEN&quot;, &quot;FIFTEEN&quot;, &quot;SIXTEEN&quot;, &quot;SEVENTEEN&quot;,
+          &quot;EIGHTEEN&quot;, &quot;NINETEEN&quot;
+          };
+
+        string[] tens = {
+          &quot;&quot;, &quot;&quot;, &quot;TWENTY&quot;, &quot;THIRTY&quot;, &quot;FORTY&quot;,
+          &quot;FIFTY&quot;, &quot;SIXTY&quot;, &quot;SEVENTY&quot;, &quot;EIGHTY&quot;, &quot;NINETY&quot;
+          };
+
+        if (number &lt; 20)
+          words += ones[number];
+        else
+        {
+          words += tens[number / 10];
+          if (number % 10 &gt; 0)
+            words += &quot;-&quot; + ones[number % 10];
+        }
+      }
+
+      return words.Trim();
+    }
+
+
+
+    public string GetAmountInWords(decimal amount, string currName, string unitName, int decimals)
+    {
+      long main = (long)Math.Floor(amount);
+
+      decimal decimalPart = amount - main;
+
+      int fraction = (int)Math.Round(decimalPart * (decimal)Math.Pow(10, decimals));
+
+      if (fraction == (int)Math.Pow(10, decimals))
+      {
+        main++;
+        fraction = 0;
+      }
+
+      string displayCurr = currName;
+
+      if (main == 1 &amp;&amp; currName.EndsWith(&quot;S&quot;, StringComparison.OrdinalIgnoreCase))
+        displayCurr = currName.Substring(0, currName.Length - 1);
+
+      string displayUnit = unitName;
+
+      if (fraction == 1)
+      {
+        if (unitName.Equals(&quot;PENCE&quot;, StringComparison.OrdinalIgnoreCase))
+          displayUnit = &quot;PENNY&quot;;
+        else if (unitName.Equals(&quot;PAISE&quot;, StringComparison.OrdinalIgnoreCase))
+          displayUnit = &quot;PAISA&quot;;
+        else if (unitName.EndsWith(&quot;S&quot;, StringComparison.OrdinalIgnoreCase))
+          displayUnit = unitName.Substring(0, unitName.Length - 1);
+      }
+
+      string result = NumberToWords(main) + &quot; &quot; + displayCurr;
+
+      if (fraction &gt; 0)
+        result += &quot; AND &quot; + NumberToWords(fraction) + &quot; &quot; + displayUnit;
+
+      return result.Trim() + &quot; ONLY&quot;;
+    }
+
+
+    private void Text72_BeforePrint(object sender, EventArgs e)
+    {
+      decimal amt = Report.GetTotalValue(&quot;Amt_Tot&quot;);
+
+      string currName = (string)Report.GetColumnValue(&quot;Currency.CURR_NAME&quot;);
+      string unitName = (string)Report.GetColumnValue(&quot;Currency.CURR_UNIT_NAME&quot;);
+      int decimals = Convert.ToInt32(Report.GetColumnValue(&quot;Currency.CURR_DECIMAL&quot;));
+
+      Text72.Text = GetAmountInWords(amt, currName, unitName, decimals);
+    }
+
+
+    private void Picture1_BeforePrint(object sender, EventArgs e)
+    {
+      string CompCode = (string)Report.GetColumnValue(&quot;Invoice.INVH_COMP_CODE&quot;);
+
+      string url = &quot;https://demo.enhanceerp.com/Reports/Images/&quot; + CompCode + &quot;/Logo.png&quot;;
+      Picture1.ImageLocation = url;
+    }
+
+    private string FormatDecimal(object valueObj)
+    {
+      int decimals = Convert.ToInt32(Report.GetColumnValue(&quot;Currency.CURR_DECIMAL&quot;));
+      decimal value = Convert.ToDecimal(valueObj);
+      return value.ToString(&quot;N&quot; + decimals);
+    }
+
+    private void Text3_BeforePrint(object sender, EventArgs e)
+    {
+      string vat = Convert.ToString(Report.GetColumnValue(&quot;Invoice.COMP_VAT_NO&quot;));
+
+      if (string.IsNullOrEmpty(vat))
+      {
+        Text3.Text = &quot;INVOICE&quot;;
+      }
+      else
+      {
+        Text3.Text = &quot;TAX INVOICE&quot;;
+      }
+    }
+
+    private void Text36_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Double)Report.GetColumnValue(&quot;Invoice.INVI_RATE&quot;)));
+      
+    }
+
+    private void Text37_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Decimal)Report.GetColumnValue(&quot;Invoice.INVI_FC_DISC_VAL&quot;)));
+    }
+    
+    private void Text41_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Double)Report.GetColumnValue(&quot;Invoice.ITEMTOTAL&quot;)));
+    }
+
+    
+
+    private void Text39_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Decimal)Report.GetColumnValue(&quot;Invoice.TAXPER&quot;)));
+    }
+
+    private void Text40_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Decimal)Report.GetColumnValue(&quot;Invoice.TAXAMT&quot;)));
+    }
+    
+    
+
+    private void Text38_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Decimal)Report.GetColumnValue(&quot;Invoice.TOTAL&quot;)));
+    }
+
+    private void Text62_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Disc_Tot&quot;));
+    }
+    
+    private void Text63_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Total&quot;));
+    }
+
+    private void Text64_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Tax_Tot&quot;));
+    }
+
+    private void Text65_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Amt_Tot&quot;));
+    }
+
+    private void Text55_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Total&quot;));
+    }
+
+    private void Text66_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Disc_Tot&quot;));
+    }
+
+    private void Text67_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Tax_Tot&quot;));
+    }
+
+    private void Text68_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(((Decimal)Report.GetColumnValue(&quot;Invoice.INVH_FC_DISC_VAL&quot;)));
+    }
+
+    private void Text56_BeforePrint(object sender, EventArgs e)
+    {
+      TextObject txt = sender as TextObject;
+      txt.Text = FormatDecimal(Report.GetTotalValue(&quot;Amt_Tot&quot;));
+    }
+  }
+}</ScriptText>
+  <Dictionary>
+    <TableDataSource Name="Invoice" ReferenceName="Invoice" Enabled="true">
+        <Column Name="INVH_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVH_COMP_CODE" DataType="System.String"/>
+        <Column Name="INVH_DIVN_CODE" DataType="System.String"/>
+        <Column Name="INVH_TXN_CODE" DataType="System.String"/>
+        <Column Name="INVH_NO" DataType="System.Int64"/>
+        <Column Name="INVH_DT" DataType="System.DateTime"/>
+        <Column Name="INVH_ACNT_YEAR_MTH" DataType="System.DateTime"/>
+        <Column Name="INVH_REF_FROM" DataType="System.String"/>
+        <Column Name="INVH_REF_TXN_CODE" DataType="System.String"/>
+        <Column Name="INVH_REF_NO" DataType="System.Int32"/>
+        <Column Name="INVH_REF_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVH_LOCN_CODE" DataType="System.String"/>
+        <Column Name="INVH_DEL_LOCN_CODE" DataType="System.String"/>
+        <Column Name="INVH_SM_CODE" DataType="System.String"/>
+        <Column Name="INVH_CUST_CODE" DataType="System.String"/>
+        <Column Name="INVH_TYPE" DataType="System.String"/>
+        <Column Name="INVH_TERM_CODE" DataType="System.String"/>
+        <Column Name="INVH_CURR_CODE" DataType="System.String"/>
+        <Column Name="INVH_EXGE_RATE" DataType="System.Double"/>
+        <Column Name="INVH_DISC_PERC" DataType="System.Single"/>
+        <Column Name="INVH_FC_DISC_VAL" DataType="System.Decimal"/>
+        <Column Name="INVH_RES_AT" DataType="System.String"/>
+        <Column Name="INVH_DEL_DT" DataType="System.DateTime"/>
+        <Column Name="INVH_LPO_NO" DataType="System.String"/>
+        <Column Name="INVH_CUST_NAME" DataType="System.String"/>
+        <Column Name="INVH_CUST_ADD_1" DataType="System.String"/>
+        <Column Name="INVH_CUST_ADD_2" DataType="System.String"/>
+        <Column Name="INVH_CUST_ADD_3" DataType="System.String"/>
+        <Column Name="INVH_DEL_ADD_1" DataType="System.String"/>
+        <Column Name="INVH_DEL_ADD_2" DataType="System.String"/>
+        <Column Name="INVH_DEL_ADD_3" DataType="System.String"/>
+        <Column Name="INVH_REMARK" DataType="System.String"/>
+        <Column Name="INVI_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVI_INVH_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVI_INVR_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVI_SOI_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVI_DNI_SYS_ID" DataType="System.Int64"/>
+        <Column Name="INVI_ITEM_CODE" DataType="System.String"/>
+        <Column Name="INVI_UOM_CODE" DataType="System.String"/>
+        <Column Name="INVI_QTY" DataType="System.Int32"/>
+        <Column Name="INVI_QTY_LS" DataType="System.Int32"/>
+        <Column Name="INVI_QTY_BU" DataType="System.Decimal"/>
+        <Column Name="INVI_RESV_UTIL_QTY_BU" DataType="System.Decimal"/>
+        <Column Name="INVI_RATE" DataType="System.Double"/>
+        <Column Name="INVI_DISC_PERC" DataType="System.Single"/>
+        <Column Name="INVI_FC_DISC_VAL" DataType="System.Decimal"/>
+        <Column Name="ITEMTOTAL" DataType="System.Double"/>
+        <Column Name="INVI_FOC_FLAG" DataType="System.String"/>
+        <Column Name="INVI_DNI_QTY_BU" DataType="System.Decimal"/>
+        <Column Name="INVI_CSRI_QTY_BU" DataType="System.Decimal"/>
+        <Column Name="INVI_UPD_STK_FLAG" DataType="System.String"/>
+        <Column Name="INVI_ITEM_DESC_1" DataType="System.String"/>
+        <Column Name="INVI_ITEM_DESC_2" DataType="System.String"/>
+        <Column Name="INVI_ITEM_DESC_3" DataType="System.String"/>
+        <Column Name="INVI_RES_CODE" DataType="System.String"/>
+        <Column Name="INVI_PREF_EXP_DT" DataType="System.DateTime"/>
+        <Column Name="INVI_CR_DT" DataType="System.DateTime"/>
+        <Column Name="INVI_CR_UID" DataType="System.String"/>
+        <Column Name="INVI_UPD_DT" DataType="System.DateTime"/>
+        <Column Name="INVI_UPD_UID" DataType="System.String"/>
+        <Column Name="INVI_FC_VAL_AFTR_H_DISC" DataType="System.Decimal"/>
+        <Column Name="INVI_FOC_VAL" DataType="System.Decimal"/>
+        <Column Name="INVI_FOC_RATE" DataType="System.Decimal"/>
+        <Column Name="INVI_PROF_PERC" DataType="System.Single"/>
+        <Column Name="TAXPER" DataType="System.Decimal"/>
+        <Column Name="TAXAMT" DataType="System.Decimal"/>
+        <Column Name="TOTAL" DataType="System.Decimal"/>
+        <Column Name="COMP_CODE" DataType="System.String"/>
+        <Column Name="COMP_NAME" DataType="System.String"/>
+        <Column Name="COMP_SHORT_NAME" DataType="System.String"/>
+        <Column Name="COMP_HEADER" DataType="System.String"/>
+        <Column Name="COMP_ADD_1" DataType="System.String"/>
+        <Column Name="COMP_ADD_2" DataType="System.String"/>
+        <Column Name="COMP_ADD_3" DataType="System.String"/>
+        <Column Name="COMP_VAT_NO" DataType="System.String"/>
+        <Column Name="CUST_NAME" DataType="System.String"/>
+        <Column Name="CUST_INV_ADD_2" DataType="System.String"/>
+        <Column Name="CUST_INV_ADD_3" DataType="System.String"/>
+        <Column Name="CUST_DEL_ADD_1" DataType="System.String"/>
+        <Column Name="CUST_DEL_ADD_2" DataType="System.String"/>
+        <Column Name="CUST_DEL_ADD_3" DataType="System.String"/>
+        <Column Name="CUST_CONTACT" DataType="System.String"/>
+        <Column Name="CUST_PHONE" DataType="System.String"/>
+        <Column Name="CUST_DEL_CIT_CODE" DataType="System.String"/>
+        <Column Name="CUST_CITY" DataType="System.String"/>
+        <Column Name="CUST_DEL_ARE_CODE" DataType="System.String"/>
+        <Column Name="CUST_AREA" DataType="System.String"/>
+        <Column Name="CUST_VAT_NO" DataType="System.String"/>
+        <Column Name="PAY_TERM" DataType="System.String"/>
+        <Column Name="SM_DET" DataType="System.String"/>
+        <Column Name="ITEM_DET" DataType="System.String"/>
+        <Column Name="LCN_NAME" DataType="System.String"/>
+        <Column Name="Column" Alias="Cal_TOT" DataType="System.Int32" Calculated="true" Expression="[Total]-[Invoice.INVH_FC_DISC_VAL]"/>
+        <Column Name="STATUS" DataType="System.String"/>
+        <Column Name="INVH_DOC_TOTAL" DataType="System.Double"/>
+        <Column Name="INVH_LC_DOC_TOTAL" DataType="System.Double"/>
+        <Column Name="INVH_TOT_INC_TAX" DataType="System.Decimal"/>
+        <Column Name="INVH_LC_TOT_INC_TAX" DataType="System.Double"/>
+        <Column Name="RN" DataType="System.Decimal"/>
+        <Column Name="INVI_FC_VAL_WITHOUT_DISC" DataType="System.Double"/>
+        <Column Name="INVI_LC_DISC_VAL" DataType="System.Decimal"/>
+        <Column Name="Column1" Alias="Cal_TOT_WRD" DataType="System.String" Format="Currency" Calculated="true" Expression=""/>
+        <Column Name="INVI_FC_VAL_INC_TAX" DataType="System.Double"/>
+        <Column Name="DEL_CUST_NAME" DataType="System.String"/>
+        <Column Name="INVH_FC_GROSS_VALUE" DataType="System.Double"/>
+        <Column Name="UOM_NAME" DataType="System.String"/>
+      </TableDataSource>
+      <TableDataSource Name="Currency" ReferenceName="Currency" Enabled="true">
+        <Column Name="CURR_CODE" DataType="System.String"/>
+        <Column Name="CURR_NAME" DataType="System.String"/>
+        <Column Name="CURR_UNIT_NAME" DataType="System.String"/>
+        <Column Name="CURR_DECIMAL" DataType="System.Int16"/>
+        <Column Name="CURR_FMT_MASK" DataType="System.String"/>
+      </TableDataSource>
+    
+    <Parameter Name="Comp_Code" DataType="System.String" AsString=""/>
+    <Parameter Name="Txn_Code" DataType="System.String" AsString=""/>
+    <Parameter Name="From_Doc" DataType="System.Int64" AsString=""/>
+    <Parameter Name="cust_code" DataType="System.String" AsString=""/>
+    <Parameter Name="CLIENT_IDENTIFIER" DataType="System.String" AsString=""/>
+    <Total Name="Disc_Tot" Expression="[Invoice.INVI_FC_DISC_VAL]" Evaluator="Data1"/>
+    <Total Name="Amt_Tot" Expression="[Invoice.TOTAL]" Evaluator="Data1"/>
+    <Total Name="Tax_Tot" Expression="[Invoice.TAXAMT]" Evaluator="Data1"/>
+    <Total Name="Total" Expression="[Invoice.ITEMTOTAL]" Evaluator="Data1"/>
+  </Dictionary>
+  <ReportPage Name="Page1" Watermark.Font="Arial, 60pt">
+    <ReportTitleBand Name="ReportTitle1" Width="718.2"/>
+    <PageHeaderBand Name="PageHeader1" Top="2.67" Width="718.2" Height="153.3">
+      <PictureObject Name="Picture1" Left="-0.27" Width="718.75" Height="115.5" Image=""/>
+      <TextObject Name="Text3" Left="302.4" Top="122.85" Width="113.4" Height="18.9" BeforePrintEvent="Text3_BeforePrint" Text="TAX INVOICE" HorzAlign="Center" Font="Arial, 11pt, style=Bold, Underline"/>
+    </PageHeaderBand>
+    <GroupHeaderBand Name="GroupHeader1" Top="158.63" Width="718.2" Height="207.9" RepeatOnEveryPage="true" Condition="[Invoice.INVH_SYS_ID]">
+      <TextObject Name="Text14" Top="141.75" Width="113.4" Height="28.35" Border.Lines="All" Text="VAT No" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text6" Left="113.4" Top="9.45" Width="292.95" Height="28.35" Border.Lines="All" Text="[Invoice.INVH_CUST_CODE]" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text8" Top="9.45" Width="113.4" Height="28.35" Border.Lines="All" Text="Customer Code" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text9" Top="37.8" Width="113.4" Height="28.35" Border.Lines="All" Text="Customer Name" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text10" Top="66.15" Width="113.4" Height="75.6" Border.Lines="All" Text="Address" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text13" Left="113.4" Top="37.8" Width="292.95" Height="28.35" Border.Lines="All" CanGrow="true" Text="[Invoice.DEL_CUST_NAME]" AutoShrink="FontSize" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text15" Left="113.4" Top="141.75" Width="292.95" Height="28.35" Border.Lines="All" Text="[Invoice.CUST_VAT_NO] " VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text16" Left="406.35" Top="9.45" Width="94.5" Height="28.35" Border.Lines="All" Text="Invoice No" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text17" Left="406.35" Top="37.8" Width="94.5" Height="28.35" Border.Lines="All" Text="Invoice Date" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text18" Left="406.35" Top="66.15" Width="94.5" Height="28.35" Border.Lines="All" Text="Delivery Date" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text19" Left="406.35" Top="141.75" Width="94.5" Height="28.35" Border.Lines="All" Text="LPO No." VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text20" Left="500.85" Top="9.45" Width="217.35" Height="28.35" Border.Lines="All" Text="[Invoice.INVH_TXN_CODE]-[Invoice.INVH_NO]" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text21" Left="500.85" Top="37.8" Width="217.35" Height="28.35" Border.Lines="All" Text="[FormatDateTime([Invoice.INVH_DT],&quot;dd-MMM-yyyy&quot;)]" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text22" Left="500.85" Top="66.15" Width="217.35" Height="28.35" Border.Lines="All" Text="[FormatDateTime([Invoice.INVH_DEL_DT],&quot;dd-MMM-yyyy&quot;)]" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text23" Left="500.85" Top="141.75" Width="217.35" Height="28.35" Border.Lines="All" Text="[Invoice.INVH_LPO_NO]" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text71" Left="113.4" Top="66.15" Width="292.95" Height="75.6" Border.Lines="All" Text="[Invoice.INVH_CUST_ADD_1]&#13;&#10;[Invoice.INVH_CUST_ADD_2] &#13;&#10;[Invoice.INVH_CUST_ADD_3] &#13;&#10;[Invoice.CUST_CITY] [Invoice.CUST_AREA]" VertAlign="Center" Font="Arial, 10pt">
+        <Formats>
+          <GeneralFormat/>
+          <GeneralFormat/>
+          <GeneralFormat/>
+          <GeneralFormat/>
+          <GeneralFormat/>
+        </Formats>
+      </TextObject>
+      <TextObject Name="Text78" Left="500.85" Top="94.5" Width="217.35" Height="47.25" Border.Lines="All" Text="[Invoice.SM_DET]" VertAlign="Center" Font="Arial, 10pt"/>
+      <TextObject Name="Text161" Left="406.35" Top="94.5" Width="94.5" Height="47.25" Border.Lines="All" Border.Width="0.5" Text="Salesman" VertAlign="Center" Font="Arial, 10pt"/>
+      <DataBand Name="Data1" Top="400.22" Width="718.2" Height="28.35" Border.Lines="Left, Right" CanGrow="true" CanShrink="true" CanBreak="true" DataSource="Invoice">
+        <TextObject Name="Text33" Width="37.8" Height="28.35" Text="[Row#]" HorzAlign="Center" Font="Arial, 10pt"/>
+        <TextObject Name="Text7" Left="37.8" Width="189" Height="28.35" CanGrow="true" CanShrink="true" Text="[Invoice.ITEM_DET]" Font="Arial, 10pt"/>
+        <TextObject Name="Text34" Left="226.8" Width="47.25" Height="28.35" Text="[Invoice.UOM_NAME]" AutoShrink="FontSize" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <TextObject Name="Text36" Left="321.3" Width="47.25" Height="28.35" CanGrow="true" BeforePrintEvent="Text36_BeforePrint" Text="[Invoice.INVI_RATE]" Format="Number" Format.UseLocale="true" Format.DecimalDigits="2" AutoShrink="FontSize" HorzAlign="Right" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <TextObject Name="Text37" Left="368.55" Width="66.15" Height="28.35" BeforePrintEvent="Text37_BeforePrint" Text="[Invoice.INVI_FC_DISC_VAL]" Format="Number" Format.UseLocale="true" Format.DecimalDigits="2" HorzAlign="Right" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <TextObject Name="Text38" Left="633.15" Width="85.05" Height="28.35" CanGrow="true" CanShrink="true" BeforePrintEvent="Text38_BeforePrint" Text="[Invoice.TOTAL]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" AutoShrink="FontSize" HorzAlign="Right" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <TextObject Name="Text39" Left="529.2" Width="37.8" Height="28.35" BeforePrintEvent="Text39_BeforePrint" Text="[Invoice.TAXPER]" AutoShrink="FontSize" HorzAlign="Right" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <TextObject Name="Text40" Left="567" Width="66.15" Height="28.35" CanGrow="true" BeforePrintEvent="Text40_BeforePrint" Text="[Invoice.TAXAMT]" Format="Number" Format.UseLocale="true" Format.DecimalDigits="2" AutoShrink="FontSize" HorzAlign="Right" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <TextObject Name="Text41" Left="434.7" Width="94.5" Height="28.35" CanGrow="true" BeforePrintEvent="Text41_BeforePrint" Text="[Invoice.ITEMTOTAL]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" AutoShrink="FontSize" HorzAlign="Right" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter"/>
+        <LineObject Name="Line37" Left="37.8" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line38" Left="226.8" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line39" Left="321.3" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line40" Left="368.55" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line41" Left="434.7" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line42" Left="529.2" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line43" Left="567" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line44" Left="633.15" Height="28.35" Anchor="Top, Bottom"/>
+        <TextObject Name="Text82" Left="274.05" Width="47.25" Height="28.35" Text="[Invoice.INVI_QTY]-[Invoice.INVI_QTY_LS]" AutoShrink="FontSize" HorzAlign="Right" Font="Arial, 10pt">
+          <Formats>
+            <GeneralFormat/>
+            <GeneralFormat/>
+          </Formats>
+        </TextObject>
+        <LineObject Name="Line50" Left="274.05" Height="28.35" Anchor="Top, Bottom"/>
+        <DataHeaderBand Name="DataHeader1" Top="369.2" Width="718.2" Height="28.35" Border.Lines="All">
+          <TextObject Name="Text24" Width="37.8" Height="28.35" Border.Lines="All" Text="SNo" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text25" Left="37.8" Width="189" Height="28.35" Border.Lines="All" Text="Description" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text26" Left="226.8" Width="47.25" Height="28.35" Border.Lines="All" Text="UOM" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text27" Left="321.3" Width="47.25" Height="28.35" Border.Lines="All" Text="Rate" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text28" Left="368.55" Width="66.15" Height="28.35" Border.Lines="All" Text="Discount" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text30" Left="529.2" Width="37.8" Height="28.35" Border.Lines="All" Text="Tax%" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text31" Left="567" Width="66.15" Height="28.35" Border.Lines="All" Text="Vat Amt" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text32" Left="633.15" Width="85.05" Height="28.35" Border.Lines="All" Text="Total" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text77" Left="434.7" Width="94.5" Height="28.35" Border.Lines="All" Text="Amount ([Invoice.INVH_CURR_CODE])" Font="Arial, 9pt, style=Bold"/>
+          <TextObject Name="Text81" Left="274.05" Width="47.25" Height="28.35" Border.Lines="All" Text="Qty" Font="Arial, 9pt, style=Bold"/>
+        </DataHeaderBand>
+      </DataBand>
+      <GroupFooterBand Name="GroupFooter1" Top="431.23" Width="718.2" Height="28.35" Border.Lines="All">
+        <LineObject Name="Line36" Left="888.3" Top="9.45"/>
+        <TextObject Name="Text61" Left="47.25" Top="9.45" Width="113.4" Height="18.9" Text="Total" Font="Arial, 11pt, style=Bold"/>
+        <TextObject Name="Text62" Left="368.55" Top="9.45" Width="66.15" Height="18.9" BeforePrintEvent="Text62_BeforePrint" Text="[Disc_Tot]" Format="Number" Format.UseLocale="true" Format.DecimalDigits="2" HorzAlign="Right" Font="Arial, 10pt, style=Bold"/>
+        <TextObject Name="Text63" Left="434.7" Top="9.45" Width="94.5" Height="18.9" BeforePrintEvent="Text63_BeforePrint" Text="[Total]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" HorzAlign="Right" Font="Arial, 10pt, style=Bold"/>
+        <TextObject Name="Text64" Left="567" Top="9.45" Width="66.15" Height="18.9" BeforePrintEvent="Text64_BeforePrint" Text="[Tax_Tot]" Format="Number" Format.UseLocale="true" Format.DecimalDigits="2" HorzAlign="Right" Font="Arial, 10pt, style=Bold"/>
+        <TextObject Name="Text65" Left="633.15" Top="9.45" Width="85.05" Height="18.9" BeforePrintEvent="Text65_BeforePrint" Text="[Amt_Tot]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" HorzAlign="Right" Font="Arial, 10pt, style=Bold"/>
+        <LineObject Name="Line45" Left="368.55" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line46" Left="434.7" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line47" Left="529.2" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line48" Left="633.15" Height="28.35" Anchor="Top, Bottom"/>
+        <LineObject Name="Line49" Left="567" Height="28.35" Anchor="Top, Bottom"/>
+      </GroupFooterBand>
+    </GroupHeaderBand>
+    <ReportSummaryBand Name="ReportSummary1" Top="464.92" Width="718.2" Height="189" KeepWithData="true">
+      <TextObject Name="Text47" Left="406.35" Width="122.85" Height="28.35" Border.Lines="All" Text="Item Amount" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text48" Left="406.35" Top="28.35" Width="122.85" Height="28.35" Border.Lines="All" Text="Item Discount" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text49" Left="406.35" Top="56.7" Width="122.85" Height="28.35" Border.Lines="All" Text="VAT Total" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text50" Left="406.35" Top="85.05" Width="122.85" Height="28.35" Border.Lines="All" Text="Header Discount " VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text66" Left="529.2" Top="28.35" Width="189" Height="28.35" Border.Lines="All" BeforePrintEvent="Text66_BeforePrint" Text="[Disc_Tot]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" HorzAlign="Right" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text67" Left="529.2" Top="56.7" Width="189" Height="28.35" Border.Lines="All" CanGrow="true" BeforePrintEvent="Text67_BeforePrint" Text="[Tax_Tot]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" AutoShrink="FontSize" HorzAlign="Right" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text68" Left="529.2" Top="85.05" Width="189" Height="28.35" Border.Lines="All" BeforePrintEvent="Text68_BeforePrint" Text="[Invoice.INVH_FC_DISC_VAL]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" HorzAlign="Right" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text51" Left="406.35" Top="113.4" Width="122.85" Height="28.35" Border.Lines="All" Text="Grand Total" VertAlign="Center" Font="Arial, 10pt, style=Bold"/>
+      <TextObject Name="Text58" Top="160.65" Width="396.9" Height="18.9" Text="[Invoice.LCN_NAME]" Font="Arial, 11pt"/>
+      <TextObject Name="Text57" Left="406.35" Top="160.65" Width="160.65" Height="18.9" Text="Receiver Signature :" Font="Arial, 11pt, style=Bold"/>
+      <TextObject Name="Text56" Left="529.2" Top="113.4" Width="189" Height="28.35" Border.Lines="All" CanGrow="true" BeforePrintEvent="Text56_BeforePrint" Text="[Amt_Tot]" AutoShrink="FontSize" HorzAlign="Right" VertAlign="Center" Font="Arial, 10pt, style=Bold">
+        <Formats>
+          <NumberFormat UseLocale="false" NegativePattern="1"/>
+          <GeneralFormat/>
+        </Formats>
+        <Highlight>
+          <Condition Visible="false" Font="Arial, 10pt"/>
+        </Highlight>
+      </TextObject>
+      <TextObject Name="Text55" Left="529.2" Width="189" Height="28.35" Border.Lines="All" CanGrow="true" BeforePrintEvent="Text55_BeforePrint" Text="[Total]" Format="Number" Format.UseLocale="false" Format.DecimalDigits="2" Format.DecimalSeparator="." Format.GroupSeparator="," Format.NegativePattern="1" AutoShrink="FontSize" HorzAlign="Right" VertAlign="Center" WordWrap="false" Font="Arial, 10pt, style=Bold" Trimming="EllipsisCharacter"/>
+      <TextObject Name="Text72" Top="113.4" Width="406.35" Height="28.35" CanGrow="true" CanShrink="true" BeforePrintEvent="Text72_BeforePrint" VertAlign="Center" Font="Arial, 9pt, style=Bold"/>
+      <TextObject Name="Text80" Width="406.35" Height="141.75" Border.Lines="All" Text="[Invoice.INVH_REMARK]" Font="Arial, 10pt"/>
+    </ReportSummaryBand>
+    <ColumnFooterBand Name="ColumnFooter1" Top="462.25" Width="718.2"/>
+    <PageFooterBand Name="PageFooter1" Top="656.58" Width="718.2" Height="37.8">
+      <TextObject Name="Text59" Top="18.9" Width="274.05" Height="18.9" Text="Created Date:  [FormatDateTime([Date],&quot;dd-MMM-yyyy hh:mm:ss tt&quot;)]" Font="Arial, 10pt"/>
+      <TextObject Name="Text60" Width="274.05" Height="18.9" Text="Created By:  [Invoice.INVI_CR_UID]" Font="Arial, 10pt"/>
+      <TextObject Name="Text162" Top="9.45" Width="718.2" Height="18.9" Text="[PageN] of [TotalPages#]" HorzAlign="Center" VertAlign="Center" Font="Arial, 10pt, style=Bold, Italic">
+        <Formats>
+          <GeneralFormat/>
+          <GeneralFormat/>
+        </Formats>
+      </TextObject>
+    </PageFooterBand>
+  </ReportPage>
+</Report>

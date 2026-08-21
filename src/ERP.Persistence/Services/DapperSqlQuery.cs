@@ -44,6 +44,15 @@ public class DapperSqlQuery : ISqlQuery
     public Task<int> ExecuteAsync(string sql, object? param = null, CancellationToken ct = default)
         => RunAsync((conn, tx) => conn.ExecuteAsync(Cmd(sql, param, tx, ct)), ct);
 
+    public Task<DataTable> QueryDataTableAsync(string sql, object? param = null, CancellationToken ct = default)
+        => RunAsync(async (conn, tx) =>
+        {
+            using var reader = await conn.ExecuteReaderAsync(Cmd(sql, param, tx, ct));
+            var table = new DataTable();
+            table.Load(reader);
+            return table;
+        }, ct);
+
     public Task<long> GenDocNoAsync(string compCode, string txnCode, CancellationToken ct = default)
         => RunAsync(async (conn, tx) =>
         {

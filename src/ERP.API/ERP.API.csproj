@@ -13,6 +13,16 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.9" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.0.0" />
     <PackageReference Include="Scalar.AspNetCore" Version="2.16.10" />
+    <!-- Licensed FastReport.Net engine for server-side PDF rendering of .frx templates.
+         We feed the report a DataTable in code (running the template's SQL via the
+         app's Oracle connection), so no FastReport Oracle connector is needed.
+         Restored from the FastReport NuGet feed (source "fr_nuget"). -->
+    <PackageReference Include="FastReport.Core" Version="2025.1.18" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Report templates copied next to the app so the print endpoint can load them. -->
+    <None Update="Reports\**\*.frx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

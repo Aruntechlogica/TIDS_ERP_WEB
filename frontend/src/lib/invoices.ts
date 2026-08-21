@@ -30,7 +30,25 @@ export interface InvItem {
   itemCode: string; uomCode: string; qty: number | null;
   qtyLs?: number | null; rate: number | null; foc?: boolean; desc?: string;
   discPerc?: number | null; taxCode?: string; taxPerc?: number | null;
+  // Tax value from the OM/ERP tax function (TIDS_TAX_CALCULATE) — not a %.
+  taxVal?: number | null;
 }
+
+/** Fetch the server-rendered invoice PDF (FastReport) and open it in a new tab.
+ *  Uses fetch (not a plain link) so the Bearer token is sent. */
+export async function openInvoicePdf(sysId: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/invoices/${sysId}/print`, {
+    headers: { Authorization: `Bearer ${getToken()}` },
+  });
+  if (!res.ok) throw new Error((await res.text().catch(() => '')) || `Print failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Live per-line tax value from the ERP tax function, for the item grid. */
+export const calcInvoiceTax = (sysId: number, line: { itemCode: string; qty: number; rate: number; discPerc?: number }) =>
+  api<{ taxVal: number; net: number }>(`/api/invoices/${sysId}/tax-calc`, { method: 'POST', body: JSON.stringify(line) });
 
 // The full invoice header — used both to create/update and to load for edit.
 export interface InvHeader {
@@ -57,8 +75,12 @@ export interface InvHeader {
 export interface InvHeaderRead extends InvHeader {
   sysId: number; no: number;
   docTotal?: number | null; totTax?: number | null; totIncTax?: number | null;
-  aprStatus?: string; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null;
+  aprStatus?: string; status?: number; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null;
 }
+
+/** Confirm an invoice — runs PROC_TIDS_OPR_CONFIRM (posts stock, sets INVH_STATUS=2). */
+export const confirmInvoice = (sysId: number) =>
+  api<{ status: number; message?: string }>(`/api/invoices/${sysId}/confirm`, { method: 'POST' });
 
 export interface InvTotals { sysId: number; docTotal: number; totTax: number; totIncTax: number }
 

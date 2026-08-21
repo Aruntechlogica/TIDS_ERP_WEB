@@ -29,6 +29,12 @@ public interface ISqlQuery
     Task<int> ExecuteAsync(string sql, object? param = null, CancellationToken ct = default);
 
     /// <summary>
+    /// Run a SELECT and return the whole result as an ADO.NET <see cref="System.Data.DataTable"/>.
+    /// Used to feed report engines (FastReport) that bind to a DataTable in code.
+    /// </summary>
+    Task<System.Data.DataTable> QueryDataTableAsync(string sql, object? param = null, CancellationToken ct = default);
+
+    /// <summary>
     /// Generate the next document number for a company/transaction by calling the
     /// legacy O_GEN_DOC_NO procedure (IN OUT P_DOC_NO), resolved against the
     /// connecting user's schema (override with "Oracle:Schema"). Runs on the same

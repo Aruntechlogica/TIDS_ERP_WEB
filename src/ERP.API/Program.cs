@@ -9,6 +9,10 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// FastReport runs headless here (no GUI): WebMode suppresses designer/dialog UI so
+// invoice PDFs render on the server. See InvoiceReportController.
+FastReport.Utils.Config.WebMode = true;
+
 // ── Register Clean Architecture Layers ──────────────────────
 builder.Services.AddApplication();
 builder.Services.AddPersistence(builder.Configuration);

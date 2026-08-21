@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency,
-  fetchLocations, fetchRefFrom, fetchRefCodes,
+  fetchLocations, fetchRefFrom, fetchRefCodes, calcInvoiceTax, openInvoicePdf, confirmInvoice,
   type InvListRow, type InvItem, type InvHeader,
 } from '../lib/invoices';
 import { listMaster, type MasterRow } from '../lib/master';
@@ -394,7 +394,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   const [savedId, setSavedId] = useState<number | null>(editId);
   const [showItems, setShowItems] = useState(false);
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});   // per-field "… is required"
-  const [record, setRecord] = useState<{ no?: number; aprStatus?: string; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
+  const [record, setRecord] = useState<{ no?: number; aprStatus?: string; status?: number; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
@@ -422,19 +422,26 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     return () => { live = false; };
   }, [code, h.refFrom]);
 
+  // Load an existing invoice (header + items) into the form. Reused by edit-open
+  // and by Cancel (discard unsaved edits).
+  const loadInvoice = async (id: number) => {
+    const { header, items } = await fetchInvoice(id);
+    const { sysId, no, docTotal, totTax, totIncTax, aprStatus, status, crUid, crDt, updUid, updDt, ...rest } = header;
+    void sysId; void docTotal; void totTax; void totIncTax;
+    setH({ ...emptyHeader(), ...rest, txnCode: header.txnCode || code, date: asStr(header.date).slice(0, 10) });
+    setRecord({ no, aprStatus, status, crUid, crDt: asStr(crDt), updUid, updDt: updDt ? asStr(updDt) : null });
+    setItems(items.map(i => ({
+      itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
+      foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
+      taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
+    })));
+  };
+
   // Edit: load the existing invoice header + items.
   useEffect(() => {
     if (editId == null) return;
-    fetchInvoice(editId).then(({ header, items }) => {
-      const { sysId, no, docTotal, totTax, totIncTax, aprStatus, crUid, crDt, updUid, updDt, ...rest } = header;
-      void sysId; void docTotal; void totTax; void totIncTax;
-      setH({ ...emptyHeader(), ...rest, txnCode: header.txnCode || code, date: asStr(header.date).slice(0, 10) });
-      setRecord({ no, aprStatus, crUid, crDt: asStr(crDt), updUid, updDt: updDt ? asStr(updDt) : null });
-      setItems(items.map(i => ({
-        itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
-        foc: i.foc, desc: i.desc, discPerc: num(i.discPerc), taxPerc: num(i.taxPerc),
-      })));
-    }).catch(e => setErr((e as Error).message));
+    loadInvoice(editId).catch(e => setErr((e as Error).message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId, code]);
 
   // NOTE: no document-number preview. With many users creating invoices at once,
@@ -553,6 +560,41 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
         setTimeout(() => setOk(''), 4000);
         onSaved(msg, { stay: true });
       }
+    } catch (e) { setErr((e as Error).message); setSaving(false); }
+  };
+
+  // Confirm: run the ERP confirm procedure (posts stock, sets status to CONFIRMED).
+  const confirmed = record.status === 2;
+  const confirm = async () => {
+    if (savedId == null || confirmed) return;
+    setErr('');
+    setSaving(true);
+    try {
+      const r = await confirmInvoice(savedId);
+      setRecord(p => ({ ...p, status: r.status }));
+      setSaving(false);
+      setOk(`${title} ${record.no || `#${savedId}`} confirmed.`);
+      setTimeout(() => setOk(''), 4000);
+    } catch (e) { setErr((e as Error).message); setSaving(false); }
+  };
+
+  // Cancel: discard unsaved edits by reloading the saved invoice (new/unsaved → leave).
+  const cancelEdits = async () => {
+    if (savedId == null) { onBack(); return; }
+    setErr('');
+    try { await loadInvoice(savedId); } catch (e) { setErr((e as Error).message); }
+  };
+
+  // Print: save the latest header first, then open the PDF (so the print reflects edits).
+  const updateThenPrint = async () => {
+    if (savedId == null) return;
+    setErr('');
+    if (!checkHeader()) return;
+    setSaving(true);
+    try {
+      await updateInvoice(savedId, { ...h, txnCode: code });
+      setSaving(false);
+      await openInvoicePdf(savedId);
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
 
@@ -699,7 +741,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                     else if (checkHeader()) setShowItems(true);
                   }}
                   disabled={saving}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium text-white shadow-sm disabled:opacity-60" style={{ background: GRADIENT }}>
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-60" style={{ background: GRADIENT }}>
                   {saving ? <Loader2 size={15} className="animate-spin" /> : <Package size={15} />} Items <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-white/20">{items.length}</span>
                 </button>
                 {savedId == null && <p className="mt-1.5 text-xs text-slate-400">Clicking Items saves the header, then opens the item lines.</p>}
@@ -740,12 +782,51 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
           </aside>
         </div>
 
-        {/* Footer actions — buttons only, no full-width bar */}
-        <div className="flex justify-end gap-3 px-6 py-1.5">
-          <button onClick={onBack} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Cancel</button>
-          <button onClick={saveHeader} disabled={saving} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
+        {/* Footer actions — coloured pill buttons */}
+        <div className="flex justify-end items-center gap-2.5 px-6 py-2">
+          {/* Update / Save (green) */}
+          <button onClick={saveHeader} disabled={saving}
+            className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm text-white flex items-center gap-1.5 shadow-sm hover:brightness-95 disabled:opacity-60"
+            style={{ background: '#22a355' }}>
             {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-            {savedId == null ? 'Save & Add Items' : 'Update Invoice'}
+            {savedId == null ? 'Save' : 'Update'}
+          </button>
+
+          {savedId != null && (
+            <>
+              {/* Confirm (blue → green "Confirmed", disabled once done) */}
+              <button onClick={confirm} disabled={saving || confirmed}
+                title={confirmed ? 'Already confirmed' : 'Confirm (posts stock)'}
+                className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-70"
+                style={confirmed
+                  ? { background: '#d1fae5', color: '#047857' }
+                  : { background: '#dbeafe', color: '#1d4ed8' }}>
+                <Check size={15} /> {confirmed ? 'Confirmed' : 'Confirm'}
+              </button>
+
+              {/* Print (blue) */}
+              <button onClick={updateThenPrint} disabled={saving}
+                title="Update then print (PDF)"
+                className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-60"
+                style={{ background: '#dbeafe', color: '#1d4ed8' }}>
+                <Printer size={15} /> Print
+              </button>
+
+              {/* Cancel — discard unsaved edits (yellow) */}
+              <button onClick={cancelEdits} disabled={saving}
+                title="Discard unsaved changes"
+                className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-60"
+                style={{ background: '#fef3c7', color: '#b45309' }}>
+                Cancel
+              </button>
+            </>
+          )}
+
+          {/* Close — leave the form (red) */}
+          <button onClick={onBack}
+            className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5"
+            style={{ background: '#fee2e2', color: '#b91c1c' }}>
+            <X size={15} /> Close
           </button>
         </div>
       </div>
@@ -753,6 +834,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
       {showItems && savedId != null && (
         <ItemsModal
           title={title}
+          sysId={savedId}
           initial={items}
           locn={asStr(h.locnCode)}
           onClose={() => setShowItems(false)}
@@ -765,20 +847,21 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 
 // Large modal collecting the item grid — the second step of adding an invoice,
 // and the item editor when editing.
-function ItemsModal({ title, initial, locn, onClose, onSave }:
-  { title: string; initial: InvItem[]; locn: string; onClose: () => void; onSave: (lines: InvItem[]) => Promise<void> }) {
+function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
+  { title: string; sysId: number; initial: InvItem[]; locn: string; onClose: () => void; onSave: (lines: InvItem[]) => Promise<void> }) {
   // Start with one blank line so the grid opens ready to type, rather than empty.
-  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxPerc: 0 });
+  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxVal: 0 });
   const [items, setItems] = useState<InvItem[]>(initial.length ? initial : [emptyLine()]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [showKeys, setShowKeys] = useState(false);
 
-  // Gross (qty × rate) → discount → net → tax. Discount applies before tax.
+  // Gross (qty × rate) → discount → net. Tax is not a %: the ERP tax function
+  // (TIDS_TAX_CALCULATE) returns the value, fetched live per line (see refreshTax).
   const lineGross = (it: InvItem) => num(it.qty) * num(it.rate);
   const lineDisc = (it: InvItem) => lineGross(it) * num(it.discPerc) / 100;
   const lineNet = (it: InvItem) => lineGross(it) - lineDisc(it);
-  const lineTax = (it: InvItem) => lineNet(it) * num(it.taxPerc) / 100;
+  const lineTax = (it: InvItem) => num(it.taxVal);
   const totals = useMemo(() => ({
     disc: items.reduce((s, it) => s + lineDisc(it), 0),
     net: items.reduce((s, it) => s + lineNet(it), 0),
@@ -788,6 +871,37 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
   const addLine = () => setItems(p => [...p, emptyLine()]);
   const setLine = (i: number, patch: Partial<InvItem>) => setItems(p => p.map((it, ix) => ix === i ? { ...it, ...patch } : it));
   const delLine = (i: number) => setItems(p => p.filter((_, ix) => ix !== i));
+
+  // Ask the server (TIDS_TAX_CALCULATE) for this line's tax value whenever its
+  // item / qty / rate / discount changes, and store it on the line.
+  const refreshTax = async (i: number, it: InvItem) => {
+    if (!it.itemCode.trim() || num(it.qty) <= 0) { setLine(i, { taxVal: 0 }); return; }
+    try {
+      const r = await calcInvoiceTax(sysId, {
+        itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: num(it.discPerc),
+      });
+      // Guard against a stale response overwriting a later edit: only apply if the
+      // line still has the same item/qty/rate/disc we sent.
+      setItems(p => p.map((row, ix) => (ix === i
+        && row.itemCode === it.itemCode && num(row.qty) === num(it.qty)
+        && num(row.rate) === num(it.rate) && num(row.discPerc) === num(it.discPerc))
+        ? { ...row, taxVal: r.taxVal } : row));
+    } catch { /* leave the previous value on a transient error */ }
+  };
+  // Debounce the tax lookup so we don't fire on every keystroke.
+  const taxTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
+  const scheduleTax = (i: number, it: InvItem) => {
+    clearTimeout(taxTimers.current[i]);
+    taxTimers.current[i] = setTimeout(() => refreshTax(i, it), 350);
+  };
+  // Apply a line edit AND re-fetch its tax with the updated values.
+  const setLineTaxed = (i: number, patch: Partial<InvItem>) => {
+    setItems(p => {
+      const next = p.map((it, ix) => ix === i ? { ...it, ...patch } : it);
+      scheduleTax(i, next[i]);
+      return next;
+    });
+  };
 
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -879,6 +993,8 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
       if (!parsed.length) return setErr('No item rows found in the file.');
       setItems(parsed);
       setErr('');
+      // Fetch each imported line's tax value from the ERP tax function.
+      parsed.forEach((it, i) => scheduleTax(i, it));
     };
     reader.readAsText(file);
   };
@@ -1028,7 +1144,6 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
                 <th className="px-2 py-2 text-center w-12">FOC</th>
                 <th className="px-2 py-2 text-right w-16">Disc %</th>
                 <th className="px-2 py-2 text-right w-24">Disc Val</th>
-                <th className="px-2 py-2 text-right w-16">Tax %</th>
                 <th className="px-2 py-2 text-right w-24">Tax Val</th>
                 <th className="px-2 py-2 text-right w-28">Value</th>
                 <th className="px-2 py-2 w-8"></th>
@@ -1036,19 +1151,18 @@ function ItemsModal({ title, initial, locn, onClose, onSave }:
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.length === 0 ? (
-                <tr><td colSpan={13} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
+                <tr><td colSpan={12} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
               ) : items.map((it, i) => (
                 <tr key={i}>
                   <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
-                  <td className="px-2 py-1.5"><ItemPicker className={cell} value={it.itemCode} locn={locn} onChange={code => setLine(i, { itemCode: code })} onPick={h => setLine(i, { itemCode: h.itemCode, desc: it.desc?.trim() ? it.desc : h.itemName, uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode })} placeholder="Item code" /></td>
+                  <td className="px-2 py-1.5"><ItemPicker className={cell} value={it.itemCode} locn={locn} onChange={code => setLineTaxed(i, { itemCode: code })} onPick={h => setLineTaxed(i, { itemCode: h.itemCode, desc: it.desc?.trim() ? it.desc : h.itemName, uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode })} placeholder="Item code" /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLine(i, { qty: num(e.target.value) })} /></td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLine(i, { rate: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLineTaxed(i, { qty: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLineTaxed(i, { rate: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLine(i, { discPerc: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.taxPerc)} onChange={e => setLine(i, { taxPerc: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineTax(it))}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
                   <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>

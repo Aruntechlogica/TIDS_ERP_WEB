@@ -290,22 +290,17 @@ public class InvoiceController : ControllerBase
         var now = DateTime.Now;
         var docDt = dto.Date ?? now;
 
-        // INVH_SYS_ID: the app-layer port of trigger TRG_INV_HEAD_INCRE, which set
-        // :NEW.INVH_SYS_ID := SEQ_OT_INVOICE_HEAD.NEXTVAL. Using the sequence (rather
-        // than MAX+1) matches the trigger exactly and removes the race window.
-        var nextHead = await _sql.ExecuteScalarAsync<long>(
-            "SELECT SEQ_OT_INVOICE_HEAD.NEXTVAL FROM DUAL", ct: ct);
-        // The line/tax sys_ids still have no sequence, so keep MAX+1 for those.
-        var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
-        var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
-
-        // Build lines + tax (may be empty — the two-step add saves the header first).
-        var (lines, taxes, net, taxTotal) =
-            BuildLines(dto.Items, nextHead, nextItem, nextTax, dto.DivnCode, uid, now);
+        // INVH_SYS_ID is assigned by the DB trigger TRG_INV_HEAD_INCRE
+        // (SEQ_OT_INVOICE_HEAD.NEXTVAL). We do NOT allocate it here — EF inserts the
+        // header without it and reads the trigger's value back, then any lines that
+        // came with the request are built against that generated id.
+        var createCtx = new TaxCtx(
+            dto.CustCode ?? "", (dto.TxnCode ?? "INV").Trim().ToUpperInvariant(), comp, dto.CurrCode ?? "",
+            dto.ExgeRate ?? 1m, docDt, string.IsNullOrWhiteSpace(dto.RefFrom) ? "DIR" : dto.RefFrom!.Trim().ToUpperInvariant(),
+            dto.DivnCode);
 
         var head = new OtInvoiceHead
         {
-            InvhSysId = nextHead,
             InvhCompCode = comp,
             InvhDivnCode = dto.DivnCode ?? "",
             InvhTxnCode = (dto.TxnCode ?? "INV").Trim().ToUpperInvariant(),
@@ -327,6 +322,7 @@ public class InvoiceController : ControllerBase
             InvhFcDiscVal = 0,
             InvhDntofollowFlag = "N",
             InvhAprStatus = "N",                         // starts unapproved
+            InvhStatus = 1,                              // 1 = unconfirmed; PROC_TIDS_OPR_CONFIRM sets 2
             InvhCinFlag = "N",
             InvhLpoNo = dto.LpoNo,
             InvhLpoDt = dto.LpoDt,
@@ -350,25 +346,37 @@ public class InvoiceController : ControllerBase
             InvhDelCouCode = Blank(dto.DelCouCode),
             InvhDelCitCode = Blank(dto.DelCitCode),
             InvhDelAreCode = Blank(dto.DelAreCode),
-            InvhDocTotal = net,
-            InvhTotTax = taxTotal,
-            InvhTotIncTax = net + taxTotal,
+            InvhDocTotal = 0,           // recomputed below once any lines are added
+            InvhTotTax = 0,
+            InvhTotIncTax = 0,
             InvhCrDt = now,
             InvhCrUid = uid,
         };
 
         _db.OtInvoiceHeads.Add(head);
-        _db.OtInvoiceItems.AddRange(lines);
-        _db.OtInvoiceTaxes.AddRange(taxes);
 
         try
         {
-            // Allocate the document number and save in one transaction, so the
-            // number the legacy O_GEN_DOC_NO hands out is only consumed if the
-            // invoice actually persists. GenDocNoAsync joins this transaction.
+            // One transaction: allocate the document number, insert the header (the
+            // trigger assigns INVH_SYS_ID, which EF reads back), then insert any lines
+            // and tax that came with the request against the generated header id.
             await using var trx = await _db.Database.BeginTransactionAsync(ct);
             head.InvhNo = await _sql.GenDocNoAsync(head.InvhCompCode, head.InvhTxnCode, ct);
-            await _db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(ct);   // head.InvhSysId now populated by the trigger
+
+            if (dto.Items is { Count: > 0 })
+            {
+                var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
+                var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
+                var (lines, taxes, net, taxTotal) =
+                    await BuildLinesAsync(dto.Items, head.InvhSysId, nextItem, nextTax, createCtx, uid, now, ct);
+                _db.OtInvoiceItems.AddRange(lines);
+                _db.OtInvoiceTaxes.AddRange(taxes);
+                head.InvhDocTotal = net;
+                head.InvhTotTax = taxTotal;
+                head.InvhTotIncTax = net + taxTotal;
+                await _db.SaveChangesAsync(ct);
+            }
             await trx.CommitAsync(ct);
         }
         catch (DbUpdateException ex)
@@ -377,7 +385,7 @@ public class InvoiceController : ControllerBase
         }
         catch (Exception ex)
         {
-            return BadRequest($"Could not generate the document number: {ex.GetBaseException().Message}");
+            return BadRequest($"Could not save the invoice: {ex.GetBaseException().Message}");
         }
 
         return Ok(new { sysId = head.InvhSysId, no = head.InvhNo });
@@ -464,7 +472,7 @@ public class InvoiceController : ControllerBase
         var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
         var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
         var (lines, taxes, net, taxTotal) =
-            BuildLines(dto.Items, sysId, nextItem, nextTax, head.InvhDivnCode, uid, now);
+            await BuildLinesAsync(dto.Items, sysId, nextItem, nextTax, HeadTaxCtx(head), uid, now, ct);
 
         _db.OtInvoiceItems.AddRange(lines);
         _db.OtInvoiceTaxes.AddRange(taxes);
@@ -480,11 +488,42 @@ public class InvoiceController : ControllerBase
         return Ok(new { sysId, docTotal = net, totTax = taxTotal, totIncTax = net + taxTotal });
     }
 
+    // ── Confirm an invoice: runs the legacy PL/SQL PROC_TIDS_OPR_CONFIRM, which posts
+    //    stock and sets INVH_STATUS = 2. Idempotent-ish: if already confirmed, no-op. ──
+    [HttpPost("{sysId:long}/confirm")]
+    public async Task<IActionResult> Confirm(long sysId, CancellationToken ct)
+    {
+        var head = await _db.OtInvoiceHeads
+            .Where(x => x.InvhSysId == sysId)
+            .Select(x => new { x.InvhTxnCode, x.InvhStatus })
+            .FirstOrDefaultAsync(ct);
+        if (head is null) return NotFound();
+        if (head.InvhStatus == 2) return Ok(new { status = 2, message = "Already confirmed." });
+
+        try
+        {
+            // The procedure manages its own commit (legacy confirm/posting routine).
+            await _sql.ExecuteAsync(
+                "BEGIN PROC_TIDS_OPR_CONFIRM(:TranCode, :SysId); END;",
+                new { TranCode = head.InvhTxnCode, SysId = sysId }, ct);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(ex.GetBaseException().Message);
+        }
+
+        var status = await _db.OtInvoiceHeads
+            .Where(x => x.InvhSysId == sysId).Select(x => x.InvhStatus).FirstOrDefaultAsync(ct);
+        return Ok(new { status });
+    }
+
     // Build item + tax rows and the running net / tax totals. Shared by Create
-    // and SaveItems. An empty list yields no rows and zero totals.
-    private static (List<OtInvoiceItem> lines, List<OtInvoiceTax> taxes, decimal net, decimal taxTotal)
-        BuildLines(List<InvoiceItemDto> items, long headSysId, long nextItem, long nextTax,
-                   string? divnCode, string uid, DateTime now)
+    // and SaveItems. An empty list yields no rows and zero totals. The per-line tax
+    // is computed by the Oracle function TIDS_TAX_CALCULATE (see CalcLineTaxAsync),
+    // not from a user-entered tax % — the ERP owns the tax rules per item/customer.
+    private async Task<(List<OtInvoiceItem> lines, List<OtInvoiceTax> taxes, decimal net, decimal taxTotal)>
+        BuildLinesAsync(List<InvoiceItemDto> items, long headSysId, long nextItem, long nextTax,
+                        TaxCtx ctx, string uid, DateTime now, CancellationToken ct)
     {
         decimal net = 0, taxTotal = 0;
         var lines = new List<OtInvoiceItem>();
@@ -500,7 +539,8 @@ public class InvoiceController : ControllerBase
             var gross = qty * rate;
             var discVal = Math.Round(gross * discPerc / 100m, 3);
             var lineVal = gross - discVal;               // net of the line discount
-            var lineTax = Math.Round(lineVal * taxPerc / 100m, 3);
+            var lineTax = Math.Round(
+                await CalcLineTaxAsync(ctx, headSysId, it.ItemCode ?? "", qty, gross, discVal, lineVal, uid, ct), 3);
             net += lineVal;
             taxTotal += lineTax;
 
@@ -549,7 +589,7 @@ public class InvoiceController : ControllerBase
                     InvxTaxAfterDisc = "Y",
                     InvxLcVal = lineTax,
                     InvxMainAcntCode = TaxMainAcntPlaceholder,   // TODO: real tax GL account
-                    InvxDivnCode = divnCode,
+                    InvxDivnCode = ctx.DivnCode,
                     InvxTaxableAmt = lineVal,
                     InvxRevYn = "N",
                     InvxCrDt = now,
@@ -560,6 +600,70 @@ public class InvoiceController : ControllerBase
 
         return (lines, taxes, net, taxTotal);
     }
+
+    // Header context the tax function needs, gathered from the invoice header.
+    private readonly record struct TaxCtx(
+        string CustCode, string TxnCode, string CompCode, string CurrCode,
+        decimal ExgeRate, DateTime Dt, string RefFrom, string? DivnCode);
+
+    // Call the legacy Oracle function TIDS_TAX_CALCULATE for one line. It returns the
+    // tax VALUE (0 when the item/customer has no applicable tax), so the caller never
+    // needs a tax %. Ref/SO links are 0 for direct entry.
+    private async Task<decimal> CalcLineTaxAsync(TaxCtx ctx, long invhSysId, string itemCode,
+        decimal qtyBu, decimal fcValWithoutDisc, decimal fcDiscVal, decimal fcVal, string uid, CancellationToken ct)
+    {
+        const string sql = @"SELECT NVL(TIDS_TAX_CALCULATE(
+            :CustCode, NULL, :InvhSysId, 'I', 'INSERT', 'INV', :TxnCode, :ItemCode,
+            :QtyBu, :ValWithoutDisc, :DiscVal, :FcVal, 0, 0, :CrUid, :RefFrom,
+            :RefSysId, :SoiSysId, :CompCode, :Dt, :CurrCode, :ExgeRate), 0) FROM DUAL";
+        var val = await _sql.ExecuteScalarAsync<decimal?>(sql, new
+        {
+            ctx.CustCode,
+            InvhSysId = invhSysId,
+            ctx.TxnCode,
+            ItemCode = itemCode,
+            QtyBu = qtyBu,
+            ValWithoutDisc = fcValWithoutDisc,
+            DiscVal = fcDiscVal,
+            FcVal = fcVal,
+            CrUid = uid,
+            ctx.RefFrom,
+            RefSysId = 0,
+            SoiSysId = 0,
+            ctx.CompCode,
+            ctx.Dt,
+            ctx.CurrCode,
+            ctx.ExgeRate,
+        }, ct);
+        return val ?? 0m;
+    }
+
+    // ── Live tax value for one grid line (called while the user fills the item
+    //    grid). Reads the header for its tax context; returns the same value the
+    //    save path will store, so the on-screen total matches what is saved. ──
+    [HttpPost("{sysId:long}/tax-calc")]
+    public async Task<IActionResult> TaxCalc(long sysId, [FromBody] TaxCalcDto dto, CancellationToken ct)
+    {
+        var head = await _db.OtInvoiceHeads.FirstOrDefaultAsync(x => x.InvhSysId == sysId, ct);
+        if (head is null) return NotFound();
+        if (string.IsNullOrWhiteSpace(dto.ItemCode)) return Ok(new { taxVal = 0m, net = 0m });
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var qty = dto.Qty ?? 0;
+        var rate = dto.Rate ?? 0;
+        var gross = qty * rate;
+        var discVal = Math.Round(gross * (dto.DiscPerc ?? 0) / 100m, 3);
+        var lineVal = gross - discVal;
+
+        var ctx = HeadTaxCtx(head);
+        var tax = Math.Round(await CalcLineTaxAsync(ctx, sysId, dto.ItemCode!, qty, gross, discVal, lineVal, uid, ct), 3);
+        return Ok(new { taxVal = tax, net = lineVal });
+    }
+
+    // Build the tax context from a saved header.
+    private static TaxCtx HeadTaxCtx(OtInvoiceHead h) => new(
+        h.InvhCustCode ?? "", h.InvhTxnCode ?? "", h.InvhCompCode ?? "", h.InvhCurrCode ?? "",
+        h.InvhExgeRate, h.InvhDt, string.IsNullOrWhiteSpace(h.InvhRefFrom) ? "DIR" : h.InvhRefFrom!, h.InvhDivnCode);
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
@@ -603,7 +707,7 @@ public class InvoiceController : ControllerBase
         delCustName = h.InvhDelCustName, delAdd1 = h.InvhDelAdd1, delAdd2 = h.InvhDelAdd2, delAdd3 = h.InvhDelAdd3,
         delCouCode = h.InvhDelCouCode, delCitCode = h.InvhDelCitCode, delAreCode = h.InvhDelAreCode,
         docTotal = h.InvhDocTotal, totTax = h.InvhTotTax, totIncTax = h.InvhTotIncTax,
-        aprStatus = h.InvhAprStatus,
+        aprStatus = h.InvhAprStatus, status = h.InvhStatus,
         crUid = h.InvhCrUid, crDt = h.InvhCrDt, updUid = h.InvhUpdUid, updDt = h.InvhUpdDt,
     };
 }
@@ -611,6 +715,15 @@ public class InvoiceController : ControllerBase
 public class InvoiceItemsDto
 {
     public List<InvoiceItemDto> Items { get; set; } = new();
+}
+
+/// <summary>One grid line's inputs for the live tax-value lookup.</summary>
+public class TaxCalcDto
+{
+    public string? ItemCode { get; set; }
+    public decimal? Qty { get; set; }
+    public decimal? Rate { get; set; }
+    public decimal? DiscPerc { get; set; }
 }
 
 public class InvoiceDto

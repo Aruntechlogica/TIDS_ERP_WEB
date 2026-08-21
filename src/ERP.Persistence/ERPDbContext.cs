@@ -771,7 +771,10 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
         {
             entity.ToTable("OT_INVOICE_HEAD");
             entity.HasKey(e => e.InvhSysId);
-            entity.Property(e => e.InvhSysId).HasColumnName("INVH_SYS_ID");
+            // INVH_SYS_ID is populated by the DB trigger TRG_INV_HEAD_INCRE
+            // (SEQ_OT_INVOICE_HEAD.NEXTVAL). Mark it store-generated so EF never
+            // inserts a value and reads the trigger's value back (RETURNING) after insert.
+            entity.Property(e => e.InvhSysId).HasColumnName("INVH_SYS_ID").ValueGeneratedOnAdd();
             entity.Property(e => e.InvhCompCode).HasColumnName("INVH_COMP_CODE").HasMaxLength(3);
             entity.Property(e => e.InvhDivnCode).HasColumnName("INVH_DIVN_CODE").HasMaxLength(6);
             entity.Property(e => e.InvhTxnCode).HasColumnName("INVH_TXN_CODE").HasMaxLength(3);
@@ -793,6 +796,7 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.InvhFcDiscVal).HasColumnName("INVH_FC_DISC_VAL");
             entity.Property(e => e.InvhDntofollowFlag).HasColumnName("INVH_DNTOFOLLOW_FLAG").HasMaxLength(1);
             entity.Property(e => e.InvhAprStatus).HasColumnName("INVH_APR_STATUS").HasMaxLength(1);
+            entity.Property(e => e.InvhStatus).HasColumnName("INVH_STATUS");
             entity.Property(e => e.InvhCinFlag).HasColumnName("INVH_CIN_FLAG").HasMaxLength(1);
             entity.Property(e => e.InvhLpoNo).HasColumnName("INVH_LPO_NO").HasMaxLength(20);
             entity.Property(e => e.InvhLpoDt).HasColumnName("INVH_LPO_DT");
