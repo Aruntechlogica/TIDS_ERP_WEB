@@ -13,6 +13,16 @@ export const MENU_ROUTES: Record<string, string> = {
   // needed when a menu's name doesn't resemble its master key at all.
 };
 
+/**
+ * Slugified menu name → master key, for menus whose label doesn't resemble the
+ * key even after plural/singular variants. Keep these specific: "categories"
+ * here means the Supplier-Related "Categories" leaf (OM_SUPP_CATEGORY).
+ */
+const NAME_ALIASES: Record<string, string> = {
+  categories: 'suppliercategory',
+  category: 'suppliercategory',
+};
+
 /** Routes that exist in the app but aren't driven by ADM_MENU. */
 export const STATIC_ROUTES = [
   { id: '__dashboard', name: 'Dashboard', path: '/', keywords: 'home overview' },
@@ -67,6 +77,8 @@ export function routeForMenu(
   // Legacy menus are inconsistently pluralised ("Reasons", "Terms", "Expenses")
   // while master keys are singular, so try the obvious variants before giving up.
   const key = slug(menuName ?? '');
+  const alias = NAME_ALIASES[key];
+  if (alias && MASTERS[alias]) return `/m/${alias}`;
   for (const candidate of nameVariants(key)) {
     if (MASTERS[candidate]) return `/m/${candidate}`;
   }

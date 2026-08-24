@@ -54,6 +54,18 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<FmMainSub> FmMainSubs => Set<FmMainSub>();
     public DbSet<OmReason> OmReasons => Set<OmReason>();
     public DbSet<OmCustGroupType> OmCustGroupTypes => Set<OmCustGroupType>();
+    public DbSet<OmSuppCategory> OmSuppCategories => Set<OmSuppCategory>();
+    public DbSet<OmSupplier> OmSuppliers => Set<OmSupplier>();
+    public DbSet<OmSuppBank> OmSuppBanks => Set<OmSuppBank>();
+    public DbSet<OmSuppTerm> OmSuppTerms => Set<OmSuppTerm>();
+    public DbSet<OmItemGroup> OmItemGroups => Set<OmItemGroup>();
+    public DbSet<OmItemSubGroup> OmItemSubGroups => Set<OmItemSubGroup>();
+    public DbSet<OmItemGroupDivision> OmItemGroupDivisions => Set<OmItemGroupDivision>();
+    public DbSet<OmItemType> OmItemTypes => Set<OmItemType>();
+    public DbSet<OmItemSubType> OmItemSubTypes => Set<OmItemSubType>();
+    public DbSet<OmUom> OmUoms => Set<OmUom>();
+    public DbSet<OmItemUom> OmItemUoms => Set<OmItemUom>();
+    public DbSet<OmSuppItem> OmSuppItems => Set<OmSuppItem>();
     public DbSet<OmCustGroup> OmCustGroups => Set<OmCustGroup>();
     public DbSet<OmCustomer> OmCustomers => Set<OmCustomer>();
     public DbSet<OmCustComp> OmCustComps => Set<OmCustComp>();
@@ -375,21 +387,130 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.TranType).HasColumnName("TRAN_TYPE");
         });
 
+        builder.Entity<OmUom>(entity =>
+        {
+            entity.ToTable("OM_UOM");
+            entity.HasKey(e => e.UomCode);
+            entity.Property(e => e.UomCode).HasColumnName("UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.UomName).HasColumnName("UOM_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.UomShortName).HasColumnName("UOM_SHORT_NAME").HasMaxLength(15).IsRequired();
+            entity.Property(e => e.UomFrzFlag).HasColumnName("UOM_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.UomCrUid).HasColumnName("UOM_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.UomCrDt).HasColumnName("UOM_CR_DT");
+            entity.Property(e => e.UomModUid).HasColumnName("UOM_MOD_UID").HasMaxLength(10);
+            entity.Property(e => e.UomModDt).HasColumnName("UOM_MOD_DT");
+        });
+
         builder.Entity<OmItem>(entity =>
         {
-            entity.HasNoKey().ToTable("OM_ITEM");
-            entity.Property(e => e.ItemCode).HasColumnName("ITEM_CODE");
-            entity.Property(e => e.ItemName).HasColumnName("ITEM_NAME");
-            entity.Property(e => e.ItemUomCode).HasColumnName("ITEM_UOM_CODE");
-            entity.Property(e => e.ItemCategory).HasColumnName("ITEM_CATEGORY");
-            entity.Property(e => e.ItemFrzFlag).HasColumnName("ITEM_FRZ_FLAG");
+            entity.ToTable("OM_ITEM");
+            entity.HasKey(e => e.ItemCode);
+            entity.Property(e => e.ItemCode).HasColumnName("ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.ItemName).HasColumnName("ITEM_NAME").HasMaxLength(100);
+            entity.Property(e => e.ItemShortName).HasColumnName("ITEM_SHORT_NAME").HasMaxLength(30);
+            entity.Property(e => e.ItemLongName1).HasColumnName("ITEM_LONG_NAME_1").HasMaxLength(2000);
+            entity.Property(e => e.ItemLongName2).HasColumnName("ITEM_LONG_NAME_2").HasMaxLength(2000);
+            entity.Property(e => e.ItemIgCode).HasColumnName("ITEM_IG_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemIsgCode).HasColumnName("ITEM_ISG_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemItCode).HasColumnName("ITEM_IT_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemIstCode).HasColumnName("ITEM_IST_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemEqmtCode).HasColumnName("ITEM_EQMT_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemSeqmtCode).HasColumnName("ITEM_SEQMT_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemMakeCode).HasColumnName("ITEM_MAKE_CODE").HasMaxLength(5);
+            entity.Property(e => e.ItemUomCode).HasColumnName("ITEM_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.ItemCategory).HasColumnName("ITEM_CATEGORY").HasMaxLength(1);
+            entity.Property(e => e.ItemShelfMth).HasColumnName("ITEM_SHELF_MTH");
+            entity.Property(e => e.ItemAbc).HasColumnName("ITEM_ABC").HasMaxLength(1);
+            entity.Property(e => e.ItemVed).HasColumnName("ITEM_VED").HasMaxLength(1);
+            entity.Property(e => e.ItemMinStk).HasColumnName("ITEM_MIN_STK");
+            entity.Property(e => e.ItemMaxStk).HasColumnName("ITEM_MAX_STK");
+            entity.Property(e => e.ItemRordLvl).HasColumnName("ITEM_RORD_LVL");
+            entity.Property(e => e.ItemRordQty).HasColumnName("ITEM_RORD_QTY");
+            entity.Property(e => e.ItemLeadTime).HasColumnName("ITEM_LEAD_TIME");
+            entity.Property(e => e.ItemGrossWt).HasColumnName("ITEM_GROSS_WT");
+            entity.Property(e => e.ItemNetWt).HasColumnName("ITEM_NET_WT");
+            entity.Property(e => e.ItemVol).HasColumnName("ITEM_VOL");
+            entity.Property(e => e.ItemPurPrice).HasColumnName("ITEM_PUR_PRICE");
+            entity.Property(e => e.ItemBatchYn).HasColumnName("ITEM_BATCH_YN").HasMaxLength(1);
+            entity.Property(e => e.ItemSupersededYn).HasColumnName("ITEM_SUPERSEDED_YN").HasMaxLength(1);
+            entity.Property(e => e.ItemSnoYn).HasColumnName("ITEM_SNO_YN").HasMaxLength(1);
+            entity.Property(e => e.ItemFrzFlag).HasColumnName("ITEM_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.ItemMultiFlag).HasColumnName("ITEM_MULTI_FLAG").HasMaxLength(1);
+            entity.Property(e => e.ItemCompCode).HasColumnName("ITEM_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.ItemMrktngCost).HasColumnName("ITEM_MRKTNG_COST");
+            entity.Property(e => e.ItemDesc).HasColumnName("ITEM_DESC").HasMaxLength(4000);
+            entity.Property(e => e.ItemWac).HasColumnName("ITEM_WAC");
+            entity.Property(e => e.ItemArabic).HasColumnName("ITEM_ARABIC").HasMaxLength(100);
+            entity.Property(e => e.ItemVatPerc).HasColumnName("ITEM_VAT_PERC");
+            entity.Property(e => e.ItemVatVal).HasColumnName("ITEM_VAT_VAL");
+            entity.Property(e => e.ItemExpiryYn).HasColumnName("ITEM_EXPIRY_YN").HasMaxLength(1);
+            entity.Property(e => e.ItemExpDate).HasColumnName("ITEM_EXP_DATE");
+            entity.Property(e => e.ItemBrand).HasColumnName("ITEM_BRAND").HasMaxLength(100);
+            entity.Property(e => e.ItemCrUid).HasColumnName("ITEM_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.ItemCrDt).HasColumnName("ITEM_CR_DT");
+            entity.Property(e => e.ItemUpdUid).HasColumnName("ITEM_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.ItemUpdDt).HasColumnName("ITEM_UPD_DT");
+        });
+
+        builder.Entity<OmItemUom>(entity =>
+        {
+            entity.ToTable("OM_ITEM_UOM");
+            entity.HasKey(e => new { e.IuItemCode, e.IuUomCode });
+            entity.Property(e => e.IuItemCode).HasColumnName("IU_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.IuUomCode).HasColumnName("IU_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.IuMaxLoose).HasColumnName("IU_MAX_LOOSE");
+            entity.Property(e => e.IuUnits).HasColumnName("IU_UNITS");
+            entity.Property(e => e.IuWeight).HasColumnName("IU_WEIGHT");
+            entity.Property(e => e.IuWidth).HasColumnName("IU_WIDTH");
+            entity.Property(e => e.IuLength).HasColumnName("IU_LENGTH");
+            entity.Property(e => e.IuHeight).HasColumnName("IU_HEIGHT");
+            entity.Property(e => e.IuFrzFlag).HasColumnName("IU_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.IuCbm).HasColumnName("IU_CBM");
+            entity.Property(e => e.Iu20gp).HasColumnName("IU_20GP");
+            entity.Property(e => e.Iu40hq).HasColumnName("IU_40HQ");
+            entity.Property(e => e.IuNoOfUnInPallets).HasColumnName("IU_NO_OF_UN_IN_PALLETS");
+            entity.Property(e => e.IuNetWt).HasColumnName("IU_NET_WT");
+            entity.Property(e => e.IuGrossWt).HasColumnName("IU_GROSS_WT");
+            entity.Property(e => e.IuCrUid).HasColumnName("IU_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.IuCrDt).HasColumnName("IU_CR_DT");
+            entity.Property(e => e.IuUpdUid).HasColumnName("IU_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.IuUpdDt).HasColumnName("IU_UPD_DT");
+        });
+
+        builder.Entity<OmSuppItem>(entity =>
+        {
+            entity.ToTable("OM_SUPP_ITEM");
+            entity.HasKey(e => new { e.SiSuppCode, e.SiItemCode, e.SiCompCode, e.SiUomCode, e.SiEffFrmDt });
+            entity.Property(e => e.SiSuppCode).HasColumnName("SI_SUPP_CODE").HasMaxLength(6);
+            entity.Property(e => e.SiItemCode).HasColumnName("SI_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.SiCompCode).HasColumnName("SI_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.SiUomCode).HasColumnName("SI_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.SiEffFrmDt).HasColumnName("SI_EFF_FRM_DT");
+            entity.Property(e => e.SiEffToDt).HasColumnName("SI_EFF_TO_DT");
+            entity.Property(e => e.SiPerc).HasColumnName("SI_PERC");
+            entity.Property(e => e.SiRate).HasColumnName("SI_RATE");
+            entity.Property(e => e.SiSuppItemCode).HasColumnName("SI_SUPP_ITEM_CODE").HasMaxLength(50);
+            entity.Property(e => e.SiBarCode).HasColumnName("SI_BAR_CODE").HasMaxLength(200);
+            entity.Property(e => e.SiFrzFlag).HasColumnName("SI_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.SiCrUid).HasColumnName("SI_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.SiCrDt).HasColumnName("SI_CR_DT");
+            entity.Property(e => e.SiUpdUid).HasColumnName("SI_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.SiUpdDt).HasColumnName("SI_UPD_DT");
         });
 
         builder.Entity<OmItemUomBarcode>(entity =>
         {
-            entity.HasNoKey().ToTable("OM_ITEM_UOM_BARCODE");
-            entity.Property(e => e.IubItemCode).HasColumnName("IUB_ITEM_CODE");
-            entity.Property(e => e.IubBarCode).HasColumnName("IUB_BAR_CODE");
+            entity.ToTable("OM_ITEM_UOM_BARCODE");
+            entity.HasKey(e => e.IubSysId);
+            entity.Property(e => e.IubSysId).HasColumnName("IUB_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.IubItemCode).HasColumnName("IUB_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.IubUomCode).HasColumnName("IUB_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.IubBarCode).HasColumnName("IUB_BAR_CODE").HasMaxLength(200);
+            entity.Property(e => e.IubRowVer).HasColumnName("IUB_ROW_VER");
+            entity.Property(e => e.IubCrUid).HasColumnName("IUB_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.IubCrDt).HasColumnName("IUB_CR_DT");
+            entity.Property(e => e.IubUpdUid).HasColumnName("IUB_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.IubUpdDt).HasColumnName("IUB_UPD_DT");
         });
 
         builder.Entity<OsLocnCurrStk>(entity =>
@@ -599,6 +720,158 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.CgtCrDt).HasColumnName("CGT_CR_DT");
             entity.Property(e => e.CgtUpdUid).HasColumnName("CGT_UPD_UID").HasMaxLength(10);
             entity.Property(e => e.CgtUpdDt).HasColumnName("CGT_UPD_DT");
+        });
+
+        builder.Entity<OmSuppCategory>(entity =>
+        {
+            entity.ToTable("OM_SUPP_CATEGORY");
+            entity.HasKey(e => e.ScCode);
+            entity.Property(e => e.ScCode).HasColumnName("SC_CODE").HasMaxLength(5);
+            entity.Property(e => e.ScName).HasColumnName("SC_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.ScShortName).HasColumnName("SC_SHORT_NAME").HasMaxLength(15).IsRequired();
+            entity.Property(e => e.ScFrzFlag).HasColumnName("SC_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.ScCrUid).HasColumnName("SC_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.ScCrDt).HasColumnName("SC_CR_DT");
+            entity.Property(e => e.ScUpdUid).HasColumnName("SC_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.ScUpdDt).HasColumnName("SC_UPD_DT");
+        });
+
+        builder.Entity<OmSupplier>(entity =>
+        {
+            entity.ToTable("OM_SUPPLIER");
+            entity.HasKey(e => e.SuppCode);
+            entity.Property(e => e.SuppCode).HasColumnName("SUPP_CODE").HasMaxLength(6);
+            entity.Property(e => e.SuppMainAcntCode).HasColumnName("SUPP_MAIN_ACNT_CODE").HasMaxLength(6).IsRequired();
+            entity.Property(e => e.SuppName).HasColumnName("SUPP_NAME").HasMaxLength(60).IsRequired();
+            entity.Property(e => e.SuppShortName).HasColumnName("SUPP_SHORT_NAME").HasMaxLength(15).IsRequired();
+            entity.Property(e => e.SuppLongName).HasColumnName("SUPP_LONG_NAME").HasMaxLength(2000);
+            entity.Property(e => e.SuppChequeName).HasColumnName("SUPP_CHEQUE_NAME").HasMaxLength(60);
+            entity.Property(e => e.SuppAdd1).HasColumnName("SUPP_ADD_1").HasMaxLength(60);
+            entity.Property(e => e.SuppAdd2).HasColumnName("SUPP_ADD_2").HasMaxLength(60);
+            entity.Property(e => e.SuppAdd3).HasColumnName("SUPP_ADD_3").HasMaxLength(60);
+            entity.Property(e => e.SuppContact).HasColumnName("SUPP_CONTACT").HasMaxLength(15);
+            entity.Property(e => e.SuppPhone).HasColumnName("SUPP_PHONE").HasMaxLength(30);
+            entity.Property(e => e.SuppTelexFax).HasColumnName("SUPP_TELEX_FAX").HasMaxLength(30);
+            entity.Property(e => e.SuppEmail).HasColumnName("SUPP_EMAIL").HasMaxLength(30);
+            entity.Property(e => e.SuppCrLmtAmt).HasColumnName("SUPP_CR_LMT_AMT");
+            entity.Property(e => e.SuppCrLmtDays).HasColumnName("SUPP_CR_LMT_DAYS");
+            entity.Property(e => e.SuppCouCode).HasColumnName("SUPP_COU_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.SuppCitCode).HasColumnName("SUPP_CIT_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.SuppAreCode).HasColumnName("SUPP_ARE_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.SuppScCode).HasColumnName("SUPP_SC_CODE").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.SuppBankAcnt).HasColumnName("SUPP_BANK_ACNT").HasMaxLength(15);
+            entity.Property(e => e.SuppBankName).HasColumnName("SUPP_BANK_NAME").HasMaxLength(30);
+            entity.Property(e => e.SuppBankBranch).HasColumnName("SUPP_BANK_BRANCH").HasMaxLength(30);
+            entity.Property(e => e.SuppRemarks).HasColumnName("SUPP_REMARKS").HasMaxLength(2000);
+            entity.Property(e => e.SuppFrzFlag).HasColumnName("SUPP_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.SuppVatNo).HasColumnName("SUPP_VAT_NO").HasMaxLength(100);
+            entity.Property(e => e.SuppCrUid).HasColumnName("SUPP_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.SuppCrDt).HasColumnName("SUPP_CR_DT");
+            entity.Property(e => e.SuppUpdUid).HasColumnName("SUPP_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.SuppUpdDt).HasColumnName("SUPP_UPD_DT");
+        });
+
+        builder.Entity<OmSuppBank>(entity =>
+        {
+            entity.ToTable("OM_SUPP_BANK");
+            entity.HasKey(e => new { e.SbSuppCode, e.SbBnkId });
+            entity.Property(e => e.SbSuppCode).HasColumnName("SB_SUPP_CODE").HasMaxLength(6);
+            entity.Property(e => e.SbBnkId).HasColumnName("SB_BNK_ID").HasMaxLength(15);
+            entity.Property(e => e.SbBranch).HasColumnName("SB_BRANCH").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.SbAcntNo).HasColumnName("SB_ACNT_NO").HasMaxLength(15);
+            entity.Property(e => e.SbFrzFlag).HasColumnName("SB_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.SbCrUid).HasColumnName("SB_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.SbCrDt).HasColumnName("SB_CR_DT");
+            entity.Property(e => e.SbUpdUid).HasColumnName("SB_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.SbUpdDt).HasColumnName("SB_UPD_DT");
+        });
+
+        builder.Entity<OmSuppTerm>(entity =>
+        {
+            entity.ToTable("OM_SUPP_TERM");
+            entity.HasKey(e => new { e.StSuppCode, e.StTermCode });
+            entity.Property(e => e.StSuppCode).HasColumnName("ST_SUPP_CODE").HasMaxLength(6);
+            entity.Property(e => e.StTermCode).HasColumnName("ST_TERM_CODE").HasMaxLength(5);
+            entity.Property(e => e.StFrzFlag).HasColumnName("ST_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.StCrUid).HasColumnName("ST_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.StCrDt).HasColumnName("ST_CR_DT");
+            entity.Property(e => e.StUpdUid).HasColumnName("ST_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.StUpdDt).HasColumnName("ST_UPD_DT");
+        });
+
+        builder.Entity<OmItemGroup>(entity =>
+        {
+            entity.ToTable("OM_ITEM_GROUP");
+            entity.HasKey(e => e.IgCode);
+            entity.Property(e => e.IgCode).HasColumnName("IG_CODE").HasMaxLength(5);
+            entity.Property(e => e.IgName).HasColumnName("IG_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.IgShortName).HasColumnName("IG_SHORT_NAME").HasMaxLength(15).IsRequired();
+            entity.Property(e => e.IgCompCode).HasColumnName("IG_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.IgDivnCode).HasColumnName("IG_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.IgFrzFlag).HasColumnName("IG_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.IgCrUid).HasColumnName("IG_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.IgCrDt).HasColumnName("IG_CR_DT");
+            entity.Property(e => e.IgUpdUid).HasColumnName("IG_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.IgUpdDt).HasColumnName("IG_UPD_DT");
+        });
+
+        builder.Entity<OmItemSubGroup>(entity =>
+        {
+            entity.ToTable("OM_ITEM_SUB_GROUP");
+            entity.HasKey(e => new { e.IsgIgCode, e.IsgCode });
+            entity.Property(e => e.IsgIgCode).HasColumnName("ISG_IG_CODE").HasMaxLength(5);
+            entity.Property(e => e.IsgCode).HasColumnName("ISG_CODE").HasMaxLength(5);
+            entity.Property(e => e.IsgName).HasColumnName("ISG_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.IsgShortName).HasColumnName("ISG_SHORT_NAME").HasMaxLength(15).IsRequired();
+            entity.Property(e => e.IsgFrzFlag).HasColumnName("ISG_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.IsgCrUid).HasColumnName("ISG_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.IsgCrDt).HasColumnName("ISG_CR_DT");
+            entity.Property(e => e.IsgUpdUid).HasColumnName("ISG_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.IsgUpdDt).HasColumnName("ISG_UPD_DT");
+        });
+
+        builder.Entity<OmItemGroupDivision>(entity =>
+        {
+            entity.ToTable("OM_ITEM_GROUP_DIVISION");
+            entity.HasKey(e => new { e.IgdCode, e.IgdCompCode, e.IgdDivnCode });
+            entity.Property(e => e.IgdCode).HasColumnName("IGD_CODE").HasMaxLength(5);
+            entity.Property(e => e.IgdCompCode).HasColumnName("IGD_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.IgdDivnCode).HasColumnName("IGD_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.IgdFrzFlag).HasColumnName("IGD_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.IgdDftFlag).HasColumnName("IGD_DFT_FLAG").HasMaxLength(1);
+            entity.Property(e => e.IgdCrUid).HasColumnName("IGD_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.IgdCrDt).HasColumnName("IGD_CR_DT");
+            entity.Property(e => e.IgdUpdUid).HasColumnName("IGD_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.IgdUpdDt).HasColumnName("IGD_UPD_DT");
+        });
+
+        builder.Entity<OmItemType>(entity =>
+        {
+            entity.ToTable("OM_ITEM_TYPE");
+            entity.HasKey(e => e.ItCode);
+            entity.Property(e => e.ItCode).HasColumnName("IT_CODE").HasMaxLength(10);
+            entity.Property(e => e.ItName).HasColumnName("IT_NAME").HasMaxLength(20);
+            entity.Property(e => e.ItShortName).HasColumnName("IT_SHORT_NAME").HasMaxLength(15);
+            entity.Property(e => e.ItFrzFlag).HasColumnName("IT_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.ItCrUid).HasColumnName("IT_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.ItCrDt).HasColumnName("IT_CR_DT");
+            entity.Property(e => e.ItModUid).HasColumnName("IT_MOD_UID").HasMaxLength(10);
+            entity.Property(e => e.ItModDt).HasColumnName("IT_MOD_DT");
+        });
+
+        builder.Entity<OmItemSubType>(entity =>
+        {
+            entity.ToTable("OM_ITEM_SUB_TYPE");
+            entity.HasKey(e => new { e.IstItCode, e.IstCode });
+            entity.Property(e => e.IstItCode).HasColumnName("IST_IT_CODE").HasMaxLength(5);
+            entity.Property(e => e.IstCode).HasColumnName("IST_CODE").HasMaxLength(5);
+            entity.Property(e => e.IstName).HasColumnName("IST_NAME").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.IstShortName).HasColumnName("IST_SHORT_NAME").HasMaxLength(15).IsRequired();
+            entity.Property(e => e.IstFrzFlag).HasColumnName("IST_FRZ_FLAG").HasMaxLength(1);
+            entity.Property(e => e.IstCrUid).HasColumnName("IST_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.IstCrDt).HasColumnName("IST_CR_DT");
+            entity.Property(e => e.IstModUid).HasColumnName("IST_MOD_UID").HasMaxLength(10);
+            entity.Property(e => e.IstModDt).HasColumnName("IST_MOD_DT");
         });
 
         builder.Entity<OmCustGroup>(entity =>

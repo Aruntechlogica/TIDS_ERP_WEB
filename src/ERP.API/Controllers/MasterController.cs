@@ -49,17 +49,63 @@ public class MasterController : ControllerBase
     {
         if (!MasterRegistry.TryGet(key, out var def)) return NotFound($"Unknown master '{key}'.");
 
-        var display = Prop(def, def.DisplayProp);
-        // Materialise first (plain SELECT *), then order/project in memory — the reflection
-        // calls below must never end up inside the EF expression tree (they can't be translated).
-        var all = LoadAll(def.EntityType);
+        var displayKey = Camel(def.DisplayProp);
 
-        var rows = all
-            .OrderBy(e => display.GetValue(e) as string ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-            .Select(e => ToDict(def, e))
-            .ToList();
+        // When the master declares a trimmed list (ListProps), read ONLY those columns
+        // from the DB — never the whole row. For a wide table like OM_ITEM this avoids
+        // pulling large text columns (ITEM_DESC, long names) for hundreds of rows.
+        List<Dictionary<string, object?>> rows;
+        if (def.ListProps is not null)
+        {
+            rows = LoadListProjected(def)
+                .OrderBy(r => (r.TryGetValue(displayKey, out var v) ? v as string : null) ?? string.Empty,
+                         StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        else
+        {
+            var display = Prop(def, def.DisplayProp);
+            var all = LoadAll(def.EntityType);
+            rows = all
+                .OrderBy(e => display.GetValue(e) as string ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .Select(e => ToListDict(def, e))
+                .ToList();
+        }
 
         return Ok(rows);
+    }
+
+    // ── Paged list ──────────────────────────────────────────────────────
+    // Returns { rows, total } for one page. Used by the main list screen so wide
+    // tables load 30 rows at a time (infinite scroll) with server-side search. Small
+    // masters and child grids keep using the plain list above.
+    [HttpGet("{key}/page")]
+    public IActionResult Page(string key, [FromQuery] string? search, [FromQuery] int offset = 0, [FromQuery] int limit = 30)
+    {
+        if (!MasterRegistry.TryGet(key, out var def)) return NotFound($"Unknown master '{key}'.");
+        if (offset < 0) offset = 0;
+        if (limit is <= 0 or > 500) limit = 30;
+        var q = (search ?? string.Empty).Trim();
+
+        // Projected masters (e.g. Item): page + search in the database. No exact total
+        // (COUNT is a full scan) — the client uses hasMore for its "load more" gate.
+        if (def.ListProps is not null)
+        {
+            var (rows, hasMore) = LoadListPage(def, q, offset, limit);
+            return Ok(new { rows, total = (int?)null, hasMore });
+        }
+
+        // Small masters: load, project, filter and slice in memory — cheap, so an exact
+        // total is fine here. Same response shape keeps the client code uniform.
+        var display = Prop(def, def.DisplayProp);
+        var all = LoadAll(def.EntityType)
+            .OrderBy(e => display.GetValue(e) as string ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .Select(e => ToListDict(def, e));
+        var list = q.Length == 0
+            ? all.ToList()
+            : all.Where(d => d.Values.Any(v => v is string s && s.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+        var pageRows = list.Skip(offset).Take(limit).ToList();
+        return Ok(new { rows = pageRows, total = (int?)list.Count, hasMore = offset + limit < list.Count });
     }
 
     // ── Single ──────────────────────────────────────────────────────────
@@ -78,24 +124,31 @@ public class MasterController : ControllerBase
     {
         if (!MasterRegistry.TryGet(key, out var def)) return NotFound($"Unknown master '{key}'.");
 
-        // Every part of the key must be supplied on create (one part for most masters).
-        var keyValues = new List<string>();
+        // Every part of the key must be supplied on create — except a generated key,
+        // which the server assigns (MAX+1) below.
+        var keyValues = new List<string?>();
         foreach (var kp in def.KeyProps)
         {
+            if (kp == def.GeneratedKeyProp) { keyValues.Add(null); continue; }
             var v = ReadValue(body, kp) as string;
             if (string.IsNullOrWhiteSpace(v)) return BadRequest($"{Label(kp)} is required.");
             keyValues.Add(v.Trim());
         }
 
-        // Null-check a fetched key rather than AnyAsync (Oracle renders a bare FALSE → ORA-00904).
-        if (await FindAsync(def, JoinKey(keyValues)) is not null)
-            return Conflict($"A record with key '{JoinKey(keyValues)}' already exists.");
+        // Uniqueness check only when the full key is client-supplied (a generated key is
+        // unique by construction). Null-check a fetched key rather than AnyAsync (Oracle
+        // renders a bare FALSE → ORA-00904).
+        if (def.GeneratedKeyProp is null && await FindAsync(def, JoinKey(keyValues!)) is not null)
+            return Conflict($"A record with key '{JoinKey(keyValues!)}' already exists.");
 
         var entity = Activator.CreateInstance(def.EntityType)!;
         for (var i = 0; i < def.KeyProps.Count; i++)
         {
             var kp = Prop(def, def.KeyProps[i]);
-            kp.SetValue(entity, Convert.ChangeType(keyValues[i], Underlying(kp)));
+            var val = def.KeyProps[i] == def.GeneratedKeyProp
+                ? NextId(def, def.KeyProps[i])
+                : Convert.ChangeType(keyValues[i]!, Underlying(kp));
+            kp.SetValue(entity, val);
         }
         ApplyEditableFields(def, entity, body);
         ApplyDefaults(def, entity);
@@ -258,6 +311,164 @@ public class MasterController : ControllerBase
 
     // ───────────────────────── helpers ─────────────────────────
 
+    // Read only the ListProps (+ key/freeze/display) columns straight from the table,
+    // so wide/large columns are never fetched for the list. Column and table names come
+    // from the EF model (not user input), so the SELECT is safe to build by string.
+    private List<Dictionary<string, object?>> LoadListProjected(MasterDef def)
+    {
+        var et = _db.Model.FindEntityType(def.EntityType)
+                 ?? throw new InvalidOperationException($"No EF mapping for {def.EntityType.Name}.");
+        var table = et.GetTableName()!;
+        var schema = et.GetSchema();
+        var storeObj = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, schema);
+
+        // Props to fetch: the grid columns plus key, freeze and display.
+        var props = new List<string>();
+        void Add(string p) { if (!props.Contains(p)) props.Add(p); }
+        foreach (var p in def.ListProps!) Add(p);
+        foreach (var kp in def.KeyProps) Add(kp);
+        if (def.FreezeProp != null) Add(def.FreezeProp);
+        Add(def.DisplayProp);
+
+        var cols = props.Select(p =>
+        {
+            var col = et.FindProperty(p)!.GetColumnName(storeObj)!;
+            var field = def.Fields.FirstOrDefault(f => f.Prop == p);
+            return (prop: p, col, field);
+        }).ToList();
+
+        var qualified = string.IsNullOrEmpty(schema) ? table : $"{schema}.{table}";
+        var sql = $"SELECT {string.Join(", ", cols.Select(c => c.col))} FROM {qualified}";
+
+        var conn = _db.Database.GetDbConnection();
+        var weOpened = conn.State != System.Data.ConnectionState.Open;
+        if (weOpened) conn.Open();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            using var reader = cmd.ExecuteReader();
+            var rows = new List<Dictionary<string, object?>>();
+            while (reader.Read())
+            {
+                var dict = new Dictionary<string, object?>();
+                for (var i = 0; i < cols.Count; i++)
+                {
+                    var (prop, _, field) = cols[i];
+                    var raw = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    dict[Camel(prop)] =
+                        field?.IsYnFlag == true ? IsY(raw as string)
+                        : field?.IsDate == true ? (raw is DateTime d ? d.ToString("yyyy-MM-dd") : null)
+                        : raw;
+                }
+                rows.Add(dict);
+            }
+            return rows;
+        }
+        finally { if (weOpened) conn.Close(); }
+    }
+
+    // One page of a projected master, with optional search — all done in Oracle so
+    // only the list columns for one page ever come back. No COUNT(*): we fetch one
+    // extra row and report `hasMore` from it, avoiding a full scan on every request.
+    // Search matches each string column individually (index-friendly: a function-based
+    // index on UPPER(col) can serve it), never a concatenation of all columns.
+    private (List<Dictionary<string, object?>> rows, bool hasMore) LoadListPage(MasterDef def, string search, int offset, int limit)
+    {
+        var et = _db.Model.FindEntityType(def.EntityType)!;
+        var table = et.GetTableName()!;
+        var schema = et.GetSchema();
+        var storeObj = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, schema);
+
+        var props = new List<string>();
+        void Add(string p) { if (!props.Contains(p)) props.Add(p); }
+        foreach (var p in def.ListProps!) Add(p);
+        foreach (var kp in def.KeyProps) Add(kp);
+        if (def.FreezeProp != null) Add(def.FreezeProp);
+        Add(def.DisplayProp);
+
+        var cols = props.Select(p =>
+        {
+            var efp = et.FindProperty(p)!;
+            return (prop: p, col: efp.GetColumnName(storeObj)!, isString: efp.ClrType == typeof(string),
+                    field: def.Fields.FirstOrDefault(f => f.Prop == p));
+        }).ToList();
+
+        var qualified = string.IsNullOrEmpty(schema) ? table : $"{schema}.{table}";
+        var displayCol = cols.First(c => c.prop == def.DisplayProp).col;
+
+        var searchCols = search.Length > 0 ? cols.Where(c => c.isString).ToList() : new();
+        var where = searchCols.Count > 0
+            ? " WHERE (" + string.Join(" OR ", searchCols.Select((c, i) => $"UPPER({c.col}) LIKE :q{i}")) + ")"
+            : "";
+
+        // Fetch one more than asked; if it comes back there is a next page.
+        var selectSql = $"SELECT {string.Join(", ", cols.Select(c => c.col))} FROM {qualified}{where} " +
+                        $"ORDER BY {displayCol} OFFSET {offset} ROWS FETCH NEXT {limit + 1} ROWS ONLY";
+
+        var conn = _db.Database.GetDbConnection();
+        var weOpened = conn.State != System.Data.ConnectionState.Open;
+        if (weOpened) conn.Open();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = selectSql;
+            for (var i = 0; i < searchCols.Count; i++)
+            {
+                var p = cmd.CreateParameter();
+                p.ParameterName = $"q{i}";
+                p.Value = $"%{search.ToUpperInvariant()}%";
+                cmd.Parameters.Add(p);
+            }
+
+            var rows = new List<Dictionary<string, object?>>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var dict = new Dictionary<string, object?>();
+                for (var i = 0; i < cols.Count; i++)
+                {
+                    var (prop, _, _, field) = cols[i];
+                    var raw = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    dict[Camel(prop)] =
+                        field?.IsYnFlag == true ? IsY(raw as string)
+                        : field?.IsDate == true ? (raw is DateTime d ? d.ToString("yyyy-MM-dd") : null)
+                        : raw;
+                }
+                rows.Add(dict);
+            }
+
+            var hasMore = rows.Count > limit;
+            if (hasMore) rows.RemoveAt(rows.Count - 1);
+            return (rows, hasMore);
+        }
+        finally { if (weOpened) conn.Close(); }
+    }
+
+    // Next surrogate id for a generated key: MAX(col)+1, converted to the key's CLR
+    // type. Fine for low-concurrency child grids (barcodes); a sequence would be
+    // stronger under heavy concurrent inserts.
+    private object NextId(MasterDef def, string prop)
+    {
+        var et = _db.Model.FindEntityType(def.EntityType)!;
+        var storeObj = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier
+            .Table(et.GetTableName()!, et.GetSchema());
+        var col = et.FindProperty(prop)!.GetColumnName(storeObj)!;
+        var qualified = string.IsNullOrEmpty(et.GetSchema()) ? et.GetTableName() : $"{et.GetSchema()}.{et.GetTableName()}";
+
+        var conn = _db.Database.GetDbConnection();
+        var weOpened = conn.State != System.Data.ConnectionState.Open;
+        if (weOpened) conn.Open();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT NVL(MAX({col}),0)+1 FROM {qualified}";
+            var next = Convert.ToInt64(cmd.ExecuteScalar());
+            return Convert.ChangeType(next, Underlying(Prop(def, prop)));
+        }
+        finally { if (weOpened) conn.Close(); }
+    }
+
     private List<object> LoadAll(Type entityType)
     {
         // DbContext.Set<TEntity>() is generic-only; reach it via reflection. Enumerating the
@@ -268,6 +479,8 @@ public class MasterController : ControllerBase
             .First(m => m.Name == "Set" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0)
             .MakeGenericMethod(entityType);
         var set = (IQueryable)setMethod.Invoke(_db, null)!;
+        // Read-only list: skip EF change-tracking so 700 wide rows aren't tracked.
+        _db.ChangeTracker.QueryTrackingBehavior = Microsoft.EntityFrameworkCore.QueryTrackingBehavior.NoTracking;
         var list = new List<object>();
         foreach (var e in set) list.Add(e);
         return list;
@@ -374,6 +587,30 @@ public class MasterController : ControllerBase
     }
 
     /// <summary>Serialise an entity to a camelCase dict, mapping 'Y'/'N' flag columns to bools.</summary>
+    // List projection: only the props the grid shows (def.ListProps), keeping the key
+    // and freeze column so rows stay addressable/statused. Falls back to the full dict
+    // when a master hasn't opted into a trimmed list.
+    private static Dictionary<string, object?> ToListDict(MasterDef def, object entity)
+    {
+        if (def.ListProps is null) return ToDict(def, entity);
+
+        var wanted = new HashSet<string>(def.ListProps, StringComparer.Ordinal);
+        foreach (var kp in def.KeyProps) wanted.Add(kp);
+        if (def.FreezeProp != null) wanted.Add(def.FreezeProp);
+
+        var dict = new Dictionary<string, object?>();
+        foreach (var field in def.Fields)
+        {
+            if (!wanted.Contains(field.Prop)) continue;
+            var raw = def.EntityType.GetProperty(field.Prop)!.GetValue(entity);
+            dict[Camel(field.Prop)] =
+                field.IsYnFlag ? IsY(raw as string)
+                : field.IsDate ? (raw is DateTime d ? d.ToString("yyyy-MM-dd") : null)
+                : raw;
+        }
+        return dict;
+    }
+
     private static Dictionary<string, object?> ToDict(MasterDef def, object entity)
     {
         var dict = new Dictionary<string, object?>();

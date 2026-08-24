@@ -4,7 +4,7 @@
 // (ERP.API/Masters/MasterRegistry.cs), and map its ADM_MENU id → `/m/<key>` in ../menuRoutes.ts.
 // No new component or controller is needed — MasterPage.tsx renders the whole screen from this.
 import { lazy, type ComponentType } from 'react';
-import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Contact, Landmark, Wallet, Tag, type LucideIcon } from 'lucide-react';
+import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Contact, Landmark, Wallet, Tag, Truck, Boxes, Layers, Package, Ruler, type LucideIcon } from 'lucide-react';
 
 export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color' | 'date';
 
@@ -224,6 +224,208 @@ export const MASTERS: Record<string, MasterConfig> = {
       { name: 'cgtFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Group Type Info' },
     ],
     searchKeys: ['cgtCode', 'cgtName', 'cgtShortName'],
+  },
+
+  // ── Supplier Category (OM_SUPP_CATEGORY) ──
+  // Menu name "Supplier Category" slugifies to suppliercategory, matching the key,
+  // so the sidebar link resolves with no MENU_ROUTES entry.
+  suppliercategory: {
+    key: 'suppliercategory',
+    title: 'Supplier Category',
+    subtitle: 'Maintain supplier categories (OM_SUPP_CATEGORY).',
+    icon: Truck,
+    keyFields: ['scCode'],
+    displayField: 'scName',
+    columns: [
+      { field: 'scCode', label: 'Code' },
+      { field: 'scName', label: 'Name' },
+      { field: 'scShortName', label: 'Short Name', secondary: true },
+      { field: 'scFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'scCode', label: 'Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. LOCAL', section: 'Category Info' },
+      { name: 'scName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Category name', section: 'Category Info' },
+      { name: 'scShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Category Info' },
+      { name: 'scFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Category Info' },
+    ],
+    searchKeys: ['scCode', 'scName', 'scShortName'],
+  },
+
+  // ── Supplier (OM_SUPPLIER) — sections mirror the legacy Supplier tabs. ──
+  supplier: {
+    key: 'supplier',
+    title: 'Supplier',
+    subtitle: 'Maintain suppliers (OM_SUPPLIER), their addresses, category and bank details.',
+    icon: Truck,
+    keyFields: ['suppCode'],
+    displayField: 'suppName',
+    columns: [
+      { field: 'suppCode', label: 'Code' },
+      { field: 'suppName', label: 'Supplier' },
+      { field: 'suppShortName', label: 'Short Name', secondary: true },
+      { field: 'suppPhone', label: 'Phone', secondary: true },
+      { field: 'suppVatNo', label: 'VAT No.', secondary: true },
+      { field: 'suppFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'suppCode', label: 'Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. SP329', section: 'Supplier Info' },
+      { name: 'suppName', label: 'Name', type: 'text', required: true, maxLength: 60, placeholder: 'Supplier name', section: 'Supplier Info' },
+      { name: 'suppShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Supplier Info' },
+      { name: 'suppLongName', label: 'Long Name', type: 'textarea', maxLength: 2000, placeholder: 'Full legal name', section: 'Supplier Info' },
+      { name: 'suppChequeName', label: 'Name On Cheque', type: 'text', maxLength: 60, section: 'Supplier Info' },
+      { name: 'suppScCode', label: 'Category', type: 'select', required: true, section: 'Supplier Info', optionsFrom: { master: 'suppliercategory', value: 'scCode', label: 'scName' } },
+      { name: 'suppVatNo', label: 'Tax Registration No.', type: 'text', maxLength: 100, section: 'Supplier Info' },
+      { name: 'suppMainAcntCode', label: 'Main Account', type: 'select', required: true, section: 'Supplier Info', optionsFrom: { master: 'mainaccount', value: 'mainAcntCode', label: 'mainAcntName' } },
+      // Address — country → city → area cascade (same combos the DB enforces).
+      { name: 'suppAdd1', label: 'Address', type: 'text', maxLength: 60, placeholder: 'Line 1', section: 'Address Info' },
+      { name: 'suppAdd2', label: '', type: 'text', maxLength: 60, placeholder: 'Line 2', section: 'Address Info' },
+      { name: 'suppAdd3', label: '', type: 'text', maxLength: 60, placeholder: 'Line 3', section: 'Address Info' },
+      { name: 'suppCouCode', label: 'Country', type: 'select', required: true, section: 'Address Info', optionsFrom: { master: 'country', value: 'couCode', label: 'couName' } },
+      { name: 'suppCitCode', label: 'City', type: 'select', required: true, section: 'Address Info', optionsFrom: { master: 'city', value: 'citCode', label: 'citName', filterBy: { field: 'suppCouCode', on: 'citCouCode' } } },
+      { name: 'suppAreCode', label: 'Area', type: 'select', required: true, section: 'Address Info', optionsFrom: { master: 'area', value: 'areCode', label: 'areName', filterBy: [{ field: 'suppCouCode', on: 'areCouCode' }, { field: 'suppCitCode', on: 'areCitCode' }] } },
+      // More info — contact, credit and bank details.
+      { name: 'suppContact', label: 'Contact', type: 'text', maxLength: 15, section: 'More Info' },
+      { name: 'suppPhone', label: 'Phone', type: 'text', maxLength: 30, section: 'More Info' },
+      { name: 'suppTelexFax', label: 'Fax', type: 'text', maxLength: 30, section: 'More Info' },
+      { name: 'suppEmail', label: 'Email', type: 'text', maxLength: 30, section: 'More Info' },
+      { name: 'suppCrLmtAmt', label: 'Credit Limit', type: 'number', section: 'More Info' },
+      { name: 'suppCrLmtDays', label: 'Credit Days', type: 'number', section: 'More Info' },
+      { name: 'suppBankAcnt', label: 'Bank Account', type: 'text', maxLength: 15, section: 'More Info' },
+      { name: 'suppBankName', label: 'Bank Name', type: 'text', maxLength: 30, section: 'More Info' },
+      { name: 'suppBankBranch', label: 'Bank Branch', type: 'text', maxLength: 30, section: 'More Info' },
+      { name: 'suppRemarks', label: 'Remarks', type: 'textarea', maxLength: 2000, section: 'More Info' },
+      { name: 'suppFrzFlag', label: 'Freeze?', type: 'toggle', section: 'More Info' },
+    ],
+    searchKeys: ['suppCode', 'suppName', 'suppShortName', 'suppPhone', 'suppVatNo'],
+    renderExtra: lazy(() => import('../../components/masters/SupplierChildren')),
+  },
+
+  // ── Item Group (OM_ITEM_GROUP) — with Sub Group + Division child grids. ──
+  itemgroup: {
+    key: 'itemgroup',
+    title: 'Item Group',
+    subtitle: 'Maintain item groups (OM_ITEM_GROUP), their sub-groups and divisions.',
+    icon: Boxes,
+    keyFields: ['igCode'],
+    displayField: 'igName',
+    columns: [
+      { field: 'igCode', label: 'Code' },
+      { field: 'igName', label: 'Name' },
+      { field: 'igShortName', label: 'Short Name', secondary: true },
+      { field: 'igDivnCode', label: 'Division', secondary: true },
+      { field: 'igFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'igCode', label: 'Code', type: 'text', required: true, maxLength: 5, upper: true, placeholder: 'e.g. IG01', section: 'Group Info' },
+      { name: 'igName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Group name', section: 'Group Info' },
+      { name: 'igShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Group Info' },
+      { name: 'igDivnCode', label: 'Division', type: 'select', section: 'Group Info', optionsFrom: { master: 'division', value: 'divnCode', label: 'divnName' } },
+      { name: 'igFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Group Info' },
+    ],
+    searchKeys: ['igCode', 'igName', 'igShortName'],
+    renderExtra: lazy(() => import('../../components/masters/ItemGroupChildren')),
+  },
+
+  // ── Item Type (OM_ITEM_TYPE) — with a Sub Type child grid. ──
+  itemtype: {
+    key: 'itemtype',
+    title: 'Item Type',
+    subtitle: 'Maintain item types (OM_ITEM_TYPE) and their sub-types.',
+    icon: Layers,
+    keyFields: ['itCode'],
+    displayField: 'itName',
+    columns: [
+      { field: 'itCode', label: 'Code' },
+      { field: 'itName', label: 'Name' },
+      { field: 'itShortName', label: 'Short Name', secondary: true },
+      { field: 'itFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'itCode', label: 'Code', type: 'text', required: true, maxLength: 10, upper: true, placeholder: 'e.g. RAW', section: 'Type Info' },
+      { name: 'itName', label: 'Name', type: 'text', maxLength: 20, placeholder: 'Type name', section: 'Type Info' },
+      { name: 'itShortName', label: 'Short Name', type: 'text', maxLength: 15, placeholder: 'Short name', section: 'Type Info' },
+      { name: 'itFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Type Info' },
+    ],
+    searchKeys: ['itCode', 'itName', 'itShortName'],
+    renderExtra: lazy(() => import('../../components/masters/ItemTypeChildren')),
+  },
+
+  // ── UOM (OM_UOM) — simple unit-of-measure master. ──
+  uom: {
+    key: 'uom',
+    title: 'UOM',
+    subtitle: 'Maintain units of measure (OM_UOM).',
+    icon: Ruler,
+    keyFields: ['uomCode'],
+    displayField: 'uomName',
+    columns: [
+      { field: 'uomCode', label: 'Code' },
+      { field: 'uomName', label: 'Name' },
+      { field: 'uomShortName', label: 'Short Name', secondary: true },
+      { field: 'uomFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'uomCode', label: 'Code', type: 'text', required: true, maxLength: 3, upper: true, placeholder: 'e.g. PCS', section: 'UOM Info' },
+      { name: 'uomName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Unit name', section: 'UOM Info' },
+      { name: 'uomShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'UOM Info' },
+      { name: 'uomFrzFlag', label: 'Freeze?', type: 'toggle', section: 'UOM Info' },
+    ],
+    searchKeys: ['uomCode', 'uomName', 'uomShortName'],
+  },
+
+  // ── Item (OM_ITEM) — the item master. Child grids added via renderExtra. ──
+  item: {
+    key: 'item',
+    title: 'Item',
+    subtitle: 'Maintain items (OM_ITEM), their grouping, UOM and stock parameters.',
+    icon: Package,
+    keyFields: ['itemCode'],
+    displayField: 'itemName',
+    columns: [
+      { field: 'itemCode', label: 'Code' },
+      { field: 'itemName', label: 'Item' },
+      { field: 'itemIgCode', label: 'Group', secondary: true },
+      { field: 'itemUomCode', label: 'UOM', secondary: true },
+      { field: 'itemFrzFlag', label: 'Status', kind: 'flag' },
+    ],
+    fields: [
+      { name: 'itemCode', label: 'Code', type: 'text', required: true, maxLength: 20, upper: true, placeholder: 'e.g. CP0717', section: 'Item Info' },
+      { name: 'itemName', label: 'Name', type: 'text', required: true, maxLength: 100, placeholder: 'Item name', section: 'Item Info' },
+      { name: 'itemShortName', label: 'Short Name', type: 'text', maxLength: 30, placeholder: 'Short name', section: 'Item Info' },
+      { name: 'itemBrand', label: 'Brand', type: 'text', maxLength: 100, section: 'Item Info' },
+      { name: 'itemIgCode', label: 'Group', type: 'select', section: 'Item Info', optionsFrom: { master: 'itemgroup', value: 'igCode', label: 'igName' } },
+      { name: 'itemIsgCode', label: 'Sub Group', type: 'select', section: 'Item Info', optionsFrom: { master: 'itemsubgroup', value: 'isgCode', label: 'isgName', filterBy: { field: 'itemIgCode', on: 'isgIgCode' } } },
+      { name: 'itemUomCode', label: 'Base UOM', type: 'select', section: 'Item Info', optionsFrom: { master: 'uom', value: 'uomCode', label: 'uomName' } },
+      { name: 'itemCategory', label: 'Category', type: 'select', defaultValue: '0', section: 'Item Info', options: [{ value: '0', label: 'Stock Item' }, { value: '1', label: 'Non-Stock' }, { value: '2', label: 'Service' }] },
+      { name: 'itemVed', label: 'VED Class', type: 'select', section: 'Item Info', options: [{ value: 'V', label: 'V: Vital' }, { value: 'E', label: 'E: Essential' }, { value: 'D', label: 'D: Desirable' }] },
+      { name: 'itemAbc', label: 'Item Class', type: 'select', section: 'Item Info', options: [{ value: 'A', label: 'A: A Class' }, { value: 'B', label: 'B: B Class' }, { value: 'C', label: 'C: C Class' }] },
+      { name: 'itemBatchYn', label: 'Batch?', type: 'toggle', section: 'Item Info' },
+      { name: 'itemFrzFlag', label: 'Freeze?', type: 'toggle', section: 'Item Info' },
+      // More Info
+      { name: 'itemItCode', label: 'Type', type: 'select', section: 'More Info', optionsFrom: { master: 'itemtype', value: 'itCode', label: 'itName' } },
+      { name: 'itemIstCode', label: 'Sub Type', type: 'select', section: 'More Info', optionsFrom: { master: 'itemsubtype', value: 'istCode', label: 'istName', filterBy: { field: 'itemItCode', on: 'istItCode' } } },
+      { name: 'itemLongName1', label: 'Long Name 1', type: 'textarea', maxLength: 2000, section: 'More Info' },
+      { name: 'itemLongName2', label: 'Long Name 2', type: 'textarea', maxLength: 2000, section: 'More Info' },
+      { name: 'itemDesc', label: 'Description', type: 'textarea', maxLength: 4000, section: 'More Info' },
+      { name: 'itemArabic', label: 'Name (Arabic)', type: 'text', maxLength: 100, section: 'More Info' },
+      { name: 'itemPurPrice', label: 'Purchase Price', type: 'number', section: 'More Info' },
+      { name: 'itemVatPerc', label: 'VAT %', type: 'number', section: 'More Info' },
+      { name: 'itemMinStk', label: 'Min Stock', type: 'number', section: 'More Info' },
+      { name: 'itemMaxStk', label: 'Max Stock', type: 'number', section: 'More Info' },
+      { name: 'itemRordLvl', label: 'Reorder Level', type: 'number', section: 'More Info' },
+      { name: 'itemRordQty', label: 'Reorder Qty', type: 'number', section: 'More Info' },
+      { name: 'itemLeadTime', label: 'Lead Time (days)', type: 'number', section: 'More Info' },
+      { name: 'itemShelfMth', label: 'Shelf Life (months)', type: 'number', section: 'More Info' },
+      { name: 'itemGrossWt', label: 'Gross Weight', type: 'number', section: 'More Info' },
+      { name: 'itemNetWt', label: 'Net Weight', type: 'number', section: 'More Info' },
+      { name: 'itemVol', label: 'Volume', type: 'number', section: 'More Info' },
+      { name: 'itemExpiryYn', label: 'Has Expiry?', type: 'toggle', section: 'More Info' },
+      { name: 'itemExpDate', label: 'Expiry Date', type: 'date', section: 'More Info' },
+      { name: 'itemSnoYn', label: 'Serial No?', type: 'toggle', section: 'More Info' },
+      { name: 'itemSupersededYn', label: 'Superseded?', type: 'toggle', section: 'More Info' },
+    ],
+    searchKeys: ['itemCode', 'itemName', 'itemShortName', 'itemBrand'],
+    renderExtra: lazy(() => import('../../components/masters/ItemChildren')),
   },
 
   // ── Customer Group (OM_CUST_GROUP) ──

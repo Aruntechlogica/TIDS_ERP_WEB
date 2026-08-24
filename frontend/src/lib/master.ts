@@ -67,6 +67,18 @@ export const rowId = (row: MasterRow, keyFields: string[]): string =>
  */
 export const listMaster = (key: string, includeFrozen = false) =>
   api<MasterRow[]>(`/api/master/${enc(key)}${includeFrozen ? '?includeFrozen=true' : ''}`);
+
+/** One page of a master's list, with server-side search — used by the list screen.
+ *  `total` is null for large (projected) masters where an exact count is skipped;
+ *  `hasMore` drives the "load more" gate in that case. */
+export interface MasterPage { rows: MasterRow[]; total: number | null; hasMore: boolean }
+export const listMasterPage = (key: string, opts: { search?: string; offset?: number; limit?: number } = {}) => {
+  const p = new URLSearchParams();
+  if (opts.search) p.set('search', opts.search);
+  p.set('offset', String(opts.offset ?? 0));
+  p.set('limit', String(opts.limit ?? 30));
+  return api<MasterPage>(`/api/master/${enc(key)}/page?${p.toString()}`);
+};
 export const getMaster = (key: string, id: string) => api<MasterRow>(`/api/master/${enc(key)}/${enc(id)}`);
 export const createMaster = (key: string, body: MasterRow) =>
   api<MasterRow>(`/api/master/${enc(key)}`, { method: 'POST', body: JSON.stringify(body) });

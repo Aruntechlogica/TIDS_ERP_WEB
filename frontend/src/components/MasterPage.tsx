@@ -1,10 +1,10 @@
-import { useState, useEffect, useCallback, useMemo, Suspense, Fragment } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
   Plus, Search, Loader2, RefreshCw, Pencil, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
 } from 'lucide-react';
 import {
-  listMaster, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
+  listMaster, listMasterPage, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
 } from '../lib/master';
 import type { MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
 import SearchableSelect from './SearchableSelect';
@@ -45,23 +45,50 @@ function emptyForm(cfg: MasterConfig): MasterRow {
 export default function MasterPage({ config }: { config: MasterConfig }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const PAGE = 30;
   const [rows, setRows] = useState<MasterRow[]>([]);
+  const [total, setTotal] = useState<number | null>(0);   // null = unknown (large master)
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const [confirmDel, setConfirmDel] = useState<{ id: string; label: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const loadSeq = useRef(0);   // ignore out-of-order responses (fast typing)
 
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
 
-  const load = useCallback(async () => {
+  // First page for a search term — replaces the list. Loads 30; more come on scroll.
+  const loadFirst = useCallback(async (term: string) => {
+    const seq = ++loadSeq.current;
     setLoading(true);
-    try { setRows(await listMaster(config.key)); }
-    catch (e) { flash('err', (e as Error).message); setRows([]); }
-    finally { setLoading(false); }
+    try {
+      const p = await listMasterPage(config.key, { search: term, offset: 0, limit: PAGE });
+      if (seq !== loadSeq.current) return;   // a newer request superseded this one
+      setRows(p.rows); setTotal(p.total); setHasMore(p.hasMore);
+    } catch (e) { if (seq === loadSeq.current) { flash('err', (e as Error).message); setRows([]); setTotal(0); setHasMore(false); } }
+    finally { if (seq === loadSeq.current) setLoading(false); }
   }, [config.key]);
 
-  useEffect(() => { setSearch(''); setConfirmDel(null); load(); }, [load]);
+  // Next page — appended. Fired by the scroll handler when near the bottom.
+  const loadMore = useCallback(async () => {
+    if (loadingMore || loading || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const p = await listMasterPage(config.key, { search, offset: rows.length, limit: PAGE });
+      setRows(prev => [...prev, ...p.rows]); setTotal(p.total); setHasMore(p.hasMore);
+    } catch (e) { flash('err', (e as Error).message); }
+    finally { setLoadingMore(false); }
+  }, [config.key, search, rows.length, hasMore, loading, loadingMore]);
+
+  useEffect(() => { setSearch(''); setConfirmDel(null); }, [config.key]);
+
+  // Load on mount / master change (immediate), and on typing (debounced).
+  useEffect(() => {
+    const t = setTimeout(() => loadFirst(search), search ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [search, loadFirst]);
 
   // A save on the form page hands back a message via router state — surface it here.
   useEffect(() => {
@@ -70,11 +97,10 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
 
-  const filtered = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    if (!q) return rows;
-    return rows.filter(r => config.searchKeys.some(k => asStr(r[k]).toLowerCase().includes(q)));
-  }, [rows, search, config.searchKeys]);
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 120) loadMore();
+  };
 
   const doDelete = async () => {
     if (!confirmDel) return;
@@ -83,7 +109,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
       await deleteMaster(config.key, confirmDel.id);
       setConfirmDel(null);
       flash('ok', `${confirmDel.label} deleted.`);
-      load();
+      loadFirst(search);
     } catch (e) { flash('err', (e as Error).message); }
     finally { setDeleting(false); }
   };
@@ -95,7 +121,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
           It always fills the page height, so short and long lists frame the same. */}
       <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
-          <h3 className="text-sm font-semibold text-slate-700 shrink-0">{config.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{filtered.length}</span></h3>
+          <h3 className="text-sm font-semibold text-slate-700 shrink-0">{config.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{total ?? `${rows.length}${hasMore ? '+' : ''}`}</span></h3>
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -104,7 +130,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 className="w-56 pl-8 pr-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
               />
             </div>
-            <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600 transition-colors">
+            <button onClick={() => loadFirst(search)} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600 transition-colors">
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
             <span className="w-px h-6 bg-slate-200" />
@@ -118,10 +144,10 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto" onScroll={onScroll}>
           {loading ? (
             <div className="h-full flex items-center justify-center text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
-          ) : filtered.length === 0 ? (
+          ) : rows.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
               <Database size={28} className="text-slate-300" />
               <p className="text-sm text-slate-400">{search ? 'No matches.' : `No ${config.title.toLowerCase()} records yet.`}</p>
@@ -137,7 +163,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map(r => {
+                {rows.map(r => {
                   const id = rowId(r, config.keyFields);
                   return (
                     <tr key={id} className="hover:bg-slate-50/60 transition-colors">
@@ -166,6 +192,12 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 })}
               </tbody>
             </table>
+          )}
+          {loadingMore && (
+            <div className="flex items-center justify-center py-3 text-slate-400"><Loader2 size={16} className="animate-spin" /></div>
+          )}
+          {!loading && !loadingMore && rows.length > 0 && !hasMore && (
+            <div className="py-3 text-center text-xs text-slate-300">All {total ?? rows.length} shown</div>
           )}
         </div>
       </div>
@@ -389,9 +421,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const renderFields = (fields: MasterFieldConfig[]) => (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
       {fields.map(f => (
-        // Only a textarea breaks the single-column rule — it needs the room.
-        <div key={f.name} data-field={f.name}
-          className={f.type === 'textarea' ? 'md:col-span-2 xl:col-span-3' : ''}>
+        // Every field — textareas included — occupies one grid column, so the form
+        // reads as a uniform grid rather than a mix of full-width and standard boxes.
+        <div key={f.name} data-field={f.name}>
           <FieldInput
             f={f}
             value={form[f.name]}
@@ -643,7 +675,8 @@ function FieldInput({
       <>
         {label}
         <textarea
-          className={`${fieldCls} min-h-[70px] resize-y`} value={asStr(value)} maxLength={f.maxLength} placeholder={f.placeholder}
+          rows={2}
+          className={`${fieldCls} h-[84px] resize-y`} value={asStr(value)} maxLength={f.maxLength} placeholder={f.placeholder}
           onChange={e => onChange(e.target.value)}
         />
       </>

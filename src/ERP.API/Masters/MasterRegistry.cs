@@ -103,6 +103,20 @@ public sealed class MasterDef
     public required IReadOnlyList<MasterField> Fields { get; init; }
 
     /// <summary>
+    /// Optional subset of <see cref="Fields"/> props to return from the LIST endpoint —
+    /// just what the grid shows. Keeps the list response small for wide tables (e.g.
+    /// OM_ITEM has 40+ columns, several of them large text). Null returns every field.
+    /// </summary>
+    public IReadOnlyList<string>? ListProps { get; init; }
+
+    /// <summary>
+    /// A numeric key column the DB fills with a surrogate id (no sequence wired). When
+    /// set, this key part is NOT required from the client on create — the server
+    /// assigns MAX(col)+1. Used for OM_ITEM_UOM_BARCODE.IUB_SYS_ID.
+    /// </summary>
+    public string? GeneratedKeyProp { get; init; }
+
+    /// <summary>
     /// Fields a create must not omit beyond what the schema enforces. NOT NULL columns are
     /// discovered from the EF model automatically; this is for business rules the database
     /// does not state — e.g. a customer must be posted to a main and sub account even though
@@ -442,6 +456,390 @@ public static class MasterRegistry
                 CreatedAtProp = nameof(OmCustGroupType.CgtCrDt),
                 UpdatedByProp = nameof(OmCustGroupType.CgtUpdUid),
                 UpdatedAtProp = nameof(OmCustGroupType.CgtUpdDt),
+            },
+
+            // ── Supplier category (OM_SUPP_CATEGORY) — code/name/short-name master. ──
+            ["suppliercategory"] = new MasterDef
+            {
+                EntityType = typeof(OmSuppCategory),
+                KeyProps = new[] { nameof(OmSuppCategory.ScCode) },
+                DisplayProp = nameof(OmSuppCategory.ScName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmSuppCategory.ScCode), editable: false),
+                    new MasterField(nameof(OmSuppCategory.ScName)),
+                    new MasterField(nameof(OmSuppCategory.ScShortName)),
+                    new MasterField(nameof(OmSuppCategory.ScFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmSuppCategory.ScFrzFlag),
+                CreatedByProp = nameof(OmSuppCategory.ScCrUid),
+                CreatedAtProp = nameof(OmSuppCategory.ScCrDt),
+                UpdatedByProp = nameof(OmSuppCategory.ScUpdUid),
+                UpdatedAtProp = nameof(OmSuppCategory.ScUpdDt),
+            },
+
+            // ── Supplier (OM_SUPPLIER). Country/city/area/category and the AP main
+            //    account are all NOT NULL, so they are required. Short name mirrors the
+            //    name and the main account defaults to the supplier code when left blank. ──
+            ["supplier"] = new MasterDef
+            {
+                EntityType = typeof(OmSupplier),
+                KeyProps = new[] { nameof(OmSupplier.SuppCode) },
+                DisplayProp = nameof(OmSupplier.SuppName),
+                RequiredProps = new[]
+                {
+                    nameof(OmSupplier.SuppMainAcntCode),
+                    nameof(OmSupplier.SuppCouCode),
+                    nameof(OmSupplier.SuppCitCode),
+                    nameof(OmSupplier.SuppAreCode),
+                    nameof(OmSupplier.SuppScCode),
+                },
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmSupplier.SuppCode), editable: false, label: "Supplier Code"),
+                    new MasterField(nameof(OmSupplier.SuppMainAcntCode), lookupMaster: "mainaccount", label: "Main Account"),
+                    new MasterField(nameof(OmSupplier.SuppName), label: "Supplier Name"),
+                    new MasterField(nameof(OmSupplier.SuppShortName), defaultFromProp: nameof(OmSupplier.SuppName)),
+                    new MasterField(nameof(OmSupplier.SuppLongName)),
+                    new MasterField(nameof(OmSupplier.SuppChequeName)),
+                    new MasterField(nameof(OmSupplier.SuppScCode), lookupMaster: "suppliercategory", label: "Category"),
+                    new MasterField(nameof(OmSupplier.SuppContact)),
+                    new MasterField(nameof(OmSupplier.SuppPhone)),
+                    new MasterField(nameof(OmSupplier.SuppTelexFax)),
+                    new MasterField(nameof(OmSupplier.SuppEmail)),
+                    new MasterField(nameof(OmSupplier.SuppCrLmtAmt), isNumeric: true),
+                    new MasterField(nameof(OmSupplier.SuppCrLmtDays), isNumeric: true),
+                    new MasterField(nameof(OmSupplier.SuppAdd1)),
+                    new MasterField(nameof(OmSupplier.SuppAdd2)),
+                    new MasterField(nameof(OmSupplier.SuppAdd3)),
+                    new MasterField(nameof(OmSupplier.SuppCouCode)),
+                    new MasterField(nameof(OmSupplier.SuppCitCode)),
+                    new MasterField(nameof(OmSupplier.SuppAreCode)),
+                    new MasterField(nameof(OmSupplier.SuppBankAcnt)),
+                    new MasterField(nameof(OmSupplier.SuppBankName)),
+                    new MasterField(nameof(OmSupplier.SuppBankBranch)),
+                    new MasterField(nameof(OmSupplier.SuppVatNo)),
+                    new MasterField(nameof(OmSupplier.SuppRemarks)),
+                    new MasterField(nameof(OmSupplier.SuppFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmSupplier.SuppFrzFlag),
+                CreatedByProp = nameof(OmSupplier.SuppCrUid),
+                CreatedAtProp = nameof(OmSupplier.SuppCrDt),
+                UpdatedByProp = nameof(OmSupplier.SuppUpdUid),
+                UpdatedAtProp = nameof(OmSupplier.SuppUpdDt),
+            },
+
+            // ── Supplier → bank accounts (OM_SUPP_BANK), keyed by supplier + bank id. ──
+            ["supplierbank"] = new MasterDef
+            {
+                EntityType = typeof(OmSuppBank),
+                KeyProps = new[] { nameof(OmSuppBank.SbSuppCode), nameof(OmSuppBank.SbBnkId) },
+                DisplayProp = nameof(OmSuppBank.SbBnkId),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmSuppBank.SbSuppCode), editable: false),
+                    new MasterField(nameof(OmSuppBank.SbBnkId), editable: false),
+                    new MasterField(nameof(OmSuppBank.SbBranch)),
+                    new MasterField(nameof(OmSuppBank.SbAcntNo)),
+                    new MasterField(nameof(OmSuppBank.SbFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmSuppBank.SbFrzFlag),
+                CreatedByProp = nameof(OmSuppBank.SbCrUid),
+                CreatedAtProp = nameof(OmSuppBank.SbCrDt),
+                UpdatedByProp = nameof(OmSuppBank.SbUpdUid),
+                UpdatedAtProp = nameof(OmSuppBank.SbUpdDt),
+            },
+
+            // ── Supplier → payment terms (OM_SUPP_TERM), keyed by supplier + term. ──
+            ["supplierterm"] = new MasterDef
+            {
+                EntityType = typeof(OmSuppTerm),
+                KeyProps = new[] { nameof(OmSuppTerm.StSuppCode), nameof(OmSuppTerm.StTermCode) },
+                DisplayProp = nameof(OmSuppTerm.StTermCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmSuppTerm.StSuppCode), editable: false),
+                    new MasterField(nameof(OmSuppTerm.StTermCode), editable: false, lookupMaster: "term"),
+                    new MasterField(nameof(OmSuppTerm.StFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmSuppTerm.StFrzFlag),
+                CreatedByProp = nameof(OmSuppTerm.StCrUid),
+                CreatedAtProp = nameof(OmSuppTerm.StCrDt),
+                UpdatedByProp = nameof(OmSuppTerm.StUpdUid),
+                UpdatedAtProp = nameof(OmSuppTerm.StUpdDt),
+            },
+
+            // ── Item group (OM_ITEM_GROUP) with sub-group and division children. ──
+            ["itemgroup"] = new MasterDef
+            {
+                EntityType = typeof(OmItemGroup),
+                KeyProps = new[] { nameof(OmItemGroup.IgCode) },
+                DisplayProp = nameof(OmItemGroup.IgName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemGroup.IgCode), editable: false),
+                    new MasterField(nameof(OmItemGroup.IgName)),
+                    new MasterField(nameof(OmItemGroup.IgShortName), defaultFromProp: nameof(OmItemGroup.IgName)),
+                    new MasterField(nameof(OmItemGroup.IgCompCode)),
+                    new MasterField(nameof(OmItemGroup.IgDivnCode), lookupMaster: "division"),
+                    new MasterField(nameof(OmItemGroup.IgFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItemGroup.IgFrzFlag),
+                CreatedByProp = nameof(OmItemGroup.IgCrUid),
+                CreatedAtProp = nameof(OmItemGroup.IgCrDt),
+                UpdatedByProp = nameof(OmItemGroup.IgUpdUid),
+                UpdatedAtProp = nameof(OmItemGroup.IgUpdDt),
+            },
+
+            // ── Item group → sub-group (OM_ITEM_SUB_GROUP), keyed by group + code. ──
+            ["itemsubgroup"] = new MasterDef
+            {
+                EntityType = typeof(OmItemSubGroup),
+                KeyProps = new[] { nameof(OmItemSubGroup.IsgIgCode), nameof(OmItemSubGroup.IsgCode) },
+                DisplayProp = nameof(OmItemSubGroup.IsgName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemSubGroup.IsgIgCode), editable: false),
+                    new MasterField(nameof(OmItemSubGroup.IsgCode), editable: false),
+                    new MasterField(nameof(OmItemSubGroup.IsgName)),
+                    new MasterField(nameof(OmItemSubGroup.IsgShortName)),
+                    new MasterField(nameof(OmItemSubGroup.IsgFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItemSubGroup.IsgFrzFlag),
+                CreatedByProp = nameof(OmItemSubGroup.IsgCrUid),
+                CreatedAtProp = nameof(OmItemSubGroup.IsgCrDt),
+                UpdatedByProp = nameof(OmItemSubGroup.IsgUpdUid),
+                UpdatedAtProp = nameof(OmItemSubGroup.IsgUpdDt),
+            },
+
+            // ── Item group → company/division map (OM_ITEM_GROUP_DIVISION). ──
+            ["itemgroupdivision"] = new MasterDef
+            {
+                EntityType = typeof(OmItemGroupDivision),
+                KeyProps = new[]
+                {
+                    nameof(OmItemGroupDivision.IgdCode),
+                    nameof(OmItemGroupDivision.IgdCompCode),
+                    nameof(OmItemGroupDivision.IgdDivnCode),
+                },
+                DisplayProp = nameof(OmItemGroupDivision.IgdDivnCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemGroupDivision.IgdCode), editable: false),
+                    new MasterField(nameof(OmItemGroupDivision.IgdCompCode), editable: false, lookupMaster: "company"),
+                    new MasterField(nameof(OmItemGroupDivision.IgdDivnCode), editable: false, lookupMaster: "division"),
+                    new MasterField(nameof(OmItemGroupDivision.IgdDftFlag), isYnFlag: true),
+                    new MasterField(nameof(OmItemGroupDivision.IgdFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItemGroupDivision.IgdFrzFlag),
+                CreatedByProp = nameof(OmItemGroupDivision.IgdCrUid),
+                CreatedAtProp = nameof(OmItemGroupDivision.IgdCrDt),
+                UpdatedByProp = nameof(OmItemGroupDivision.IgdUpdUid),
+                UpdatedAtProp = nameof(OmItemGroupDivision.IgdUpdDt),
+            },
+
+            // ── Item type (OM_ITEM_TYPE) with sub-type child. Update audit = IT_MOD_*. ──
+            ["itemtype"] = new MasterDef
+            {
+                EntityType = typeof(OmItemType),
+                KeyProps = new[] { nameof(OmItemType.ItCode) },
+                DisplayProp = nameof(OmItemType.ItName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemType.ItCode), editable: false),
+                    new MasterField(nameof(OmItemType.ItName)),
+                    new MasterField(nameof(OmItemType.ItShortName)),
+                    new MasterField(nameof(OmItemType.ItFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItemType.ItFrzFlag),
+                CreatedByProp = nameof(OmItemType.ItCrUid),
+                CreatedAtProp = nameof(OmItemType.ItCrDt),
+                UpdatedByProp = nameof(OmItemType.ItModUid),
+                UpdatedAtProp = nameof(OmItemType.ItModDt),
+            },
+
+            // ── Item type → sub-type (OM_ITEM_SUB_TYPE), keyed by type + code. ──
+            ["itemsubtype"] = new MasterDef
+            {
+                EntityType = typeof(OmItemSubType),
+                KeyProps = new[] { nameof(OmItemSubType.IstItCode), nameof(OmItemSubType.IstCode) },
+                DisplayProp = nameof(OmItemSubType.IstName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemSubType.IstItCode), editable: false),
+                    new MasterField(nameof(OmItemSubType.IstCode), editable: false),
+                    new MasterField(nameof(OmItemSubType.IstName)),
+                    new MasterField(nameof(OmItemSubType.IstShortName)),
+                    new MasterField(nameof(OmItemSubType.IstFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItemSubType.IstFrzFlag),
+                CreatedByProp = nameof(OmItemSubType.IstCrUid),
+                CreatedAtProp = nameof(OmItemSubType.IstCrDt),
+                UpdatedByProp = nameof(OmItemSubType.IstModUid),
+                UpdatedAtProp = nameof(OmItemSubType.IstModDt),
+            },
+
+            // ── Unit of measure (OM_UOM). Update audit uses UOM_MOD_*. ──
+            ["uom"] = new MasterDef
+            {
+                EntityType = typeof(OmUom),
+                KeyProps = new[] { nameof(OmUom.UomCode) },
+                DisplayProp = nameof(OmUom.UomName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmUom.UomCode), editable: false),
+                    new MasterField(nameof(OmUom.UomName)),
+                    new MasterField(nameof(OmUom.UomShortName)),
+                    new MasterField(nameof(OmUom.UomFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmUom.UomFrzFlag),
+                CreatedByProp = nameof(OmUom.UomCrUid),
+                CreatedAtProp = nameof(OmUom.UomCrDt),
+                UpdatedByProp = nameof(OmUom.UomModUid),
+                UpdatedAtProp = nameof(OmUom.UomModDt),
+            },
+
+            // ── Item (OM_ITEM) — the item master. Child grids (UOM/Barcode/Suppliers)
+            //    are added separately. ITEM_MULTI_FLAG is NOT NULL and defaults to 'N'
+            //    on the entity, so it needs no field. ──
+            ["item"] = new MasterDef
+            {
+                EntityType = typeof(OmItem),
+                KeyProps = new[] { nameof(OmItem.ItemCode) },
+                DisplayProp = nameof(OmItem.ItemName),
+                // The list grid only shows these — don't ship all 40+ columns for 700 rows.
+                ListProps = new[]
+                {
+                    nameof(OmItem.ItemCode), nameof(OmItem.ItemName),
+                    nameof(OmItem.ItemIgCode), nameof(OmItem.ItemUomCode),
+                },
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItem.ItemCode), editable: false),
+                    new MasterField(nameof(OmItem.ItemName)),
+                    new MasterField(nameof(OmItem.ItemShortName)),
+                    new MasterField(nameof(OmItem.ItemBrand)),
+                    new MasterField(nameof(OmItem.ItemIgCode), lookupMaster: "itemgroup"),
+                    new MasterField(nameof(OmItem.ItemIsgCode)),
+                    new MasterField(nameof(OmItem.ItemItCode), lookupMaster: "itemtype"),
+                    new MasterField(nameof(OmItem.ItemIstCode)),
+                    new MasterField(nameof(OmItem.ItemUomCode), lookupMaster: "uom"),
+                    new MasterField(nameof(OmItem.ItemCategory), defaultValue: "0"),
+                    new MasterField(nameof(OmItem.ItemAbc)),
+                    new MasterField(nameof(OmItem.ItemVed)),
+                    new MasterField(nameof(OmItem.ItemMakeCode)),
+                    new MasterField(nameof(OmItem.ItemEqmtCode)),
+                    new MasterField(nameof(OmItem.ItemSeqmtCode)),
+                    new MasterField(nameof(OmItem.ItemCompCode)),
+                    new MasterField(nameof(OmItem.ItemLongName1)),
+                    new MasterField(nameof(OmItem.ItemLongName2)),
+                    new MasterField(nameof(OmItem.ItemDesc)),
+                    new MasterField(nameof(OmItem.ItemArabic)),
+                    new MasterField(nameof(OmItem.ItemShelfMth), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemMinStk), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemMaxStk), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemRordLvl), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemRordQty), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemLeadTime), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemGrossWt), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemNetWt), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemVol), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemPurPrice), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemMrktngCost), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemVatPerc), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemVatVal), isNumeric: true),
+                    new MasterField(nameof(OmItem.ItemBatchYn), isYnFlag: true),
+                    new MasterField(nameof(OmItem.ItemSnoYn), isYnFlag: true),
+                    new MasterField(nameof(OmItem.ItemSupersededYn), isYnFlag: true),
+                    new MasterField(nameof(OmItem.ItemExpiryYn), isYnFlag: true),
+                    new MasterField(nameof(OmItem.ItemExpDate), isDate: true),
+                    new MasterField(nameof(OmItem.ItemFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItem.ItemFrzFlag),
+                CreatedByProp = nameof(OmItem.ItemCrUid),
+                CreatedAtProp = nameof(OmItem.ItemCrDt),
+                UpdatedByProp = nameof(OmItem.ItemUpdUid),
+                UpdatedAtProp = nameof(OmItem.ItemUpdDt),
+            },
+
+            // ── Item → UOM (OM_ITEM_UOM), keyed by item + uom. ──
+            ["itemuom"] = new MasterDef
+            {
+                EntityType = typeof(OmItemUom),
+                KeyProps = new[] { nameof(OmItemUom.IuItemCode), nameof(OmItemUom.IuUomCode) },
+                DisplayProp = nameof(OmItemUom.IuUomCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemUom.IuItemCode), editable: false),
+                    new MasterField(nameof(OmItemUom.IuUomCode), editable: false, lookupMaster: "uom"),
+                    new MasterField(nameof(OmItemUom.IuUnits), isNumeric: true),
+                    new MasterField(nameof(OmItemUom.IuMaxLoose), isNumeric: true),
+                    new MasterField(nameof(OmItemUom.IuWeight), isNumeric: true),
+                    new MasterField(nameof(OmItemUom.IuNetWt), isNumeric: true),
+                    new MasterField(nameof(OmItemUom.IuGrossWt), isNumeric: true),
+                    new MasterField(nameof(OmItemUom.IuCbm), isNumeric: true),
+                    new MasterField(nameof(OmItemUom.IuFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmItemUom.IuFrzFlag),
+                CreatedByProp = nameof(OmItemUom.IuCrUid),
+                CreatedAtProp = nameof(OmItemUom.IuCrDt),
+                UpdatedByProp = nameof(OmItemUom.IuUpdUid),
+                UpdatedAtProp = nameof(OmItemUom.IuUpdDt),
+            },
+
+            // ── Item → UOM barcodes (OM_ITEM_UOM_BARCODE). IUB_SYS_ID is a generated
+            //    surrogate key (MAX+1). ──
+            ["itemuombarcode"] = new MasterDef
+            {
+                EntityType = typeof(OmItemUomBarcode),
+                KeyProps = new[] { nameof(OmItemUomBarcode.IubSysId) },
+                GeneratedKeyProp = nameof(OmItemUomBarcode.IubSysId),
+                DisplayProp = nameof(OmItemUomBarcode.IubBarCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmItemUomBarcode.IubSysId), editable: false, isNumeric: true),
+                    // Not a key here (IUB_SYS_ID is) but NOT NULL, so it must be settable
+                    // from the body — the panel supplies the parent item code.
+                    new MasterField(nameof(OmItemUomBarcode.IubItemCode)),
+                    new MasterField(nameof(OmItemUomBarcode.IubUomCode), lookupMaster: "uom"),
+                    new MasterField(nameof(OmItemUomBarcode.IubBarCode)),
+                },
+                CreatedByProp = nameof(OmItemUomBarcode.IubCrUid),
+                CreatedAtProp = nameof(OmItemUomBarcode.IubCrDt),
+                UpdatedByProp = nameof(OmItemUomBarcode.IubUpdUid),
+                UpdatedAtProp = nameof(OmItemUomBarcode.IubUpdDt),
+            },
+
+            // ── Item → suppliers (OM_SUPP_ITEM), 5-part key incl. company + uom + eff date. ──
+            ["supplieritem"] = new MasterDef
+            {
+                EntityType = typeof(OmSuppItem),
+                KeyProps = new[]
+                {
+                    nameof(OmSuppItem.SiSuppCode), nameof(OmSuppItem.SiItemCode),
+                    nameof(OmSuppItem.SiCompCode), nameof(OmSuppItem.SiUomCode),
+                    nameof(OmSuppItem.SiEffFrmDt),
+                },
+                DisplayProp = nameof(OmSuppItem.SiSuppCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmSuppItem.SiSuppCode), editable: false, lookupMaster: "supplier"),
+                    new MasterField(nameof(OmSuppItem.SiItemCode), editable: false),
+                    new MasterField(nameof(OmSuppItem.SiCompCode), editable: false, lookupMaster: "company"),
+                    new MasterField(nameof(OmSuppItem.SiUomCode), editable: false, lookupMaster: "uom"),
+                    new MasterField(nameof(OmSuppItem.SiEffFrmDt), editable: false, isDate: true),
+                    new MasterField(nameof(OmSuppItem.SiEffToDt), isDate: true),
+                    new MasterField(nameof(OmSuppItem.SiRate), isNumeric: true),
+                    new MasterField(nameof(OmSuppItem.SiPerc), isNumeric: true),
+                    new MasterField(nameof(OmSuppItem.SiSuppItemCode)),
+                    new MasterField(nameof(OmSuppItem.SiBarCode)),
+                    new MasterField(nameof(OmSuppItem.SiFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmSuppItem.SiFrzFlag),
+                CreatedByProp = nameof(OmSuppItem.SiCrUid),
+                CreatedAtProp = nameof(OmSuppItem.SiCrDt),
+                UpdatedByProp = nameof(OmSuppItem.SiUpdUid),
+                UpdatedAtProp = nameof(OmSuppItem.SiUpdDt),
             },
 
             // ── Customer group (OM_CUST_GROUP) — grouped under a customer group type. ──
