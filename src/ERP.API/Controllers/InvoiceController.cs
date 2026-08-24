@@ -462,30 +462,66 @@ public class InvoiceController : ControllerBase
         var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
         var now = DateTime.Now;
 
-        // Clear the existing grid, then re-insert from scratch — simplest correct
-        // path while sys_ids are MAX+1 rather than sequence-backed.
-        var oldItems = await _db.OtInvoiceItems.Where(i => i.InviInvhSysId == sysId).ToListAsync(ct);
-        var oldTax = await _db.OtInvoiceTaxes.Where(t => t.InvxInvhSysId == sysId).ToListAsync(ct);
-        _db.OtInvoiceItems.RemoveRange(oldItems);
-        _db.OtInvoiceTaxes.RemoveRange(oldTax);
+        try
+        {
+            // Clear the existing grid, then re-insert from scratch — simplest correct
+            // path while sys_ids are MAX+1 rather than sequence-backed. Delete with a
+            // set-based statement (not load + RemoveRange): the DB cascade-deletes the
+            // OT_INVOICE_TAX children when the OT_INVOICE_ITEM rows go, so EF's own
+            // tracked DELETE of those tax rows would hit 0 rows and throw an optimistic-
+            // concurrency error ("expected 1, affected 0"). ExecuteDelete has no such
+            // row-count assertion and tolerates rows a cascade already removed. Order
+            // children-first so it is correct whether or not the cascade FK exists.
+            // (The tax value itself does not depend on the item/tax rows: the Oracle tax
+            // engine gates VAT on the header's delivery country via FUNC_WP_GINVCOU, so
+            // deleting the lines first has no effect on the recomputed per-line tax.)
+            await using var trx = await _db.Database.BeginTransactionAsync(ct);
 
-        var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
-        var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
-        var (lines, taxes, net, taxTotal) =
-            await BuildLinesAsync(dto.Items, sysId, nextItem, nextTax, HeadTaxCtx(head), uid, now, ct);
+            await _db.OtInvoiceTaxes.Where(t => t.InvxInvhSysId == sysId).ExecuteDeleteAsync(ct);
+            await _db.OtInvoiceItems.Where(i => i.InviInvhSysId == sysId).ExecuteDeleteAsync(ct);
 
-        _db.OtInvoiceItems.AddRange(lines);
-        _db.OtInvoiceTaxes.AddRange(taxes);
-        head.InvhDocTotal = net;
-        head.InvhTotTax = taxTotal;
-        head.InvhTotIncTax = net + taxTotal;
-        head.InvhUpdDt = now;
-        head.InvhUpdUid = uid;
+            var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
+            var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
+            var (lines, taxes, net, taxTotal) =
+                await BuildLinesAsync(dto.Items, sysId, nextItem, nextTax, HeadTaxCtx(head), uid, now, ct);
 
-        try { await _db.SaveChangesAsync(ct); }
+            _db.OtInvoiceItems.AddRange(lines);
+            _db.OtInvoiceTaxes.AddRange(taxes);
+            head.InvhDocTotal = net;
+            head.InvhTotTax = taxTotal;
+            head.InvhTotIncTax = net + taxTotal;
+            head.InvhUpdDt = now;
+            head.InvhUpdUid = uid;
+
+            await _db.SaveChangesAsync(ct);
+            await trx.CommitAsync(ct);
+
+            return Ok(new { sysId, docTotal = net, totTax = taxTotal, totIncTax = net + taxTotal });
+        }
         catch (DbUpdateException ex) { return BadRequest(ex.GetBaseException().Message); }
+    }
 
-        return Ok(new { sysId, docTotal = net, totTax = taxTotal, totIncTax = net + taxTotal });
+    // ── Tax breakdown (OT_INVOICE_TAX rows) for one invoice line. ──
+    [HttpGet("{sysId:long}/lines/{inviSysId:long}/tax")]
+    public async Task<IActionResult> LineTax(long sysId, long inviSysId, CancellationToken ct)
+    {
+        var rows = await _db.OtInvoiceTaxes
+            .Where(t => t.InvxInvhSysId == sysId && t.InvxInviSysId == inviSysId)
+            .OrderBy(t => t.InvxSysId)
+            .Select(t => new
+            {
+                sysId = t.InvxSysId,
+                type = t.InvxType,
+                taxCode = t.InvxTaxCode,
+                taxPerc = t.InvxTaxPerc,
+                taxVal = t.InvxTaxVal,
+                lcVal = t.InvxLcVal,
+                taxableAmt = t.InvxTaxableAmt,
+                mainAcnt = t.InvxMainAcntCode,
+                afterDisc = t.InvxTaxAfterDisc,
+            })
+            .ToListAsync(ct);
+        return Ok(rows);
     }
 
     // ── Confirm an invoice: runs the legacy PL/SQL PROC_TIDS_OPR_CONFIRM, which posts

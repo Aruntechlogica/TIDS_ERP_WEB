@@ -9,16 +9,16 @@
 // header, then a large modal collects the item grid. Editing reuses the same
 // form. Numbering and base-unit conversion are deferred server-side; tax IS
 // computed from a per-line tax code + %.
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText, Package, AlertTriangle,
-  Download, Upload, Printer, Search, Calendar, Keyboard,
+  Download, Upload, Printer, Search, Calendar, Keyboard, Receipt,
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency,
-  fetchLocations, fetchRefFrom, fetchRefCodes, calcInvoiceTax, openInvoicePdf, confirmInvoice,
-  type InvListRow, type InvItem, type InvHeader,
+  fetchLocations, fetchRefFrom, fetchRefCodes, calcInvoiceTax, openInvoicePdf, confirmInvoice, fetchLineTax,
+  type InvListRow, type InvItem, type InvHeader, type LineTaxRow,
 } from '../lib/invoices';
 import { listMaster, type MasterRow } from '../lib/master';
 import { useTxnCode } from '../lib/useTxnCode';
@@ -430,7 +430,11 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     void sysId; void docTotal; void totTax; void totIncTax;
     setH({ ...emptyHeader(), ...rest, txnCode: header.txnCode || code, date: asStr(header.date).slice(0, 10) });
     setRecord({ no, aprStatus, status, crUid, crDt: asStr(crDt), updUid, updDt: updDt ? asStr(updDt) : null });
+    // Line Tax Val is the tax-function value stored on the line (OT_INVOICE_ITEM.
+    // INVI_FC_TAX_VAL, written by BuildLinesAsync from TIDS_TAX_CALCULATE). The toggle
+    // breakdown separately reads OT_INVOICE_TAX for its per-component rows.
     setItems(items.map(i => ({
+      sysId: i.sysId,
       itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
       foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
       taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
@@ -752,7 +756,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
           {/* Side summary: per-currency totals + credit limit */}
           <aside className="hidden lg:flex w-72 shrink-0 flex-col gap-4 border-l border-slate-100 bg-slate-50/40 p-5 overflow-auto">
             <div className="rounded-xl overflow-hidden border border-slate-200">
-              <div className="grid grid-cols-3 bg-[#e11d74] text-white text-xs font-semibold uppercase tracking-wide">
+              <div className="grid grid-cols-3 bg-[#4f46e5] text-white text-xs font-semibold uppercase tracking-wide">
                 <div className="px-3 py-2">Currency</div>
                 <div className="px-3 py-2 text-right">{BASE_CURR}</div>
                 <div className="px-3 py-2 text-right">{h.currCode || '"'}</div>
@@ -851,10 +855,37 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
   { title: string; sysId: number; initial: InvItem[]; locn: string; onClose: () => void; onSave: (lines: InvItem[]) => Promise<void> }) {
   // Start with one blank line so the grid opens ready to type, rather than empty.
   const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxVal: 0 });
-  const [items, setItems] = useState<InvItem[]>(initial.length ? initial : [emptyLine()]);
+
+  // Local draft: the entire grid is mirrored to the browser (localStorage) on every
+  // change, so a dropped connection, page refresh or crash mid-entry loses nothing —
+  // even lines not yet valid enough to reach the server. Keyed per invoice. On reopen
+  // the draft is restored and can be discarded. (Server-side auto-save, below, is the
+  // durable copy; this is the offline safety net for the "100 items then connection
+  // drops" case.)
+  const draftKey = `inv-items-draft:${sysId}`;
+  const readDraft = (): InvItem[] | null => {
+    try { const raw = localStorage.getItem(draftKey); const d = raw ? JSON.parse(raw) as InvItem[] : null; return d && d.length ? d : null; }
+    catch { return null; }
+  };
+  const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
+
+  const [items, setItems] = useState<InvItem[]>(() => readDraft() ?? (initial.length ? initial : [emptyLine()]));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [showKeys, setShowKeys] = useState(false);
+  // Tax breakdown, shown INLINE: clicking a saved line's Tax Val toggles an expanded
+  // row right under it (accordion) with its OT_INVOICE_TAX components.
+  const [taxOpen, setTaxOpen] = useState<{ i: number; rows: LineTaxRow[] | null } | null>(null);
+  const toggleTax = async (i: number, it: InvItem) => {
+    if (it.sysId == null) return;
+    if (taxOpen?.i === i) { setTaxOpen(null); return; }   // collapse
+    setTaxOpen({ i, rows: null });                        // expand → loading
+    try {
+      const rows = await fetchLineTax(sysId, it.sysId!);
+      setTaxOpen(v => (v && v.i === i ? { i, rows } : v));  // ignore if collapsed/moved meanwhile
+    }
+    catch (err) { setErr((err as Error).message); setTaxOpen(null); }
+  };
 
   // Gross (qty × rate) → discount → net. Tax is not a %: the ERP tax function
   // (TIDS_TAX_CALCULATE) returns the value, fetched live per line (see refreshTax).
@@ -1034,8 +1065,13 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
     if (items.length === 0) return setErr('Add at least one item.');
     if (items.some(it => !it.itemCode.trim() || !it.uomCode.trim() || num(it.qty) <= 0)) return setErr('Every line needs an item, UOM and quantity.');
     setSaving(true);
-    try { await onSave(items); } catch (e) { setErr((e as Error).message); setSaving(false); }
+    try { await onSave(items); clearDraft(); } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
+
+  // Mirror the grid to the browser on every change (offline safety net).
+  useEffect(() => {
+    try { localStorage.setItem(draftKey, JSON.stringify(items)); } catch { /* quota/private mode */ }
+  }, [items, draftKey]);
 
   // Global shortcut listener for the modal. Uses e.code (physical key) so it is
   // keyboard-layout independent, and lives on window so it fires from any cell or
@@ -1153,7 +1189,8 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
               {items.length === 0 ? (
                 <tr><td colSpan={12} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
               ) : items.map((it, i) => (
-                <tr key={i}>
+                <Fragment key={i}>
+                <tr className={taxOpen?.i === i ? 'bg-[#2a54c0]/5' : ''}>
                   <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
                   <td className="px-2 py-1.5"><ItemPicker className={cell} value={it.itemCode} locn={locn} onChange={code => setLineTaxed(i, { itemCode: code })} onPick={h => setLineTaxed(i, { itemCode: h.itemCode, desc: it.desc?.trim() ? it.desc : h.itemName, uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode })} placeholder="Item code" /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
@@ -1163,10 +1200,26 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
                   <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineTax(it))}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">
+                    {it.sysId != null
+                      ? <button type="button" onClick={() => toggleTax(i, it)} title="Toggle tax breakdown"
+                          className={`inline-flex items-center gap-1 font-medium tabular-nums ${taxOpen?.i === i ? 'text-[#e11d74]' : 'text-[#2a54c0] hover:text-[#e11d74]'}`}>
+                          <ChevronLeft size={12} className={`transition-transform ${taxOpen?.i === i ? '-rotate-90' : 'rotate-0'}`} />
+                          {money(lineTax(it))}
+                        </button>
+                      : <span className="text-slate-500">{money(lineTax(it))}</span>}
+                  </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
                   <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>
                 </tr>
+                {taxOpen?.i === i && (
+                  <tr>
+                    <td colSpan={12} className="p-0 border-b border-slate-100">
+                      <InlineTax item={it} rows={taxOpen.rows} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -1186,6 +1239,68 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
               {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save Items
             </button>
           </div>
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+// Inline tax breakdown — an accordion strip that expands under the item row (not a
+// floating popover). Styled as a mini "tax receipt": mono figures, dotted leaders.
+function InlineTax({ item, rows }: { item: InvItem; rows: LineTaxRow[] | null }) {
+  // Show INVX_LC_VAL (local-currency tax value) for each component and the total.
+  const total = (rows ?? []).reduce((s, r) => s + num(r.lcVal), 0);
+  return (
+    <div className="px-4 py-3">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        {/* Header band */}
+        <div className="flex items-center gap-2.5 px-4 py-2.5 bg-gradient-to-r from-[#2a54c0]/10 to-transparent border-b border-slate-100">
+          <span className="grid place-items-center w-6 h-6 rounded-lg bg-[#2a54c0] text-white shrink-0">
+            <Receipt size={13} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[10px] uppercase tracking-[0.2em] text-[#2a54c0] font-bold leading-tight">Tax Receipt</div>
+            <div className="text-[11px] text-slate-500 truncate">{item.itemCode} · {item.desc}</div>
+          </div>
+          <span className="ml-auto text-[9px] font-mono uppercase tracking-wider text-slate-400 shrink-0">OT_INVOICE_TAX</span>
+        </div>
+
+        {/* Body */}
+        <div className="px-4 py-2.5">
+          {rows == null ? (
+            <div className="py-2 flex items-center gap-2 text-slate-400 text-[12px]">
+              <Loader2 size={14} className="animate-spin" /> loading…
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="py-2 text-slate-400 text-[11px] italic">
+              No tax components on this line — they appear after confirm.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {rows.map(r => (
+                <div key={r.sysId} className="flex items-center gap-2.5 text-[12px]">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#2a54c0]/10 text-[#2a54c0] font-bold text-[11px] tracking-wide shrink-0">
+                    {r.taxCode}
+                  </span>
+                  <span className="text-slate-600 tabular-nums whitespace-nowrap">
+                    {num(r.taxPerc)}% <span className="text-slate-300">×</span> {money(num(r.taxableAmt))}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap px-1.5 py-0.5 rounded bg-slate-50 border border-slate-100">
+                    GL {r.mainAcnt}
+                  </span>
+                  <span className="flex-1 border-b border-dotted border-slate-200" />
+                  <span className="tabular-nums font-semibold text-slate-800 whitespace-nowrap">{money(num(r.lcVal))}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Total footer */}
+        <div className="flex items-center justify-end gap-2.5 px-4 py-2 bg-slate-50 border-t border-slate-100">
+          <span className="text-[10px] uppercase tracking-[0.15em] text-slate-400 font-semibold">Total Tax</span>
+          <span className="text-[15px] font-bold tabular-nums text-slate-900">{money(total)}</span>
         </div>
       </div>
     </div>

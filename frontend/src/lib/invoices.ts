@@ -27,12 +27,23 @@ export interface InvListRow {
 }
 
 export interface InvItem {
+  sysId?: number;                 // INVI_SYS_ID — present on saved lines
   itemCode: string; uomCode: string; qty: number | null;
   qtyLs?: number | null; rate: number | null; foc?: boolean; desc?: string;
   discPerc?: number | null; taxCode?: string; taxPerc?: number | null;
   // Tax value from the OM/ERP tax function (TIDS_TAX_CALCULATE) — not a %.
   taxVal?: number | null;
 }
+
+/** One OT_INVOICE_TAX row for a saved invoice line. */
+export interface LineTaxRow {
+  sysId: number; type: string; taxCode: string; taxPerc: number | null;
+  taxVal: number; lcVal: number; taxableAmt: number | null; mainAcnt: string; afterDisc: string;
+}
+
+/** Tax breakdown (OT_INVOICE_TAX) for one invoice line. */
+export const fetchLineTax = (sysId: number, inviSysId: number) =>
+  api<LineTaxRow[]>(`/api/invoices/${sysId}/lines/${inviSysId}/tax`);
 
 /** Fetch the server-rendered invoice PDF (FastReport) and open it in a new tab.
  *  Uses fetch (not a plain link) so the Bearer token is sent. */
@@ -113,8 +124,15 @@ export const fetchNextInvoiceNo = (txnCode: string) =>
 export const fetchInvoices = (txnCode: string) =>
   api<InvListRow[]>(`/api/invoices?txnCode=${encodeURIComponent(txnCode)}`);
 
+/** One OT_INVOICE_TAX row as returned by GET /{id} (per invoice line). */
+export interface InvTaxRow {
+  sysId: number; inviSysId: number | null; taxCode: string | null;
+  taxPerc: number | null; taxVal: number | null; taxableAmt: number | null;
+}
+
 export const fetchInvoice = (sysId: number) =>
-  api<{ header: InvHeaderRead; items: (InvItem & { sysId: number })[]; tax: unknown[] }>(`/api/invoices/${sysId}`);
+  api<{ header: InvHeaderRead; items: (InvItem & { sysId: number })[]; tax: InvTaxRow[] }>(`/api/invoices/${sysId}`);
+
 
 /** Create the header (items optional — the two-step add saves items separately). */
 export const createInvoice = (h: InvHeader & { items?: InvItem[] }) =>
