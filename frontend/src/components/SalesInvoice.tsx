@@ -504,6 +504,10 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // Tax applies to the discounted line net.
   const tax = items.reduce((s, it) => { const g = num(it.qty) * num(it.rate); return s + (g - g * num(it.discPerc) / 100) * num(it.taxPerc) / 100; }, 0);
   const net = gross - disc + tax;
+  // When the document currency is the base currency, LC and FC are identical, so the
+  // summary panel collapses to a single currency column; otherwise it shows both.
+  const docCurr = h.currCode || BASE_CURR;
+  const sameCurr = docCurr === BASE_CURR;
 
   // Required header fields and the tab each lives on.
   const REQUIRED: [keyof InvHeader, string, Tab][] = [
@@ -606,8 +610,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     if (savedId == null) return;
     const r = await saveInvoiceItems(savedId, lines);
     setItems(lines);
-    setShowItems(false);
-    onSaved(`${title} ${record.no || `#${savedId}`} saved — ${money(r.totIncTax)} total.`);
+    // Keep the items window open after saving (the modal refreshes its own grid from
+    // the server); just surface the totals and stay on the form.
+    onSaved(`${title} ${record.no || `#${savedId}`} saved — ${money(r.totIncTax)} total.`, { stay: true });
   };
 
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10';
@@ -756,10 +761,10 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
           {/* Side summary: per-currency totals + credit limit */}
           <aside className="hidden lg:flex w-72 shrink-0 flex-col gap-4 border-l border-slate-100 bg-slate-50/40 p-5 overflow-auto">
             <div className="rounded-xl overflow-hidden border border-slate-200">
-              <div className="grid grid-cols-3 bg-[#4f46e5] text-white text-xs font-semibold uppercase tracking-wide">
+              <div className={`grid ${sameCurr ? 'grid-cols-2' : 'grid-cols-3'} bg-[#4f46e5] text-white text-xs font-semibold uppercase tracking-wide`}>
                 <div className="px-3 py-2">Currency</div>
-                <div className="px-3 py-2 text-right">{BASE_CURR}</div>
-                <div className="px-3 py-2 text-right">{h.currCode || '"'}</div>
+                {!sameCurr && <div className="px-3 py-2 text-right">{BASE_CURR}</div>}
+                <div className="px-3 py-2 text-right">{docCurr}</div>
               </div>
               {[
                 ['Gross Amount', gross],
@@ -767,9 +772,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                 ['Tax Amount', tax],
                 ['Net Amount', net],
               ].map(([lbl, fc]) => (
-                <div key={lbl as string} className="grid grid-cols-3 text-sm border-t border-slate-100 bg-white">
+                <div key={lbl as string} className={`grid ${sameCurr ? 'grid-cols-2' : 'grid-cols-3'} text-sm border-t border-slate-100 bg-white`}>
                   <div className="px-3 py-2 text-slate-600">{lbl}</div>
-                  <div className="px-3 py-2 text-right tabular-nums text-slate-500">{money((fc as number) * rate)}</div>
+                  {!sameCurr && <div className="px-3 py-2 text-right tabular-nums text-slate-500">{money((fc as number) * rate)}</div>}
                   <div className="px-3 py-2 text-right tabular-nums text-slate-700">{money(fc as number)}</div>
                 </div>
               ))}
@@ -871,6 +876,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
 
   const [items, setItems] = useState<InvItem[]>(() => readDraft() ?? (initial.length ? initial : [emptyLine()]));
   const [saving, setSaving] = useState(false);
+  const [savedMsg, setSavedMsg] = useState('');
   const [err, setErr] = useState('');
   const [showKeys, setShowKeys] = useState(false);
   // Tax breakdown, shown INLINE: clicking a saved line's Tax Val toggles an expanded
@@ -1065,7 +1071,21 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
     if (items.length === 0) return setErr('Add at least one item.');
     if (items.some(it => !it.itemCode.trim() || !it.uomCode.trim() || num(it.qty) <= 0)) return setErr('Every line needs an item, UOM and quantity.');
     setSaving(true);
-    try { await onSave(items); clearDraft(); } catch (e) { setErr((e as Error).message); setSaving(false); }
+    try {
+      await onSave(items);
+      clearDraft();
+      // Stay open after saving: refresh the grid from the server so sys-ids + tax
+      // reflect what was saved (the tax toggle needs the sys-ids), then flag success.
+      const { items: serverItems } = await fetchInvoice(sysId);
+      setItems(serverItems.length ? serverItems.map(i => ({
+        sysId: i.sysId, itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
+        foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
+        taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
+      })) : [emptyLine()]);
+      setSaving(false);
+      setSavedMsg('Saved');
+      setTimeout(() => setSavedMsg(''), 3000);
+    } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
 
   // Mirror the grid to the browser on every change (offline safety net).
@@ -1165,6 +1185,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
           </div>
 
           <span className="ml-1 text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
+          {savedMsg && <span className="text-xs text-emerald-600 flex items-center gap-1"><Check size={12} /> {savedMsg}</span>}
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto">

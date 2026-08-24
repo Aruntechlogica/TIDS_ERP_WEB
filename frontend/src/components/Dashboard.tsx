@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import {
   AreaChart, Area, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
-import { DollarSign, ShoppingCart, Users, TrendingUp, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { DollarSign, ShoppingCart, Users, Receipt, ArrowUpRight, ArrowDownRight, Loader2, AlertTriangle } from 'lucide-react';
+import { fetchDashboard, type DashboardSummary } from '../lib/dashboard';
 
 // ── Validated data-viz palette (see dataviz skill: color-formula.md) ──
 // Categorical, fixed order — never cycled/reassigned by filters.
@@ -18,32 +20,10 @@ const GRID = '#e1e0d9';
 const GOOD = '#0ca30c';
 const CRITICAL = '#d03b3b';
 
-const revenueData = [
-  { name: 'Jan', revenue: 4000 },
-  { name: 'Feb', revenue: 3000 },
-  { name: 'Mar', revenue: 5200 },
-  { name: 'Apr', revenue: 4780 },
-  { name: 'May', revenue: 5890 },
-  { name: 'Jun', revenue: 6390 },
-  { name: 'Jul', revenue: 7490 },
-];
+// Fixed categorical palette for the distribution donut, applied by slice order.
+const DIST_COLORS = [BLUE, AQUA, YELLOW, GREEN, VIOLET, '#c2410c', '#0e7490', '#7c3aed'];
 
-const ordersData = [
-  { name: 'Jan', orders: 240 },
-  { name: 'Feb', orders: 198 },
-  { name: 'Mar', orders: 380 },
-  { name: 'Apr', orders: 308 },
-  { name: 'May', orders: 420 },
-  { name: 'Jun', orders: 398 },
-  { name: 'Jul', orders: 470 },
-];
-
-const distribution = [
-  { name: 'Direct Sales', value: 42, color: BLUE },
-  { name: 'Marketplace', value: 27, color: AQUA },
-  { name: 'Partners', value: 18, color: YELLOW },
-  { name: 'Referral', value: 13, color: GREEN },
-];
+const pct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
 
 function ChartTooltip({ active, payload, label, unit }: any) {
   if (!active || !payload?.length) return null;
@@ -60,7 +40,7 @@ function ChartTooltip({ active, payload, label, unit }: any) {
             {p.name}
           </span>
           <span className="text-xs font-semibold" style={{ color: INK }}>
-            {unit === '$' ? `$${p.value.toLocaleString()}` : p.value.toLocaleString()}
+            {unit ? `${unit} ${p.value.toLocaleString()}` : p.value.toLocaleString()}
           </span>
         </div>
       ))}
@@ -69,14 +49,52 @@ function ChartTooltip({ active, payload, label, unit }: any) {
 }
 
 export default function Dashboard() {
+  const [data, setData] = useState<DashboardSummary | null>(null);
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    fetchDashboard()
+      .then(d => { if (alive) { setData(d); setErr(''); } })
+      .catch(e => { if (alive) setErr((e as Error).message); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="h-[60vh] flex items-center justify-center gap-2 text-slate-400">
+        <Loader2 size={18} className="animate-spin" /> Loading dashboard…
+      </div>
+    );
+  }
+  if (err || !data) {
+    return (
+      <div className="h-[60vh] flex flex-col items-center justify-center gap-2 text-slate-500">
+        <AlertTriangle size={22} className="text-amber-500" />
+        <p className="text-sm">Couldn’t load the dashboard.</p>
+        {err && <p className="text-xs text-slate-400 max-w-md text-center">{err}</p>}
+      </div>
+    );
+  }
+
+  const cur = data.currency || 'AED';
+  const money = (n: number) => `${cur} ${Math.round(n).toLocaleString()}`;
+
+  const k = data.kpis;
   const stats = [
-    { title: 'Total Revenue', value: '$45,231', delta: '+12.4%', up: true, icon: DollarSign, color: BLUE },
-    { title: 'Active Orders', value: '356', delta: '+4.1%', up: true, icon: ShoppingCart, color: AQUA },
-    { title: 'New Customers', value: '1,234', delta: '+8.9%', up: true, icon: Users, color: VIOLET },
-    { title: 'Churn Rate', value: '2.1%', delta: '-0.6%', up: false, icon: TrendingUp, color: YELLOW },
+    { title: 'Total Revenue', value: money(k.revenue.value), delta: pct(k.revenue.deltaPct), up: k.revenue.up, icon: DollarSign, color: BLUE },
+    { title: 'Orders (this month)', value: k.orders.value.toLocaleString(), delta: pct(k.orders.deltaPct), up: k.orders.up, icon: ShoppingCart, color: AQUA },
+    { title: 'New Customers', value: k.newCustomers.value.toLocaleString(), delta: pct(k.newCustomers.deltaPct), up: k.newCustomers.up, icon: Users, color: VIOLET },
+    { title: 'Avg Order Value', value: money(k.avgOrderValue.value), delta: pct(k.avgOrderValue.deltaPct), up: k.avgOrderValue.up, icon: Receipt, color: YELLOW },
   ];
 
-  const lastOrders = ordersData[ordersData.length - 1];
+  const revenueData = data.revenueSeries;
+  const ordersData = data.ordersSeries;
+  const distribution = data.distribution.map((d, i) => ({ ...d, color: DIST_COLORS[i % DIST_COLORS.length] }));
+  const lastOrders = ordersData[ordersData.length - 1] ?? { name: '', orders: 0 };
 
   return (
     <div className="space-y-5">
@@ -144,10 +162,10 @@ export default function Dashboard() {
                   tick={{ fill: INK_MUTED, fontSize: 12 }}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(v) => `$${v / 1000}k`}
-                  width={44}
+                  tickFormatter={(v) => `${cur} ${v / 1000}k`}
+                  width={64}
                 />
-                <Tooltip content={<ChartTooltip unit="$" />} cursor={{ stroke: GRID, strokeWidth: 1 }} />
+                <Tooltip content={<ChartTooltip unit={cur} />} cursor={{ stroke: GRID, strokeWidth: 1 }} />
                 <Area
                   type="monotone"
                   dataKey="revenue"
@@ -166,7 +184,7 @@ export default function Dashboard() {
         {/* Sales Distribution — categorical identity, legend + direct labels */}
         <div className="bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] p-5 h-[380px] flex flex-col">
           <h3 className="text-sm font-semibold mb-1" style={{ color: INK }}>Sales Distribution</h3>
-          <span className="text-xs" style={{ color: INK_MUTED }}>By channel, this quarter</span>
+          <span className="text-xs" style={{ color: INK_MUTED }}>By document type, this quarter</span>
           <div className="flex-1 min-h-0">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
