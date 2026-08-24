@@ -244,9 +244,11 @@ public class WebAuthnController : ControllerBase
             if (user.UserFrzFlag == "Y") return Unauthorized("Account is frozen.");
 
             // Reuse the normal token pipeline, scoped to the enrolment company.
+            // (Biometric sign-in uses the standard 8-hour session; remember-me longer
+            // sessions apply to password login.)
             var token = string.IsNullOrEmpty(cred.CompCode)
                 ? await _auth.LoginWithoutPasswordAsync(cred.UserId, default)
-                : await _auth.SelectCompanyAsync(cred.UserId, cred.CompCode, default);
+                : await _auth.SelectCompanyAsync(cred.UserId, cred.CompCode, remember: false, default);
 
             HttpContext.Session.Remove(LoginSession);
             return Ok(new { token });

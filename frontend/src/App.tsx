@@ -41,6 +41,13 @@ function RequireAuth() {
   return getToken() ? <Outlet /> : <Navigate to="/login" replace />
 }
 
+// The login page for guests only. If a valid (non-expired) token already exists —
+// e.g. "Remember me" kept it in localStorage — skip the form and go to the app,
+// so a remembered session doesn't ask the user to sign in again.
+function GuestOnly() {
+  return getToken() ? <Navigate to="/" replace /> : <Login />
+}
+
 // Administration is SUPERADMIN-only, even via a direct URL.
 function RequireSuperAdmin() {
   return isSuperAdmin() ? <Outlet /> : <Navigate to="/" replace />
@@ -50,7 +57,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/login" element={<Login />} />
+        <Route path="/login" element={<GuestOnly />} />
         <Route element={<RequireAuth />}>
           <Route element={<MainLayout />}>
             <Route path="/" element={<Dashboard />} />

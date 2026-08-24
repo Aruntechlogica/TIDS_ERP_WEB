@@ -5,7 +5,7 @@ namespace ERP.Application.Common.Interfaces;
 
 public interface IAuthService
 {
-    Task<string> LoginAsync(string userId, string password, CancellationToken cancellationToken);
+    Task<string> LoginAsync(string userId, string password, bool remember, CancellationToken cancellationToken);
     string GeneratePasswordHash(string password);
 
     /// <summary>
@@ -13,7 +13,7 @@ public interface IAuthService
     /// that company (ADM_USER_COMP) is verified server-side, so the active
     /// company cannot be spoofed by the client.
     /// </summary>
-    Task<string> SelectCompanyAsync(string userId, string compCode, CancellationToken cancellationToken);
+    Task<string> SelectCompanyAsync(string userId, string compCode, bool remember, CancellationToken cancellationToken);
 
     /// <summary>
     /// Issues a token for a user whose identity has already been proven by a

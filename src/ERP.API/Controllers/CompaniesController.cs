@@ -90,7 +90,10 @@ public class CompaniesController : ControllerBase
 
         try
         {
-            var token = await _auth.SelectCompanyAsync(userId, req.CompCode.Trim(), default);
+            // Preserve the login's remember-me lifetime across the company switch by
+            // reading the marker the current token carries.
+            var remember = User.FindFirst("rmb")?.Value == "1";
+            var token = await _auth.SelectCompanyAsync(userId, req.CompCode.Trim(), remember, default);
             return Ok(new { token, compCode = req.CompCode.Trim() });
         }
         catch (UnauthorizedAccessException ex)

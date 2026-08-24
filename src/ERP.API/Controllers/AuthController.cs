@@ -22,6 +22,8 @@ public class AuthController : ControllerBase
     {
         public string UserId { get; set; } = string.Empty;
         public string Password { get; set; } = string.Empty;
+        /// <summary>"Remember me" — issue a longer-lived token so the session survives across days.</summary>
+        public bool Remember { get; set; }
     }
 
     [AllowAnonymous]
@@ -30,7 +32,7 @@ public class AuthController : ControllerBase
     {
         try
         {
-            var token = await _authService.LoginAsync(request.UserId, request.Password, cancellationToken);
+            var token = await _authService.LoginAsync(request.UserId, request.Password, request.Remember, cancellationToken);
             return Ok(new { Token = token });
         }
         catch (UnauthorizedAccessException ex)

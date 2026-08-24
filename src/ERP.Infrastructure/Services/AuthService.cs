@@ -23,7 +23,7 @@ public class AuthService : IAuthService
         _configuration = configuration;
     }
 
-    public async Task<string> LoginAsync(string userId, string password, CancellationToken cancellationToken)
+    public async Task<string> LoginAsync(string userId, string password, bool remember, CancellationToken cancellationToken)
     {
         // Support SuperAdmin logic explicitly
         var user = await _context.AdmUsers
@@ -60,7 +60,7 @@ public class AuthService : IAuthService
         if (!isPasswordValid)
             throw new UnauthorizedAccessException("Invalid user ID or password.");
 
-        return GenerateJwtToken(user);
+        return GenerateJwtToken(user, remember: remember);
     }
 
     public string GeneratePasswordHash(string password)
@@ -90,7 +90,7 @@ public class AuthService : IAuthService
     /// belongs to it. The company therefore lives in a signed claim and cannot
     /// be tampered with client-side.
     /// </summary>
-    public async Task<string> SelectCompanyAsync(string userId, string compCode, CancellationToken cancellationToken)
+    public async Task<string> SelectCompanyAsync(string userId, string compCode, bool remember, CancellationToken cancellationToken)
     {
         var user = await _context.AdmUsers.FirstOrDefaultAsync(u => u.UserId == userId, cancellationToken)
             ?? throw new UnauthorizedAccessException("User not found.");
@@ -112,10 +112,14 @@ public class AuthService : IAuthService
             .FirstOrDefaultAsync(c => c.CompCode == compCode, cancellationToken)
             ?? throw new UnauthorizedAccessException("Company not found.");
 
-        return GenerateJwtToken(user, company.CompCode, company.ClientId);
+        return GenerateJwtToken(user, company.CompCode, company.ClientId, remember);
     }
 
-    private string GenerateJwtToken(AdmUser user, string? compCode = null, string? clientId = null)
+    // remember → a longer-lived token so "Remember me" keeps the user signed in
+    // across days (JwtSettings:RememberMeDays, default 30); otherwise the normal
+    // 8-hour working-session token. The choice is carried in the "rmb" claim so a
+    // company switch (which re-issues the token) preserves the same lifetime.
+    private string GenerateJwtToken(AdmUser user, string? compCode = null, string? clientId = null, bool remember = false)
     {
         var secret = _configuration["JwtSettings:Secret"]!;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
@@ -134,12 +138,17 @@ public class AuthService : IAuthService
         // Drives menu filtering (ADM_GROUP_MENU_COMP) and the DB tenancy context.
         if (!string.IsNullOrEmpty(compCode)) claims.Add(new Claim("CompCode", compCode));
         if (!string.IsNullOrEmpty(clientId)) claims.Add(new Claim("ClientId", clientId));
+        // Remember-me marker, so a company switch re-issues with the same lifetime.
+        if (remember) claims.Add(new Claim("rmb", "1"));
+
+        var rememberDays = int.TryParse(_configuration["JwtSettings:RememberMeDays"], out var d) ? d : 30;
+        var lifetime = remember ? TimeSpan.FromDays(rememberDays) : TimeSpan.FromHours(8);
 
         var token = new JwtSecurityToken(
             issuer: _configuration["JwtSettings:Issuer"],
             audience: _configuration["JwtSettings:Audience"],
             claims: claims,
-            expires: DateTime.UtcNow.AddHours(8),
+            expires: DateTime.UtcNow.Add(lifetime),
             signingCredentials: creds
         );
 
