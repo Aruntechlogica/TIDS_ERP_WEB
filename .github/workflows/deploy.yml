@@ -34,6 +34,12 @@ jobs:
           npm ci
           npm run build
 
+      # 3b. Supply credentials for the licensed FastReport feed (declared in
+      #     nuget.config) from repo secrets, so restore can find FastReport.Core.
+      #     Writes into the workspace nuget.config only — never committed.
+      - name: Authenticate FastReport feed
+        run: dotnet nuget update source fr_nuget --username "${{ secrets.FR_NUGET_USER }}" --password "${{ secrets.FR_NUGET_PW }}" --store-password-in-clear-text --configfile nuget.config
+
       # 4. Publish the .NET API to a folder inside the workspace.
       - name: Publish API
         run: dotnet publish src/ERP.API/ERP.API.csproj -c Release -o "${{ env.API_OUT }}"
