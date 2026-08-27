@@ -74,10 +74,15 @@ export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
     await createMaster('itemuom', { iuItemCode: itemCode, iuUomCode: uomDraft.uom, iuUnits: asNum(uomDraft.units), iuMaxLoose: asNum(uomDraft.maxLoose), iuFrzFlag: false });
     setUomDraft(null);
   }); };
-  const saveBc = () => { if (!bcDraft?.uom) return setErr('Choose a UOM.'); if (!bcDraft.bar.trim()) return setErr('Enter a barcode.'); wrap(async () => {
-    await createMaster('itemuombarcode', { iubItemCode: itemCode, iubUomCode: bcDraft.uom, iubBarCode: bcDraft.bar.trim() });
-    setBcDraft(null);
-  }); };
+  const saveBc = () => {
+    if (!itemCode.trim()) return setErr('Item code missing — save the item first, then add barcodes.');
+    if (!bcDraft?.uom) return setErr('Choose a UOM.');
+    if (!bcDraft.bar.trim()) return setErr('Enter a barcode.');
+    wrap(async () => {
+      await createMaster('itemuombarcode', { iubItemCode: itemCode.trim(), iubUomCode: bcDraft.uom, iubBarCode: bcDraft.bar.trim() });
+      setBcDraft(null);
+    });
+  };
   const saveSi = () => {
     if (!siDraft?.supp) return setErr('Choose a supplier.');
     if (!siDraft.uom) return setErr('Choose a UOM.');

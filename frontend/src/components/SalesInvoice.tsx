@@ -1083,8 +1083,9 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
         taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
       })) : [emptyLine()]);
       setSaving(false);
-      setSavedMsg('Saved');
-      setTimeout(() => setSavedMsg(''), 3000);
+      const savedCount = serverItems.length;
+      setSavedMsg(`${savedCount} item${savedCount === 1 ? '' : 's'} saved — Total ${money(totals.net + totals.tax)}`);
+      setTimeout(() => setSavedMsg(''), 4000);
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
 
@@ -1129,6 +1130,13 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 p-4">
+      {savedMsg && (
+        <div className="fixed bottom-6 right-6 z-[140] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-emerald-600 text-white text-sm max-w-md">
+          <Check size={16} className="mt-0.5 shrink-0" />
+          <span className="flex-1">{savedMsg}</span>
+          <button onClick={() => setSavedMsg('')} className="text-white/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
       <div className="w-full max-w-6xl h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <div>

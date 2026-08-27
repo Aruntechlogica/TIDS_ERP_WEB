@@ -290,10 +290,9 @@ public class InvoiceController : ControllerBase
         var now = DateTime.Now;
         var docDt = dto.Date ?? now;
 
-        // INVH_SYS_ID is assigned by the DB trigger TRG_INV_HEAD_INCRE
-        // (SEQ_OT_INVOICE_HEAD.NEXTVAL). We do NOT allocate it here — EF inserts the
-        // header without it and reads the trigger's value back, then any lines that
-        // came with the request are built against that generated id.
+        // INVH_SYS_ID is allocated from SEQ_OT_INVOICE_HEAD.NEXTVAL in the transaction
+        // below (no DB trigger), then the header is inserted with it and any lines that
+        // came with the request are built against that id.
         var createCtx = new TaxCtx(
             dto.CustCode ?? "", (dto.TxnCode ?? "INV").Trim().ToUpperInvariant(), comp, dto.CurrCode ?? "",
             dto.ExgeRate ?? 1m, docDt, string.IsNullOrWhiteSpace(dto.RefFrom) ? "DIR" : dto.RefFrom!.Trim().ToUpperInvariant(),
@@ -322,7 +321,9 @@ public class InvoiceController : ControllerBase
             InvhFcDiscVal = 0,
             InvhDntofollowFlag = "N",
             InvhAprStatus = "N",                         // starts unapproved
-            InvhStatus = 1,                              // 1 = unconfirmed; PROC_TIDS_OPR_CONFIRM sets 2
+            InvhStatus = null,                           // NULL = unconfirmed/editable (the item trigger
+                                                         // OT_INVOICE_ITEM_TRG03 locks on ANY non-null status);
+                                                         // PROC_TIDS_OPR_CONFIRM sets it to 2 on confirm
             InvhCinFlag = "N",
             InvhLpoNo = dto.LpoNo,
             InvhLpoDt = dto.LpoDt,
@@ -357,12 +358,14 @@ public class InvoiceController : ControllerBase
 
         try
         {
-            // One transaction: allocate the document number, insert the header (the
-            // trigger assigns INVH_SYS_ID, which EF reads back), then insert any lines
-            // and tax that came with the request against the generated header id.
+            // One transaction: allocate the document number, insert the header (EF's
+            // sequence default assigns INVH_SYS_ID, which EF reads back), then insert
+            // any lines and tax that came with the request against the generated id.
             await using var trx = await _db.Database.BeginTransactionAsync(ct);
             head.InvhNo = await _sql.GenDocNoAsync(head.InvhCompCode, head.InvhTxnCode, ct);
-            await _db.SaveChangesAsync(ct);   // head.InvhSysId now populated by the trigger
+            head.InvhSysId = await _sql.ExecuteScalarAsync<long>(
+                "SELECT SEQ_OT_INVOICE_HEAD.NEXTVAL FROM dual", ct: ct);
+            await _db.SaveChangesAsync(ct);   // inserts the header with the allocated id
 
             if (dto.Items is { Count: > 0 })
             {

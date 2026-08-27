@@ -1044,10 +1044,10 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
         {
             entity.ToTable("OT_INVOICE_HEAD");
             entity.HasKey(e => e.InvhSysId);
-            // INVH_SYS_ID is populated by the DB trigger TRG_INV_HEAD_INCRE
-            // (SEQ_OT_INVOICE_HEAD.NEXTVAL). Mark it store-generated so EF never
-            // inserts a value and reads the trigger's value back (RETURNING) after insert.
-            entity.Property(e => e.InvhSysId).HasColumnName("INVH_SYS_ID").ValueGeneratedOnAdd();
+            // INVH_SYS_ID is taken from SEQ_OT_INVOICE_HEAD.NEXTVAL in application code
+            // (see InvoiceController.Create) — no DB trigger. EF must treat it as a plain
+            // value and insert exactly what we set. Works on every DB that has the sequence.
+            entity.Property(e => e.InvhSysId).HasColumnName("INVH_SYS_ID").ValueGeneratedNever();
             entity.Property(e => e.InvhCompCode).HasColumnName("INVH_COMP_CODE").HasMaxLength(3);
             entity.Property(e => e.InvhDivnCode).HasColumnName("INVH_DIVN_CODE").HasMaxLength(6);
             entity.Property(e => e.InvhTxnCode).HasColumnName("INVH_TXN_CODE").HasMaxLength(3);

@@ -8,7 +8,6 @@ import { routeForMenu } from '../lib/menuRoutes';
 import MenuSearch from './MenuSearch';
 import MenuTabs, { useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
-import ChatErp from './ChatErp';
 import ProfileDialog from './ProfileDialog';
 
 // Active pill: a touch darker than the login button gradient.
@@ -346,8 +345,6 @@ export default function MainLayout() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 justify-self-end">
-            {/* Natural-language questions over live data, answered on-premises. */}
-            <ChatErp />
             <span className="hidden sm:block w-px h-8 bg-slate-200" />
             {/* Profile — opens the sign-in methods (face / fingerprint) dialog. */}
             <button type="button" title="My profile & sign-in methods"
