@@ -1132,6 +1132,12 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.InviFcValIncTax).HasColumnName("INVI_FC_VAL_INC_TAX");
             entity.Property(e => e.InviSlNo).HasColumnName("INVI_SL_NO");
             entity.Property(e => e.InviRemarks).HasColumnName("INVI_REMARKS").HasMaxLength(250);
+            // Denormalized-from-header columns. Legacy trigger OT_INV_ITEM_UPD_LOCDT_TRG01
+            // populates these on insert/update; the app now stamps them explicitly in
+            // BuildLinesAsync so trigger-less DBs stay valid.
+            entity.Property(e => e.InviCompCode).HasColumnName("INVI_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.InviLocnCode).HasColumnName("INVI_LOCN_CODE").HasMaxLength(10);
+            entity.Property(e => e.InviDt).HasColumnName("INVI_DT");
             entity.Property(e => e.InviCrDt).HasColumnName("INVI_CR_DT");
             entity.Property(e => e.InviCrUid).HasColumnName("INVI_CR_UID").HasMaxLength(10);
             entity.Property(e => e.InviUpdDt).HasColumnName("INVI_UPD_DT");

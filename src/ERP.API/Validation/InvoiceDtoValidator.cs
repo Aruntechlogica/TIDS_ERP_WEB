@@ -41,7 +41,22 @@ public sealed class InvoiceDtoValidator : AbstractValidator<InvoiceDto>
             .WithName(nameof(InvoiceDto.Date))
             .WithErrorCode("-20001")
             .WithMessage("Sales date must be in the Current month");
+
+        // TRG_BLOCK_RET_INVOICE — CRI (Wholesale Credit Invoice) cannot be raised
+        // against customer WC0003 (Retail Division). Modelled on the DTO so the
+        // rule sees TxnCode AND CustCode together, matching the trigger's WHEN +
+        // body pair. Kept hard-coded to mirror the trigger; lift into a lookup
+        // (e.g. OM_TXN_BLOCKED_CUST) once a second such rule shows up.
+        RuleFor(x => x)
+            .Must(x => !IsBlockedRetailCri(x.TxnCode, x.CustCode))
+            .WithName(nameof(InvoiceDto.CustCode))
+            .WithErrorCode("-20011")
+            .WithMessage("You are not permitted to invoice to Retail Division");
     }
+
+    private static bool IsBlockedRetailCri(string? txnCode, string? custCode) =>
+        string.Equals(txnCode?.Trim(), "CRI", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(custCode?.Trim(), "WC0003", StringComparison.OrdinalIgnoreCase);
 
     private async Task<bool> BeInCurrentPeriod(InvoiceDto dto, CancellationToken ct)
     {

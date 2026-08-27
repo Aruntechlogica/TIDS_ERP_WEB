@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using ERP.Application.Common.Interfaces;
 using ERP.Domain.Entities;
 using ERP.Persistence;
@@ -45,18 +46,29 @@ public class InvoiceController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly ISqlQuery _sql;
     private readonly FluentValidation.IValidator<InvoiceDto> _dateValidator;
+    private readonly IConfiguration _configuration;
 
     public InvoiceController(
         ERPDbContext db,
         ICurrentUserService currentUser,
         ISqlQuery sql,
-        FluentValidation.IValidator<InvoiceDto> dateValidator)
+        FluentValidation.IValidator<InvoiceDto> dateValidator,
+        IConfiguration configuration)
     {
         _db = db;
         _currentUser = currentUser;
         _sql = sql;
         _dateValidator = dateValidator;
+        _configuration = configuration;
     }
+
+    // Triggers:Mode = Workflow → the connected DB has no native triggers, so the
+    // app runs the trigger-equivalent logic (including O_GEN_DOC_NO for INVH_NO).
+    // Triggers:Mode = Database (default) → the native trigger owns it; the app
+    // must leave INVH_NO for the trigger to stamp, otherwise the number is burned
+    // twice per insert.
+    private bool WorkflowMode => string.Equals(
+        _configuration["Triggers:Mode"], "Workflow", StringComparison.OrdinalIgnoreCase);
 
     // ── Currency assigned to a customer's sub-account (FM_SUB_CURR). Returns the
     //    mapped currency, or the AED default when the sub-account has no row. ──
@@ -290,13 +302,31 @@ public class InvoiceController : ControllerBase
         var now = DateTime.Now;
         var docDt = dto.Date ?? now;
 
+        // TRG_IST_CUST_CHECK (BEFORE INSERT OR UPDATE OF INVH_CUST_CODE) — runs on
+        // both paths (see Update).
+        var istErr = ValidateIstCustomer(comp, dto.TxnCode, dto.CustCode);
+        if (istErr != null) return BadRequest(istErr);
+
+        // OT_INV_COM_ITEM_TRG01 — stock availability. Only runs when items ship
+        // with the create; SaveItems runs the same checks on its own path.
+        if (dto.Items is { Count: > 0 })
+        {
+            // OT_INVOICE_ITEM_TRG01 — FOC + price-list checks (per-line).
+            var focErr = await ValidateFocEligibilityAsync(dto.CustCode, dto.Items, ct);
+            if (focErr != null) return BadRequest(focErr);
+            var rateErr = await ValidatePriceListRatesAsync(dto.CustCode, dto.DivnCode, dto.Items, ct);
+            if (rateErr != null) return BadRequest(rateErr);
+            var stkErr = await ValidateStockAvailabilityAsync(comp, dto.LocnCode ?? "", dto.Items, ct);
+            if (stkErr != null) return BadRequest(stkErr);
+        }
+
         // INVH_SYS_ID is allocated from SEQ_OT_INVOICE_HEAD.NEXTVAL in the transaction
         // below (no DB trigger), then the header is inserted with it and any lines that
         // came with the request are built against that id.
         var createCtx = new TaxCtx(
             dto.CustCode ?? "", (dto.TxnCode ?? "INV").Trim().ToUpperInvariant(), comp, dto.CurrCode ?? "",
             dto.ExgeRate ?? 1m, docDt, string.IsNullOrWhiteSpace(dto.RefFrom) ? "DIR" : dto.RefFrom!.Trim().ToUpperInvariant(),
-            dto.DivnCode);
+            dto.DivnCode, dto.LocnCode ?? "");
 
         var head = new OtInvoiceHead
         {
@@ -362,17 +392,32 @@ public class InvoiceController : ControllerBase
             // sequence default assigns INVH_SYS_ID, which EF reads back), then insert
             // any lines and tax that came with the request against the generated id.
             await using var trx = await _db.Database.BeginTransactionAsync(ct);
-            head.InvhNo = await _sql.GenDocNoAsync(head.InvhCompCode, head.InvhTxnCode, ct);
+            if (WorkflowMode)
+            {
+                // Trigger-less DB: allocate the number ourselves, in this transaction.
+                head.InvhNo = await _sql.GenDocNoAsync(head.InvhCompCode, head.InvhTxnCode, ct);
+            }
+            // Database mode: leave InvhNo = 0; the native BEFORE-INSERT trigger
+            // (TRG_<txn>_INV_NO) will stamp it. Calling GenDocNoAsync here too would
+            // double-consume a number from OM_TXN_DOC_RANGE.
             head.InvhSysId = await _sql.ExecuteScalarAsync<long>(
                 "SELECT SEQ_OT_INVOICE_HEAD.NEXTVAL FROM dual", ct: ct);
             await _db.SaveChangesAsync(ct);   // inserts the header with the allocated id
+            if (!WorkflowMode)
+            {
+                // Refresh so head.InvhNo reflects what the trigger wrote, not the 0
+                // we handed EF — the API response and any downstream code below use it.
+                await _db.Entry(head).ReloadAsync(ct);
+            }
 
             if (dto.Items is { Count: > 0 })
             {
-                var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
-                var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
+                // Pre-allocate PKs from the sequences (over-allocated tax ids on
+                // non-taxed lines just leave gaps, same as the DB trigger would).
+                var itemIds = await NextValsAsync("SEQ_OT_INVOICE_ITEM", dto.Items.Count, ct);
+                var taxIds = await NextValsAsync("SEQ_OT_INVOICE_TAX", dto.Items.Count, ct);
                 var (lines, taxes, net, taxTotal) =
-                    await BuildLinesAsync(dto.Items, head.InvhSysId, nextItem, nextTax, createCtx, uid, now, ct);
+                    await BuildLinesAsync(dto.Items, head.InvhSysId, itemIds, taxIds, createCtx, uid, now, ct);
                 _db.OtInvoiceItems.AddRange(lines);
                 _db.OtInvoiceTaxes.AddRange(taxes);
                 head.InvhDocTotal = net;
@@ -403,6 +448,16 @@ public class InvoiceController : ControllerBase
 
         var head = await _db.OtInvoiceHeads.FirstOrDefaultAsync(x => x.InvhSysId == sysId, ct);
         if (head is null) return NotFound();
+
+        // TRG_IST_CUST_CHECK — the trigger fires on UPDATE OF INVH_CUST_CODE, so the
+        // guard only matters when the incoming customer differs from the stored one.
+        // Company + txn come from the persisted row (they are not editable on update).
+        var incomingCust = dto.CustCode ?? head.InvhCustCode;
+        if (!string.Equals(incomingCust, head.InvhCustCode, StringComparison.OrdinalIgnoreCase))
+        {
+            var istErr = ValidateIstCustomer(head.InvhCompCode, head.InvhTxnCode, incomingCust);
+            if (istErr != null) return BadRequest(istErr);
+        }
 
         var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
         var docDt = dto.Date ?? head.InvhDt;
@@ -462,6 +517,26 @@ public class InvoiceController : ControllerBase
         var err = ValidateItems(dto.Items);
         if (err != null) return BadRequest(err);
 
+        // TRG_INV_CONFIRM_CHECK (BEFORE DELETE/INSERT/UPDATE on OT_INVOICE_ITEM):
+        // once the invoice has posted to the stock ledger (OS_STK_LEDGER row present
+        // for this header + txn code), no more item changes are allowed. The DB
+        // trigger raises -20001; we return the same message as a 400.
+        var confirmedInLedger = await _sql.ExecuteScalarAsync<decimal?>(
+            "SELECT 1 FROM OS_STK_LEDGER WHERE SL_H_SYS_ID = :SysId AND SL_TXN_CODE = :TxnCode AND ROWNUM = 1",
+            new { SysId = sysId, TxnCode = head.InvhTxnCode }, ct);
+        if (confirmedInLedger == 1m)
+            return BadRequest("DOCUMENT ALREADY CONFIRMED CANT ALLOW CHANGES!!");
+
+        // OT_INVOICE_ITEM_TRG01 — FOC + price-list checks (per-line).
+        var focErr = await ValidateFocEligibilityAsync(head.InvhCustCode, dto.Items, ct);
+        if (focErr != null) return BadRequest(focErr);
+        var rateErr = await ValidatePriceListRatesAsync(head.InvhCustCode, head.InvhDivnCode, dto.Items, ct);
+        if (rateErr != null) return BadRequest(rateErr);
+
+        // OT_INV_COM_ITEM_TRG01 — stock availability at the header's location.
+        var stkErr = await ValidateStockAvailabilityAsync(head.InvhCompCode, head.InvhLocnCode ?? "", dto.Items, ct);
+        if (stkErr != null) return BadRequest(stkErr);
+
         var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
         var now = DateTime.Now;
 
@@ -483,10 +558,10 @@ public class InvoiceController : ControllerBase
             await _db.OtInvoiceTaxes.Where(t => t.InvxInvhSysId == sysId).ExecuteDeleteAsync(ct);
             await _db.OtInvoiceItems.Where(i => i.InviInvhSysId == sysId).ExecuteDeleteAsync(ct);
 
-            var nextItem = (await _db.OtInvoiceItems.MaxAsync(x => (long?)x.InviSysId, ct) ?? 0) + 1;
-            var nextTax = (await _db.OtInvoiceTaxes.MaxAsync(x => (long?)x.InvxSysId, ct) ?? 0) + 1;
+            var itemIds = await NextValsAsync("SEQ_OT_INVOICE_ITEM", dto.Items.Count, ct);
+            var taxIds = await NextValsAsync("SEQ_OT_INVOICE_TAX", dto.Items.Count, ct);
             var (lines, taxes, net, taxTotal) =
-                await BuildLinesAsync(dto.Items, sysId, nextItem, nextTax, HeadTaxCtx(head), uid, now, ct);
+                await BuildLinesAsync(dto.Items, sysId, itemIds, taxIds, HeadTaxCtx(head), uid, now, ct);
 
             _db.OtInvoiceItems.AddRange(lines);
             _db.OtInvoiceTaxes.AddRange(taxes);
@@ -560,8 +635,13 @@ public class InvoiceController : ControllerBase
     // and SaveItems. An empty list yields no rows and zero totals. The per-line tax
     // is computed by the Oracle function TIDS_TAX_CALCULATE (see CalcLineTaxAsync),
     // not from a user-entered tax % — the ERP owns the tax rules per item/customer.
+    //
+    // itemIds / taxIds are pre-allocated from SEQ_OT_INVOICE_ITEM / SEQ_OT_INVOICE_TAX
+    // by the caller (one round trip each via NextValsAsync). Race-safe replacement
+    // for the previous MAX+1 pattern, and independent of the DB's own increment
+    // triggers — see TRG_INV_ITEM_INCRE.
     private async Task<(List<OtInvoiceItem> lines, List<OtInvoiceTax> taxes, decimal net, decimal taxTotal)>
-        BuildLinesAsync(List<InvoiceItemDto> items, long headSysId, long nextItem, long nextTax,
+        BuildLinesAsync(List<InvoiceItemDto> items, long headSysId, Queue<long> itemIds, Queue<long> taxIds,
                         TaxCtx ctx, string uid, DateTime now, CancellationToken ct)
     {
         decimal net = 0, taxTotal = 0;
@@ -583,11 +663,15 @@ public class InvoiceController : ControllerBase
             net += lineVal;
             taxTotal += lineTax;
 
-            var lineSysId = nextItem++;
+            var lineSysId = itemIds.Dequeue();
             lines.Add(new OtInvoiceItem
             {
                 InviSysId = lineSysId,
                 InviInvhSysId = headSysId,
+                // Header denormalisation — matches OT_INV_ITEM_UPD_LOCDT_TRG01.
+                InviCompCode = ctx.CompCode,
+                InviLocnCode = ctx.LocnCode,
+                InviDt = ctx.Dt,
                 InviItemCode = it.ItemCode ?? "",
                 InviUomCode = it.UomCode ?? "",
                 InviQty = qty,
@@ -618,7 +702,7 @@ public class InvoiceController : ControllerBase
             {
                 taxes.Add(new OtInvoiceTax
                 {
-                    InvxSysId = nextTax++,
+                    InvxSysId = taxIds.Dequeue(),
                     InvxType = "I",
                     InvxInvhSysId = headSysId,
                     InvxInviSysId = lineSysId,
@@ -640,10 +724,13 @@ public class InvoiceController : ControllerBase
         return (lines, taxes, net, taxTotal);
     }
 
-    // Header context the tax function needs, gathered from the invoice header.
+    // Header context the tax function needs, plus the three header columns the
+    // legacy trigger OT_INV_ITEM_UPD_LOCDT_TRG01 denormalizes onto item rows
+    // (INVI_COMP_CODE / INVI_LOCN_CODE / INVI_DT). Carrying LocnCode here lets
+    // BuildLinesAsync stamp the item row without a second header lookup.
     private readonly record struct TaxCtx(
         string CustCode, string TxnCode, string CompCode, string CurrCode,
-        decimal ExgeRate, DateTime Dt, string RefFrom, string? DivnCode);
+        decimal ExgeRate, DateTime Dt, string RefFrom, string? DivnCode, string LocnCode);
 
     // Call the legacy Oracle function TIDS_TAX_CALCULATE for one line. It returns the
     // tax VALUE (0 when the item/customer has no applicable tax), so the caller never
@@ -702,9 +789,137 @@ public class InvoiceController : ControllerBase
     // Build the tax context from a saved header.
     private static TaxCtx HeadTaxCtx(OtInvoiceHead h) => new(
         h.InvhCustCode ?? "", h.InvhTxnCode ?? "", h.InvhCompCode ?? "", h.InvhCurrCode ?? "",
-        h.InvhExgeRate, h.InvhDt, string.IsNullOrWhiteSpace(h.InvhRefFrom) ? "DIR" : h.InvhRefFrom!, h.InvhDivnCode);
+        h.InvhExgeRate, h.InvhDt, string.IsNullOrWhiteSpace(h.InvhRefFrom) ? "DIR" : h.InvhRefFrom!, h.InvhDivnCode,
+        h.InvhLocnCode ?? "");
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    // OT_INVOICE_ITEM_TRG01 (BEFORE INSERT OR UPDATE) — FOC block: if the customer's
+    // group has CG_GROUP_FOC_YN = 'N', no line on this invoice may be FOC. Preserves
+    // the trigger's exact message (including the literal 'aFOC' typo).
+    private async Task<string?> ValidateFocEligibilityAsync(
+        string? custCode, IEnumerable<InvoiceItemDto> items, CancellationToken ct)
+    {
+        // Cheap early-out: no FOC lines, nothing to check.
+        if (!items.Any(i => i.Foc == true)) return null;
+        if (string.IsNullOrWhiteSpace(custCode)) return null;
+
+        // C1: customer → customer group → CG_GROUP_FOC_YN. Missing / NULL → 'Y' (allowed),
+        // same as NVL(CG_GROUP_FOC_YN, 'Y') in the trigger.
+        var focYn = await (
+            from c in _db.OmCustomers
+            where c.CustCode == custCode
+            join g in _db.OmCustGroups on c.CustCgCode equals g.CgCode into gj
+            from g in gj.DefaultIfEmpty()
+            select g != null ? (g.CgGroupFocYn ?? "Y") : "Y"
+        ).FirstOrDefaultAsync(ct);
+
+        return string.Equals(focYn, "N", StringComparison.OrdinalIgnoreCase)
+            ? "Customer is not Eligible for aFOC"
+            : null;
+    }
+
+    // OT_INVOICE_ITEM_TRG01 (BEFORE INSERT OR UPDATE) — price-list rate check.
+    // Look up the customer's price list for this division (OM_CUST_COMP_DIVN.CCDO_PL_CODE),
+    // then for each line find PLI_RATE in that price list. If the price list has a rate
+    // for the item and it differs from the entered rate → reject. The trigger's guard
+    // `INVI_RES_CODE IS NULL` is implicit in the app (no RES code is exposed on the DTO).
+    private async Task<string?> ValidatePriceListRatesAsync(
+        string? custCode, string? divnCode, IEnumerable<InvoiceItemDto> items, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(custCode) || string.IsNullOrWhiteSpace(divnCode)) return null;
+
+        var plCode = await _sql.QueryFirstOrDefaultAsync<string>(
+            "SELECT CCDO_PL_CODE FROM OM_CUST_COMP_DIVN " +
+            "WHERE CCDO_CUST_CODE = :Cust AND CCDO_DIVN_CODE = :Divn",
+            new { Cust = custCode, Divn = divnCode }, ct);
+        if (string.IsNullOrWhiteSpace(plCode)) return null;
+
+        foreach (var it in items)
+        {
+            if (string.IsNullOrWhiteSpace(it.ItemCode)) continue;
+            var plRate = await _sql.QueryFirstOrDefaultAsync<decimal?>(
+                "SELECT PLI_RATE FROM OM_PRICE_LIST_ITEM " +
+                "WHERE PLI_PL_CODE = :Pl AND PLI_ITEM_CODE = :Item",
+                new { Pl = plCode, Item = it.ItemCode }, ct);
+            // C3%FOUND — no PL row for this item → skip (matches trigger).
+            if (plRate is null) continue;
+            if (plRate.Value != (it.Rate ?? 0m))
+                return "DIFFERENCE IN RATE PLEASE CONTACT ADMINISTRATOR";
+        }
+        return null;
+    }
+
+    // OT_INV_COM_ITEM_TRG01 (AFTER STATEMENT on OT_INVOICE_ITEM): stock-availability
+    // guard. For every non-service item touched by the save, verify a stock row
+    // exists in OS_LOCN_CURR_STK for the header's company+location, and that the
+    // computed available quantity ((stk + rcvd) - (issd + resv)) is non-negative.
+    // Returns the trigger's exact error message when the rule is violated, or null.
+    private async Task<string?> ValidateStockAvailabilityAsync(
+        string compCode, string locnCode, IEnumerable<InvoiceItemDto> items, CancellationToken ct)
+    {
+        // Distinct item codes across the incoming grid — the trigger fires per-row,
+        // but the check is item-level, so one lookup per distinct item is enough.
+        var codes = items.Select(i => (i.ItemCode ?? "").Trim().ToUpperInvariant())
+            .Where(s => s.Length > 0).Distinct().ToArray();
+        if (codes.Length == 0) return null;
+
+        // Item category — services (category '2') are exempt from the stock check.
+        var categories = await _db.OmItems
+            .Where(i => codes.Contains(i.ItemCode))
+            .Select(i => new { i.ItemCode, i.ItemCategory })
+            .ToDictionaryAsync(x => x.ItemCode, x => x.ItemCategory, ct);
+
+        foreach (var code in codes)
+        {
+            if (categories.TryGetValue(code, out var cat) && cat == "2") continue;
+
+            var stk = await _db.OsLocnCurrStks
+                .Where(s => s.LcsCompCode == compCode && s.LcsLocnCode == locnCode && s.LcsItemCode == code)
+                .Select(s => new { s.LcsItemCode, s.LcsStkQtyBu, s.LcsRcvdQtyBu, s.LcsIssdQtyBu, s.LcsResvQtyBu })
+                .FirstOrDefaultAsync(ct);
+
+            if (stk is null) return "Stock info not found.";
+
+            var available =
+                (stk.LcsStkQtyBu + stk.LcsRcvdQtyBu) - (stk.LcsIssdQtyBu + stk.LcsResvQtyBu);
+            if (available < 0)
+                return $"Quantity already received (or) issued in another Transaction. " +
+                       $"{stk.LcsItemCode}~{stk.LcsStkQtyBu}~{stk.LcsRcvdQtyBu}~{stk.LcsIssdQtyBu}~{stk.LcsResvQtyBu}";
+        }
+        return null;
+    }
+
+    // TRG_INV_ITEM_INCRE (BEFORE INSERT ON OT_INVOICE_ITEM) and its OT_INVOICE_TAX
+    // sibling both do "IF sys_id IS NULL THEN sys_id := SEQ.NEXTVAL". The app-side
+    // equivalent: pull N sequence values in ONE round trip, then hand them to the
+    // insert loop. Race-safe (sequences are atomic), and independent of whether the
+    // DB actually carries the trigger — pass the value explicitly and the trigger's
+    // IF-NULL guard is a no-op. Skipped-value gaps on unused ids are expected —
+    // sequences already skip on rollback and cache eviction, so a couple of extra
+    // gaps is the same behaviour.
+    private async Task<Queue<long>> NextValsAsync(string seqName, int n, CancellationToken ct)
+    {
+        if (n <= 0) return new Queue<long>();
+        var rows = await _sql.QueryAsync<decimal>(
+            $"SELECT {seqName}.NEXTVAL FROM dual CONNECT BY LEVEL <= :N",
+            new { N = n }, ct);
+        return new Queue<long>(rows.Select(v => (long)v));
+    }
+
+    // TRG_IST_CUST_CHECK (BEFORE INSERT OR UPDATE OF INVH_CUST_CODE): on company '002',
+    // IST invoices may only be raised for customer 'WC0003'. Returns the trigger's
+    // exact message when the rule is violated, or null when it passes / does not
+    // apply. Hard-coded to mirror the trigger; lift into a lookup when a second
+    // txn/customer rule of this shape appears.
+    private static string? ValidateIstCustomer(string? compCode, string? txnCode, string? custCode)
+    {
+        if (!string.Equals(compCode?.Trim(), "002", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!string.Equals(txnCode?.Trim(), "IST", StringComparison.OrdinalIgnoreCase)) return null;
+        return string.Equals(custCode?.Trim(), "WC0003", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : "Invalid Customer for IST";
+    }
 
     // Header validation. Items are NOT required here — the two-step add saves the
     // header first, then posts the grid to SaveItems.

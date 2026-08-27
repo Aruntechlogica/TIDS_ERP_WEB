@@ -30,6 +30,13 @@ public class OtInvoiceItem
     public int? InviSlNo { get; set; }                     // INVI_SL_NO
     public string? InviRemarks { get; set; }               // INVI_REMARKS
 
+    // Denormalized from the header, stamped by OT_INV_ITEM_UPD_LOCDT_TRG01 on
+    // legacy Oracle. The app now stamps them itself in BuildLinesAsync so
+    // trigger-less deployments do not hit NOT NULL on these columns.
+    public string InviCompCode { get; set; } = "";         // INVI_COMP_CODE — NOT NULL, from header
+    public string InviLocnCode { get; set; } = "";         // INVI_LOCN_CODE — NOT NULL, from header
+    public DateTime InviDt { get; set; }                   // INVI_DT — NOT NULL, from header
+
     // ── Audit ──
     public DateTime InviCrDt { get; set; }
     public string InviCrUid { get; set; } = "";

@@ -1,0 +1,46 @@
+{
+  "id": "stock-confirm-on-print",
+  "definitionId": "StockConfirmOnPrintWorkflow",
+  "name": "Stock Confirm On Print",
+  "description": "TRG_STK_CONFIRM_PRINT ported to Elsa. Runs after an OT_INVOICE_HEAD row's INVH_PRINT_STATUS updates, when the trigger's WHEN clause matches (comp 002, print status 1, cr uid not ADMIN/null, status null, txn code not in VSI/TSI/V01/V02/V03). Dispatched by EntityChangeWorkflowBridge only when Triggers:Mode = Workflow. Its single activity looks up OM_TXN.TXN_TYPE, clears ADM_UPDATE, and calls Proc_Stk_Confirmation.",
+  "version": 1,
+  "isLatest": true,
+  "isPublished": true,
+  "options": {
+    "autoUpdateConsumingWorkflows": false,
+    "usableAsActivity": false
+  },
+  "variables": [],
+  "inputs": [],
+  "outputs": [],
+  "outcomes": [],
+  "customProperties": {
+    "sourceTrigger": "ERPTIDS.TRG_STK_CONFIRM_PRINT",
+    "table": "OT_INVOICE_HEAD",
+    "triggerEvent": "AFTER UPDATE OF INVH_PRINT_STATUS",
+    "whenClause": "INVH_COMP_CODE = '002' AND INVH_PRINT_STATUS = 1 AND INVH_CR_UID <> 'ADMIN' AND INVH_CR_UID IS NOT NULL AND INVH_STATUS IS NULL AND INVH_TXN_CODE NOT IN ('VSI','TSI','V01','V02','V03')",
+    "triggersModeGate": "Workflow"
+  },
+  "root": {
+    "id": "root-flowchart",
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "name": "Stock Confirm On Print",
+    "metadata": {
+      "displayText": "TRG_STK_CONFIRM_PRINT"
+    },
+    "start": "apply-stock-confirm",
+    "activities": [
+      {
+        "id": "apply-stock-confirm",
+        "type": "ERP.Workflows.Activities.ApplyStockConfirmOnPrint",
+        "version": 1,
+        "metadata": {
+          "displayText": "Apply Stock Confirm On Print",
+          "description": "Look up TXN_TYPE from OM_TXN, delete the ADM_UPDATE row, then run Proc_Stk_Confirmation(TXN_TYPE, INVH_SYS_ID). Re-checks the trigger's WHEN clause internally, so this activity is safe to invoke from Elsa Studio directly."
+        }
+      }
+    ],
+    "connections": []
+  }
+}

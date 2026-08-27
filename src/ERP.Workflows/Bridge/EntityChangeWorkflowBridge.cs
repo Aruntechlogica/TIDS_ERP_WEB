@@ -32,9 +32,15 @@ public sealed class EntityChangeWorkflowBridge : INotificationHandler<EntityChan
     public async Task Handle(EntityChangedNotification notification, CancellationToken cancellationToken)
     {
         // Table → workflow map. Extend as more Oracle triggers are ported.
+        // OT_INVOICE_HEAD is routed by (table + operation) — inserts and deletes have
+        // no equivalent trigger in this map yet; only the AFTER UPDATE of the print
+        // status matters. Firing the workflow for every modification is fine — the
+        // activity re-checks the WHEN clause and no-ops when it does not match.
         var workflow = notification.Table.ToUpperInvariant() switch
         {
             "OM_CUSTOMER" => typeof(CustomerTriggerWorkflow),
+            "OT_INVOICE_HEAD" when notification.Operation == EntityChangeOperation.Modified
+                => typeof(StockConfirmOnPrintWorkflow),
             _ => null,
         };
         if (workflow is null) return;
@@ -44,6 +50,8 @@ public sealed class EntityChangeWorkflowBridge : INotificationHandler<EntityChan
         {
             if (workflow == typeof(CustomerTriggerWorkflow))
                 await _runner.RunAsync<CustomerTriggerWorkflow>(cancellationToken: cancellationToken);
+            else if (workflow == typeof(StockConfirmOnPrintWorkflow))
+                await _runner.RunAsync<StockConfirmOnPrintWorkflow>(cancellationToken: cancellationToken);
         }
         catch (System.Exception ex)
         {

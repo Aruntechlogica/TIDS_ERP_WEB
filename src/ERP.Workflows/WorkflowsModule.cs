@@ -77,6 +77,7 @@ public static class WorkflowsModule
             // definitions are layered on top through the management store.
             elsa.AddWorkflow<HelloTriggerWorkflow>();
             elsa.AddWorkflow<CustomerTriggerWorkflow>();
+            elsa.AddWorkflow<StockConfirmOnPrintWorkflow>();
         });
 
         // Entity-change → workflow bridge (the app-side "trigger"). The handler
