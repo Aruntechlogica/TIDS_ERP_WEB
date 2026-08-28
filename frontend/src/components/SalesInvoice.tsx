@@ -696,7 +696,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
               })}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto px-6 pt-3 pb-2 flex flex-col">
+            <div className="flex-1 min-h-0 overflow-auto px-6 pt-3 pb-6 flex flex-col">
               {tab === 'Invoice Info' && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div><label className={label}>Code</label><input className={ro} value={code} readOnly /></div>
@@ -758,7 +758,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
               )}
 
               {/* Items opener pushed to the bottom of the tab body to use the space */}
-              <div className="mt-auto pt-2">
+              <div className="mt-6 pt-2">
                 <button
                   onClick={() => {
                     // Not saved yet → validate + save the header, which then opens the
