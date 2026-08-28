@@ -4,11 +4,51 @@ import { iconForMenu } from '../lib/menuIcons';
 import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from '../lib/auth';
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
+import { getActiveCompCode } from '../lib/companies';
 import { routeForMenu } from '../lib/menuRoutes';
 import MenuSearch from './MenuSearch';
 import MenuTabs, { useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
 import ProfileDialog from './ProfileDialog';
+
+// ── Menu cache ─────────────────────────────────────────────────────────
+// A company's menu tree rarely changes during a session, so we memoise it per
+// company in sessionStorage. On switch we render the cached tree instantly and
+// then refresh in the background (stale-while-revalidate) so admin changes
+// still appear on the next switch. Cache key is per user so switching accounts
+// on the same browser doesn't leak menus.
+const MENU_CACHE_PREFIX = 'menu-cache:v1:';
+const cacheKeyFor = (uid: string, comp: string) => `${MENU_CACHE_PREFIX}${uid}:${comp}`;
+const readMenuCache = (uid: string, comp: string): MenuItem[] | null => {
+  try {
+    const raw = sessionStorage.getItem(cacheKeyFor(uid, comp));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MenuItem[];
+    return Array.isArray(parsed) && parsed.length ? parsed : null;
+  } catch { return null; }
+};
+const writeMenuCache = (uid: string, comp: string, list: MenuItem[]) => {
+  try { sessionStorage.setItem(cacheKeyFor(uid, comp), JSON.stringify(list)); }
+  catch { /* quota / private mode — cache is best-effort */ }
+};
+
+// Sidebar skeleton — a few grey placeholder rows that occupy the same layout
+// as the real menus, so the sidebar doesn't reflow when they arrive.
+function SidebarSkeleton({ collapsed }: { collapsed: boolean }) {
+  return (
+    <div className="space-y-1.5 animate-pulse" aria-hidden>
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className={`flex items-center ${collapsed ? 'justify-center px-0' : 'gap-3 px-2.5'} py-2 rounded-lg`}>
+          <div className="h-4 w-4 rounded bg-slate-200 shrink-0" />
+          {!collapsed && (
+            <div className="flex-1 h-3 rounded bg-slate-200"
+              style={{ width: `${45 + ((i * 13) % 40)}%` }} />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 // Active pill: a touch darker than the login button gradient.
 const ACCENT = '#2a54c0';
@@ -31,6 +71,9 @@ function hrefFor(m: MenuItem): string {
 export default function MainLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [menus, setMenus] = useState<MenuItem[]>([]);
+  // 'loading' = no menus yet on screen; 'ready' = something to render;
+  // 'refreshing' = showing a cached tree while the server re-check runs.
+  const [menuStatus, setMenuStatus] = useState<'loading' | 'ready' | 'refreshing'>('loading');
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
@@ -53,9 +96,34 @@ export default function MainLayout() {
   // Load the user's allowed menus + sub-menus (backend mirrors frmMain.vb LoadCacheMenus).
   // Menus are scoped to the active company (ADM_GROUP_MENU_COMP) via the token's
   // CompCode claim, so this re-runs whenever the user switches company.
+  //
+  // Strategy: stale-while-revalidate.
+  //   1. If the active company's tree is in the session cache, paint it
+  //      instantly (status = 'refreshing') and re-verify in the background.
+  //   2. Otherwise show the skeleton (status = 'loading') and wait.
+  // Either way, the eventual server response updates the cache and the UI.
   const loadMenus = useCallback(() => {
-    fetchMyMenus().then(setMenus).catch(() => setMenus([]));
-  }, []);
+    const comp = getActiveCompCode() ?? '';
+    const cached = comp ? readMenuCache(userId, comp) : null;
+    if (cached) {
+      setMenus(cached);
+      setMenuStatus('refreshing');
+    } else {
+      setMenus([]);
+      setMenuStatus('loading');
+    }
+    fetchMyMenus()
+      .then(list => {
+        setMenus(list);
+        setMenuStatus('ready');
+        if (comp && list.length) writeMenuCache(userId, comp, list);
+      })
+      .catch(() => {
+        // Keep the cached tree on screen if we have one; otherwise clear.
+        if (!cached) setMenus([]);
+        setMenuStatus('ready');
+      });
+  }, [userId]);
 
   useEffect(() => {
     loadMenus();
@@ -313,8 +381,22 @@ export default function MainLayout() {
           })}
 
           {/* Standard users: their assigned ADM_MENU tree (parents + sub-menus).
-              SuperAdmin sees only Dashboard + Administration. */}
-          {!superAdmin && tree.map(node => renderNode(node, 0))}
+              SuperAdmin sees only Dashboard + Administration.
+              A skeleton fills the sidebar on the first-ever load (no cached
+              tree); on subsequent company switches the cached tree paints
+              instantly and a small "Refreshing…" chip signals the background
+              re-check. */}
+          {!superAdmin && menuStatus === 'loading' && tree.length === 0 ? (
+            <SidebarSkeleton collapsed={!sidebarOpen} />
+          ) : (
+            !superAdmin && tree.map(node => renderNode(node, 0))
+          )}
+          {!superAdmin && menuStatus === 'refreshing' && sidebarOpen && (
+            <div className="mt-2 px-2.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#6a96f7] animate-pulse" />
+              Refreshing menu…
+            </div>
+          )}
         </nav>
 
         {/* Footer */}
