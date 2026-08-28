@@ -676,15 +676,19 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
         {/* Body: tabs + side summary */}
         <div className="flex-1 min-h-0 flex">
           <div className="flex-1 min-w-0 flex flex-col">
-            {/* Tab strip */}
-            <div className="flex items-center gap-1 px-4 pt-3 border-b border-slate-100 overflow-x-auto">
+            {/* Tab strip — solid-gradient pills matching the Sales Order screen. */}
+            <div className="flex items-center gap-2 px-4 pt-3 pb-3 border-b border-slate-100 overflow-x-auto">
               {TABS.map(t => {
                 // A dot marks any tab holding an invalid required field, so a hidden
                 // error stays discoverable without clicking through every tab.
                 const hasErr = REQUIRED.some(([k, , tb]) => tb === t && fieldErr[k as string]);
+                const isActive = tab === t;
                 return (
                   <button key={t} onClick={() => setTab(t)}
-                    className={`relative flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-t-lg whitespace-nowrap ${tab === t ? 'text-[#2a54c0] border-b-2 border-[#2a54c0]' : 'text-slate-500 hover:text-slate-700'}`}>
+                    className={`relative flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap ${
+                      isActive ? 'text-white shadow-sm' : 'text-slate-600 border border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                    style={isActive ? { background: 'linear-gradient(135deg,#6a96f7,#7c3aed)' } : undefined}>
                     {t}
                     {hasErr && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
                   </button>
