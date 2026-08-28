@@ -696,7 +696,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
               })}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto px-6 pt-3 pb-6 flex flex-col">
+            <div className="flex-1 min-h-0 overflow-auto px-6 pt-3 pb-3 flex flex-col">
               {tab === 'Invoice Info' && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div><label className={label}>Code</label><input className={ro} value={code} readOnly /></div>
@@ -757,21 +757,23 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                 </div>
               )}
 
-              {/* Items opener pushed to the bottom of the tab body to use the space */}
-              <div className="mt-6 pt-2">
-                <button
-                  onClick={() => {
-                    // Not saved yet → validate + save the header, which then opens the
-                    // items step. Already saved → just re-open the items modal.
-                    if (savedId == null) saveHeader();
-                    else if (checkHeader()) setShowItems(true);
-                  }}
-                  disabled={saving}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-60" style={{ background: GRADIENT }}>
-                  {saving ? <Loader2 size={15} className="animate-spin" /> : <Package size={15} />} Items <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-white/20">{items.length}</span>
-                </button>
-                {savedId == null && <p className="mt-1.5 text-xs text-slate-400">Clicking Items saves the header, then opens the item lines.</p>}
-              </div>
+            </div>
+
+            {/* Items opener — pinned outside the scroll region so it is always
+                visible without scrolling the form to the bottom. */}
+            <div className="shrink-0 border-t border-slate-100 bg-white px-6 py-3 flex items-center gap-3">
+              <button
+                onClick={() => {
+                  // Not saved yet → validate + save the header, which then opens the
+                  // items step. Already saved → just re-open the items modal.
+                  if (savedId == null) saveHeader();
+                  else if (checkHeader()) setShowItems(true);
+                }}
+                disabled={saving}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-60" style={{ background: GRADIENT }}>
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Package size={15} />} Items <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-white/20">{items.length}</span>
+              </button>
+              {savedId == null && <p className="text-xs text-slate-400">Clicking Items saves the header, then opens the item lines.</p>}
             </div>
           </div>
 
