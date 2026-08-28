@@ -139,10 +139,25 @@ export default function SalesOrder() {
 const SO_TABS = ['Sales Order Info', 'More Info', 'Customer Address', 'Customer Delivery Address', 'Record Info'] as const;
 type SoTab = typeof SO_TABS[number];
 
+// Company base currency — the LC column in the summary aside falls back to this
+// when the header's currency matches (LC == FC → collapse to a single column).
+const BASE_CURR = 'AED';
+
+// Best-effort credit-limit lookup on the customer master. Mirrors the invoice
+// screen's helper: the field name isn't standardised, so try the common ones.
+const creditLimitOf = (row?: MasterRow): number | null => {
+  if (!row) return null;
+  for (const k of ['custCreditLimit', 'custCrLimit', 'custCreditAmt', 'custCredit', 'custCreditBal']) {
+    if (row[k] != null && row[k] !== '') return num(row[k]);
+  }
+  return null;
+};
+
 function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack: () => void; onSaved: (msg: string) => void }) {
   const [h, setH] = useState({
     date: today(), custCode: '', locnCode: '', currCode: '', divnCode: '',
     smCode: '', termCode: '', lpoNo: '', lpoDt: today(), delDt: today(), lcNo: '', remark: '',
+    exgeRate: 1,
     custName: '', custPhone: '',
     custAdd1: '', custAdd2: '', custAdd3: '',
     custCouCode: '', custCitCode: '', custAreCode: '',
@@ -246,11 +261,13 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
           </div>
         </div>
 
-        <div className="px-6 pt-4 pb-2 border-b border-slate-100 flex items-center gap-2 overflow-x-auto">
-          {SO_TABS.map(tabBtn)}
-        </div>
+        <div className="flex-1 min-h-0 flex">
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div className="px-6 pt-4 pb-2 border-b border-slate-100 flex items-center gap-2 overflow-x-auto">
+              {SO_TABS.map(tabBtn)}
+            </div>
 
-        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-6">
+            <div className="flex-1 min-h-0 overflow-auto p-6 space-y-6">
           {tab === 'Sales Order Info' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div><label className={label}>Code</label><input className={ro} value={txnCode || 'SO'} readOnly /></div>
@@ -309,6 +326,51 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
             </button>
             <p className="mt-1.5 text-xs text-slate-400">Opens the item grid — the order is saved from the footer.</p>
           </div>
+            </div>
+          </div>
+
+          {/* Side summary: per-currency totals + credit limit, matching the
+              invoice screen. Tax is 0 for now (deferred server-side). */}
+          {(() => {
+            const custRow = custRows.find(x => asStr(x.custCode) === h.custCode);
+            const creditLimit = creditLimitOf(custRow);
+            const rate = num(h.exgeRate) || 1;
+            const tax = 0;
+            const docCurr = h.currCode || BASE_CURR;
+            const sameCurr = docCurr === BASE_CURR;
+            return (
+              <aside className="hidden lg:flex w-72 shrink-0 flex-col gap-4 border-l border-slate-100 bg-slate-50/40 p-5 overflow-auto">
+                <div className="rounded-xl overflow-hidden border border-slate-200">
+                  <div className={`grid ${sameCurr ? 'grid-cols-2' : 'grid-cols-3'} bg-[#4f46e5] text-white text-xs font-semibold uppercase tracking-wide`}>
+                    <div className="px-3 py-2">Currency</div>
+                    <div className="px-3 py-2 text-right">{docCurr}</div>
+                    {!sameCurr && <div className="px-3 py-2 text-right">{BASE_CURR}</div>}
+                  </div>
+                  {[
+                    ['Gross Amount', gross],
+                    ['Disc. Amount', disc],
+                    ['Tax Amount', tax],
+                    ['Net Amount', net + tax],
+                  ].map(([lbl, fc]) => (
+                    <div key={lbl as string} className={`grid ${sameCurr ? 'grid-cols-2' : 'grid-cols-3'} text-sm border-t border-slate-100 bg-white`}>
+                      <div className="px-3 py-2 text-slate-600">{lbl}</div>
+                      <div className="px-3 py-2 text-right tabular-nums text-slate-700">{money(fc as number)}</div>
+                      {!sameCurr && <div className="px-3 py-2 text-right tabular-nums text-slate-500">{money((fc as number) * rate)}</div>}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Credit Limit</p>
+                  <p className="mt-1 text-lg font-semibold text-slate-800 tabular-nums">{creditLimit == null ? '—' : money(creditLimit)}</p>
+                  {custRow && <p className="mt-0.5 text-xs text-slate-400 truncate">{asStr(custRow.custName)}</p>}
+                  {creditLimit == null && h.custCode && (
+                    <p className="mt-1 text-[11px] text-amber-500">No credit-limit field on the customer master.</p>
+                  )}
+                </div>
+              </aside>
+            );
+          })()}
         </div>
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
