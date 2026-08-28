@@ -12,6 +12,9 @@ import {
 import {
   fetchSalesOrders, createSalesOrder, type SoListRow, type SoItem,
 } from '../lib/salesOrders';
+// Location list (OM_LOCN) is shared with invoices — reuse the existing helper
+// rather than duplicating it in salesOrders.ts.
+import { fetchLocations } from '../lib/invoices';
 import { listMaster, type MasterRow } from '../lib/master';
 import { useTxnCode } from '../lib/useTxnCode';
 import SearchableSelect from './SearchableSelect';
@@ -156,8 +159,8 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
   useEffect(() => {
     Promise.all([
       listMaster('customer'), listMaster('division'), listMaster('currency'),
-      listMaster('salesman'), listMaster('term'), listMaster('country'),
-    ]).then(([cust, divn, curr, sm, term, cou]) => {
+      listMaster('salesman'), listMaster('term'), listMaster('country'), fetchLocations(),
+    ]).then(([cust, divn, curr, sm, term, cou, locn]) => {
       setCustRows(cust);
       setOpts({
         customer: toOpts(cust, 'custCode', 'custName'),
@@ -166,6 +169,7 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
         salesman: toOpts(sm, 'smCode', 'smName'),
         term: toOpts(term, 'termCode', 'termName'),
         country: toOpts(cou, 'couCode', 'couName'),
+        location: locn.map(l => ({ value: l.locnCode, label: l.locnName || l.locnCode })),
       });
     }).catch(e => setErr((e as Error).message));
   }, []);
@@ -253,7 +257,7 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
               <div><label className={label}>Doc No.</label><input className={ro} value="0" readOnly /></div>
               <div><label className={label}>Doc Date</label><input type="date" className={field} value={h.date} onChange={e => set({ date: e.target.value })} /></div>
               <div><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => set({ divnCode: v })} options={opts.division ?? []} placeholder="Select…" /></div>
-              <div><label className={label}>Location *</label><input className={field} value={h.locnCode} maxLength={4} onChange={e => set({ locnCode: e.target.value.toUpperCase() })} placeholder="Location code" /></div>
+              <div><label className={label}>Location *</label><SearchableSelect value={h.locnCode} onChange={v => set({ locnCode: v })} options={opts.location ?? []} placeholder="Select…" /></div>
               <div><label className={label}>Customer *</label><SearchableSelect value={h.custCode} onChange={onCustomer} options={opts.customer ?? []} placeholder="Select…" /></div>
               <div><label className={label}>Currency *</label><SearchableSelect value={h.currCode} onChange={v => set({ currCode: v })} options={opts.currency ?? []} placeholder="Select…" /></div>
               <div><label className={label}>LPO No.</label><input className={field} value={h.lpoNo} maxLength={20} onChange={e => set({ lpoNo: e.target.value })} /></div>
