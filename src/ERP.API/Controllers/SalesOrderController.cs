@@ -158,6 +158,19 @@ public class SalesOrderController : ControllerBase
             SohDivnCode = dto.DivnCode ?? "",
             SohRemark = dto.Remark,
             SohLcNo = dto.LcNo,
+            // Address block copied onto the header so the invoice's snapshot
+            // survives later edits to the customer master.
+            SohCustName = dto.CustName,
+            SohCustPhonNo = long.TryParse(dto.CustPhone, out var p) ? p : (long?)null,
+            SohCustAdd1 = dto.CustAdd1,
+            SohCustAdd2 = dto.CustAdd2,
+            SohCustAdd3 = dto.CustAdd3,
+            SohCustCouCode = dto.CustCouCode,
+            SohCustCitCode = dto.CustCitCode,
+            SohCustAreCode = dto.CustAreCode,
+            SohDelAdd1 = dto.DelAdd1,
+            SohDelAdd2 = dto.DelAdd2,
+            SohDelAdd3 = dto.DelAdd3,
             SohDocTotal = net,
             SohLcNetTotal = net,
             SohLcTaxTotal = 0,                    // TODO: tax → OT_SO_TAX
@@ -227,6 +240,20 @@ public class SalesOrderDto
     public DateTime? LpoDt { get; set; }
     public string? LcNo { get; set; }
     public string? Remark { get; set; }
+    // Customer + delivery address (SOH_CUST_* / SOH_DEL_*). Optional; when
+    // omitted the row is written as-is (null / blank) — the UI defaults them
+    // from the customer master before posting.
+    public string? CustName { get; set; }
+    public string? CustPhone { get; set; }
+    public string? CustAdd1 { get; set; }
+    public string? CustAdd2 { get; set; }
+    public string? CustAdd3 { get; set; }
+    public string? CustCouCode { get; set; }
+    public string? CustCitCode { get; set; }
+    public string? CustAreCode { get; set; }
+    public string? DelAdd1 { get; set; }
+    public string? DelAdd2 { get; set; }
+    public string? DelAdd3 { get; set; }
     public List<SalesOrderItemDto> Items { get; set; } = new();
 }
 

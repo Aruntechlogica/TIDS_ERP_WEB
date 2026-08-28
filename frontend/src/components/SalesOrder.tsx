@@ -7,7 +7,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText,
-  Download, Upload, Printer, Keyboard,
+  Download, Upload, Printer, Keyboard, Package,
 } from 'lucide-react';
 import {
   fetchSalesOrders, createSalesOrder, type SoListRow, type SoItem,
@@ -133,35 +133,64 @@ export default function SalesOrder() {
   );
 }
 
+const SO_TABS = ['Sales Order Info', 'More Info', 'Customer Address', 'Customer Delivery Address', 'Record Info'] as const;
+type SoTab = typeof SO_TABS[number];
+
 function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack: () => void; onSaved: (msg: string) => void }) {
   const [h, setH] = useState({
     date: today(), custCode: '', locnCode: '', currCode: '', divnCode: '',
-    smCode: '', termCode: '', lpoNo: '', lpoDt: today(), lcNo: '', remark: '',
+    smCode: '', termCode: '', lpoNo: '', lpoDt: today(), delDt: today(), lcNo: '', remark: '',
+    custName: '', custPhone: '',
+    custAdd1: '', custAdd2: '', custAdd3: '',
+    custCouCode: '', custCitCode: '', custAreCode: '',
+    delAdd1: '', delAdd2: '', delAdd3: '',
   });
   const [items, setItems] = useState<SoItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [showItems, setShowItems] = useState(false);
+  const [tab, setTab] = useState<SoTab>('Sales Order Info');
 
   const [opts, setOpts] = useState<Record<string, Opt[]>>({});
+  const [custRows, setCustRows] = useState<MasterRow[]>([]);
   useEffect(() => {
     Promise.all([
       listMaster('customer'), listMaster('division'), listMaster('currency'),
-      listMaster('salesman'), listMaster('term'),
-    ]).then(([cust, divn, curr, sm, term]) => setOpts({
-      customer: toOpts(cust, 'custCode', 'custName'),
-      division: divn.map(d => ({ value: asStr(d.divnCode), label: `${asStr(d.divnName)} (${asStr(d.compCode)})` })),
-      currency: toOpts(curr, 'currCode', 'currName'),
-      salesman: toOpts(sm, 'smCode', 'smName'),
-      term: toOpts(term, 'termCode', 'termName'),
-    })).catch(e => setErr((e as Error).message));
+      listMaster('salesman'), listMaster('term'), listMaster('country'),
+    ]).then(([cust, divn, curr, sm, term, cou]) => {
+      setCustRows(cust);
+      setOpts({
+        customer: toOpts(cust, 'custCode', 'custName'),
+        division: divn.map(d => ({ value: asStr(d.divnCode), label: `${asStr(d.divnName)} (${asStr(d.compCode)})` })),
+        currency: toOpts(curr, 'currCode', 'currName'),
+        salesman: toOpts(sm, 'smCode', 'smName'),
+        term: toOpts(term, 'termCode', 'termName'),
+        country: toOpts(cou, 'couCode', 'couName'),
+      });
+    }).catch(e => setErr((e as Error).message));
   }, []);
 
-  const set = (k: keyof typeof h, v: string) => setH(p => ({ ...p, [k]: v }));
+  const set = (patch: Partial<typeof h>) => setH(p => ({ ...p, ...patch }));
+
+  // Selecting a customer pulls its master snapshot onto the header (same shape
+  // as the invoice's onCustomer handler).
+  const onCustomer = (custCode: string) => {
+    const r = custRows.find(x => asStr(x.custCode) === custCode);
+    set({
+      custCode,
+      custName: asStr(r?.custName) || h.custName,
+      custPhone: asStr(r?.custPhone),
+      custAdd1: asStr(r?.custInvAdd1), custAdd2: asStr(r?.custInvAdd2), custAdd3: asStr(r?.custInvAdd3),
+      custCouCode: asStr(r?.custCouCode), custCitCode: asStr(r?.custCitCode), custAreCode: asStr(r?.custAreCode),
+      delAdd1: asStr(r?.custDelAdd1), delAdd2: asStr(r?.custDelAdd2), delAdd3: asStr(r?.custDelAdd3),
+      smCode: asStr(r?.custSmCode) || h.smCode,
+    });
+  };
 
   const submit = async () => {
     setErr('');
     for (const [k, label] of [['custCode', 'Customer'], ['locnCode', 'Location'], ['currCode', 'Currency'], ['divnCode', 'Division'], ['smCode', 'Salesman'], ['termCode', 'Terms']] as const) {
-      if (!h[k].trim()) return setErr(`${label} is required.`);
+      if (!h[k].trim()) { setTab('Sales Order Info'); return setErr(`${label} is required.`); }
     }
     if (items.length === 0) return setErr('Add at least one item.');
     if (items.some(it => !it.itemCode.trim() || !it.uomCode.trim() || num(it.qty) <= 0)) return setErr('Every line needs an item, UOM and quantity.');
@@ -174,12 +203,21 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
   };
 
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10';
+  const ro = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-100 text-slate-500 outline-none cursor-not-allowed';
   const label = 'text-xs font-medium text-slate-500 mb-1 block';
 
-  // Totals mirror the invoice grid (no tax column — tax is deferred server-side).
   const gross = items.reduce((s, it) => s + num(it.qty) * num(it.rate), 0);
   const disc = items.reduce((s, it) => s + num(it.qty) * num(it.rate) * num(it.discPerc) / 100, 0);
   const net = gross - disc;
+
+  const tabBtn = (t: SoTab) => (
+    <button key={t} onClick={() => setTab(t)}
+      className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap ${
+        tab === t ? 'text-white shadow-sm' : 'text-slate-600 border border-slate-200 bg-white hover:border-slate-300'
+      }`} style={tab === t ? { background: 'linear-gradient(135deg,#6a96f7,#7c3aed)' } : undefined}>
+      {t}
+    </button>
+  );
 
   return (
     <div className="flex flex-col h-full">
@@ -194,30 +232,79 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
           <div className="flex items-center gap-3">
             <button onClick={onBack} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-[#2a54c0]"><ChevronLeft size={18} /></button>
             <div>
-              <h1 className="text-base font-semibold text-slate-800">New Sales Order</h1>
+              <h1 className="text-base font-semibold text-slate-800">Add New Sales Order Details</h1>
               <p className="text-xs text-slate-400">Sales Orders / New</p>
             </div>
           </div>
-          <div className="text-right">
-            <p className="text-[11px] text-slate-400 uppercase tracking-wide">Net Amount</p>
-            <p className="text-lg font-semibold text-slate-800 tabular-nums">{money(net)}</p>
+          <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5">
+            <span className="text-[11px] text-slate-400 uppercase tracking-wide">Net Amount</span>
+            <span className="text-base font-semibold text-slate-800 tabular-nums">{money(net)}</span>
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div><label className={label}>Doc Date</label><input type="date" className={field} value={h.date} onChange={e => set('date', e.target.value)} /></div>
-            <div><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => set('divnCode', v)} options={opts.division ?? []} placeholder="Select…" /></div>
-            <div><label className={label}>Location *</label><input className={field} value={h.locnCode} maxLength={4} onChange={e => set('locnCode', e.target.value.toUpperCase())} placeholder="Location code" /></div>
-            <div><label className={label}>Customer *</label><SearchableSelect value={h.custCode} onChange={v => set('custCode', v)} options={opts.customer ?? []} placeholder="Select…" /></div>
-            <div><label className={label}>Currency *</label><SearchableSelect value={h.currCode} onChange={v => set('currCode', v)} options={opts.currency ?? []} placeholder="Select…" /></div>
-            <div><label className={label}>Salesman *</label><SearchableSelect value={h.smCode} onChange={v => set('smCode', v)} options={opts.salesman ?? []} placeholder="Select…" /></div>
-            <div><label className={label}>Terms *</label><SearchableSelect value={h.termCode} onChange={v => set('termCode', v)} options={opts.term ?? []} placeholder="Select…" /></div>
-            <div><label className={label}>LPO No.</label><input className={field} value={h.lpoNo} maxLength={20} onChange={e => set('lpoNo', e.target.value)} /></div>
-            <div><label className={label}>LPO Date</label><input type="date" className={field} value={h.lpoDt} onChange={e => set('lpoDt', e.target.value)} /></div>
-          </div>
+        <div className="px-6 pt-4 pb-2 border-b border-slate-100 flex items-center gap-2 overflow-x-auto">
+          {SO_TABS.map(tabBtn)}
+        </div>
 
-          <SoItemsGrid items={items} setItems={setItems} locn={h.locnCode} totals={{ gross, disc, net }} />
+        <div className="flex-1 min-h-0 overflow-auto p-6 space-y-6">
+          {tab === 'Sales Order Info' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div><label className={label}>Code</label><input className={ro} value={txnCode || 'SO'} readOnly /></div>
+              <div><label className={label}>Doc No.</label><input className={ro} value="0" readOnly /></div>
+              <div><label className={label}>Doc Date</label><input type="date" className={field} value={h.date} onChange={e => set({ date: e.target.value })} /></div>
+              <div><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => set({ divnCode: v })} options={opts.division ?? []} placeholder="Select…" /></div>
+              <div><label className={label}>Location *</label><input className={field} value={h.locnCode} maxLength={4} onChange={e => set({ locnCode: e.target.value.toUpperCase() })} placeholder="Location code" /></div>
+              <div><label className={label}>Customer *</label><SearchableSelect value={h.custCode} onChange={onCustomer} options={opts.customer ?? []} placeholder="Select…" /></div>
+              <div><label className={label}>Currency *</label><SearchableSelect value={h.currCode} onChange={v => set({ currCode: v })} options={opts.currency ?? []} placeholder="Select…" /></div>
+              <div><label className={label}>LPO No.</label><input className={field} value={h.lpoNo} maxLength={20} onChange={e => set({ lpoNo: e.target.value })} /></div>
+              <div><label className={label}>LPO Date</label><input type="date" className={field} value={h.lpoDt} onChange={e => set({ lpoDt: e.target.value })} /></div>
+            </div>
+          )}
+
+          {tab === 'More Info' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div><label className={label}>Salesman *</label><SearchableSelect value={h.smCode} onChange={v => set({ smCode: v })} options={opts.salesman ?? []} placeholder="Select…" /></div>
+              <div><label className={label}>Term Code *</label><SearchableSelect value={h.termCode} onChange={v => set({ termCode: v })} options={opts.term ?? []} placeholder="Select…" /></div>
+              <div><label className={label}>Delivery Date</label><input type="date" className={field} value={h.delDt} onChange={e => set({ delDt: e.target.value })} /></div>
+              <div className="md:col-span-3"><label className={label}>Remarks</label><textarea className={field} rows={3} value={h.remark} maxLength={200} onChange={e => set({ remark: e.target.value })} /></div>
+            </div>
+          )}
+
+          {tab === 'Customer Address' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div><label className={label}>Customer Name</label><input className={field} value={h.custName} maxLength={60} onChange={e => set({ custName: e.target.value })} /></div>
+              <div><label className={label}>PO Box</label><input className={field} value={h.custAdd1} maxLength={30} onChange={e => set({ custAdd1: e.target.value })} /></div>
+              <div><label className={label}>Landmark</label><input className={field} value={h.custAdd2} maxLength={30} onChange={e => set({ custAdd2: e.target.value })} /></div>
+              <div><label className={label}>Street Name</label><input className={field} value={h.custAdd3} maxLength={30} onChange={e => set({ custAdd3: e.target.value })} /></div>
+              <div><label className={label}>Phone</label><input className={field} value={h.custPhone} maxLength={15} onChange={e => set({ custPhone: e.target.value })} /></div>
+              <div><label className={label}>Country</label><SearchableSelect value={h.custCouCode} onChange={v => set({ custCouCode: v })} options={opts.country ?? []} placeholder="Select…" /></div>
+            </div>
+          )}
+
+          {tab === 'Customer Delivery Address' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div><label className={label}>Del. PO Box</label><input className={field} value={h.delAdd1} maxLength={30} onChange={e => set({ delAdd1: e.target.value })} /></div>
+              <div><label className={label}>Del. Landmark</label><input className={field} value={h.delAdd2} maxLength={30} onChange={e => set({ delAdd2: e.target.value })} /></div>
+              <div><label className={label}>Del. Street Name</label><input className={field} value={h.delAdd3} maxLength={30} onChange={e => set({ delAdd3: e.target.value })} /></div>
+            </div>
+          )}
+
+          {tab === 'Record Info' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div><label className={label}>Approval Status</label><input className={ro} value="Draft" readOnly /></div>
+              <div><label className={label}>Created By</label><input className={ro} value="—" readOnly /></div>
+              <div><label className={label}>Created On</label><input className={ro} value="—" readOnly /></div>
+            </div>
+          )}
+
+          <div>
+            <button onClick={() => setShowItems(true)}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white shadow-sm"
+              style={{ background: GRADIENT }}>
+              <Package size={15} /> Items <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-white/20">{items.length}</span>
+            </button>
+            <p className="mt-1.5 text-xs text-slate-400">Opens the item grid — the order is saved from the footer.</p>
+          </div>
         </div>
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
@@ -227,17 +314,40 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
           </button>
         </div>
       </div>
+
+      {showItems && (
+        <SoItemsModal
+          title="Sales Order"
+          initial={items}
+          locn={h.locnCode}
+          onClose={() => setShowItems(false)}
+          onApply={next => { setItems(next); setShowItems(false); }}
+        />
+      )}
     </div>
   );
 }
 
-// Item grid: same visual language as the invoice items modal — toolbar of
-// round action buttons, ItemPicker in the Item column, Enter-navigation,
-// per-line disc value + line value, sticky footer totals, keyboard shortcuts.
-function SoItemsGrid({ items, setItems, locn, totals }:
-  { items: SoItem[]; setItems: React.Dispatch<React.SetStateAction<SoItem[]>>; locn: string;
-    totals: { gross: number; disc: number; net: number } }) {
+// Items in a modal — same shell as the invoice items modal. There is no
+// per-item server save for SO yet; "Save Items" applies the grid back to the
+// parent form, which persists everything on Save Order.
+function SoItemsModal({ title, initial, locn, onClose, onApply }:
+  { title: string; initial: SoItem[]; locn: string; onClose: () => void; onApply: (lines: SoItem[]) => void }) {
   const emptyLine = (): SoItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0 });
+  const [items, setItems] = useState<SoItem[]>(() => (initial.length ? initial : [emptyLine()]));
+  const [confirmClose, setConfirmClose] = useState(false);
+  const savedSnap = useRef<string>(JSON.stringify(initial));
+  const meaningful = (list: SoItem[]) => list.filter(it =>
+    (it.itemCode ?? '').trim() !== '' || (it.desc ?? '').trim() !== '' ||
+    (it.uomCode ?? '').trim() !== '' || num(it.rate) !== 0 ||
+    num(it.discPerc) !== 0 || !!it.foc);
+  const canon = (list: SoItem[]) => meaningful(list).map(it => ({
+    itemCode: (it.itemCode ?? '').trim(), desc: (it.desc ?? '').trim(),
+    uomCode: (it.uomCode ?? '').trim(), qty: num(it.qty), rate: num(it.rate),
+    discPerc: num(it.discPerc), foc: !!it.foc,
+  }));
+  const isDirty = () => JSON.stringify(canon(items)) !== JSON.stringify(canon(JSON.parse(savedSnap.current) as SoItem[]));
+  const requestClose = () => { if (isDirty()) setConfirmClose(true); else onClose(); };
   const [showKeys, setShowKeys] = useState(false);
   const [err, setErr] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -385,14 +495,33 @@ function SoItemsGrid({ items, setItems, locn, totals }:
 
   const cell = 'w-full px-2 py-1.5 text-sm rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7]';
 
-  const totalsMemo = useMemo(() => totals, [totals]);
+  const totals = useMemo(() => {
+    const gross = items.reduce((s, it) => s + num(it.qty) * num(it.rate), 0);
+    const disc = items.reduce((s, it) => s + num(it.qty) * num(it.rate) * num(it.discPerc) / 100, 0);
+    return { gross, disc, net: gross - disc };
+  }, [items]);
+
+  const applyItems = () => {
+    const rows = meaningful(items);
+    if (rows.some(it => !it.itemCode.trim() || !it.uomCode.trim() || num(it.qty) <= 0)) {
+      setErr('Every line needs an item, UOM and quantity.');
+      return;
+    }
+    setErr('');
+    savedSnap.current = JSON.stringify(rows);
+    onApply(rows);
+  };
 
   return (
-    <div>
-      <h3 className="text-sm font-semibold text-slate-700 mb-2">Items</h3>
-      <div className="rounded-xl border border-slate-200/70 overflow-hidden bg-white">
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 p-4">
+      <div className="w-full max-w-6xl h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+          <h2 className="text-base font-semibold text-slate-800">{title} — Items</h2>
+          <button onClick={requestClose} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
+        </div>
+
         {/* Toolbar — round action buttons matching the invoice modal */}
-        <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
+        <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
           <button onClick={addLine} title="Add item line (Alt+N)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm"><Plus size={16} /></button>
           <button onClick={exportCsv} disabled={!items.length} title="Export to Excel (Alt+E)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
           <button onClick={downloadTemplate} title="Download import template" className="h-8 px-2.5 flex items-center gap-1 rounded-full border border-slate-200 bg-white text-slate-500 text-xs hover:border-slate-300 hover:shadow-sm"><FileText size={13} /> Template</button>
@@ -437,7 +566,7 @@ function SoItemsGrid({ items, setItems, locn, totals }:
           {err && <span className="ml-2 text-xs text-red-600">{err}</span>}
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="flex-1 min-h-0 overflow-auto">
           <table ref={gridRef} onKeyDown={onGridKey} className="w-full text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
               <tr>
@@ -485,12 +614,37 @@ function SoItemsGrid({ items, setItems, locn, totals }:
           </table>
         </div>
 
-        <div className="flex items-center justify-end gap-6 px-4 py-3 border-t border-slate-100 bg-slate-50/60 text-sm">
-          <span className="text-slate-500">Gross <b className="tabular-nums text-slate-800">{money(totalsMemo.gross)}</b></span>
-          <span className="text-slate-500">Disc <b className="tabular-nums text-slate-800">{money(totalsMemo.disc)}</b></span>
-          <span className="text-slate-500">Net <b className="tabular-nums text-slate-900">{money(totalsMemo.net)}</b></span>
+        <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/60">
+          <div className="flex items-center gap-6 text-sm">
+            <span className="text-slate-500">Disc <b className="tabular-nums text-slate-800">{money(totals.disc)}</b></span>
+            <span className="text-slate-500">Net <b className="tabular-nums text-slate-800">{money(totals.net)}</b></span>
+            <span className="text-slate-500">Total <b className="tabular-nums text-slate-900">{money(totals.net)}</b></span>
+          </div>
+          <div className="flex items-center gap-3">
+            {err && <span className="text-sm text-red-600">{err}</span>}
+            <button onClick={requestClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Close</button>
+            <button onClick={applyItems} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2" style={{ background: GRADIENT }}>
+              <Check size={15} /> Save Items
+            </button>
+          </div>
         </div>
       </div>
+
+      {confirmClose && (
+        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setConfirmClose(false)}>
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="px-5 py-4 border-b border-slate-100 text-sm font-semibold text-slate-800">Unsaved changes</div>
+            <p className="px-5 py-4 text-sm text-slate-600">You have edits that haven’t been applied. Discard them?</p>
+            <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-100">
+              <button onClick={() => setConfirmClose(false)} className="px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Keep editing</button>
+              <button onClick={() => { setConfirmClose(false); onClose(); }} className="px-3.5 py-2 rounded-lg text-sm font-medium text-red-700 bg-red-50 border border-red-100 hover:bg-red-100">Discard</button>
+              <button onClick={() => { setConfirmClose(false); applyItems(); }} className="px-4 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2" style={{ background: GRADIENT }}>
+                <Check size={14} /> Save Items
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

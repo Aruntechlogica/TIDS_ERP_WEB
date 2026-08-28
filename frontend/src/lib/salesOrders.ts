@@ -35,6 +35,12 @@ export interface SoCreate {
   custCode: string; locnCode: string; currCode: string; divnCode: string;
   smCode: string; termCode: string;
   exgeRate?: number; delDt?: string; lpoNo?: string; lpoDt?: string; lcNo?: string; remark?: string;
+  // Customer + delivery address block (SOH_CUST_* / SOH_DEL_*). All optional —
+  // populated from the customer master unless the user overrides them.
+  custName?: string; custPhone?: string;
+  custAdd1?: string; custAdd2?: string; custAdd3?: string;
+  custCouCode?: string; custCitCode?: string; custAreCode?: string;
+  delAdd1?: string; delAdd2?: string; delAdd3?: string;
   items: SoItem[];
 }
 

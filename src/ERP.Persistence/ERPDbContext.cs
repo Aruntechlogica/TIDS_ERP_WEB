@@ -1000,6 +1000,17 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.SohLcTaxTotal).HasColumnName("SOH_LC_TAX_TOTAL");
             entity.Property(e => e.SohLcGrossVal).HasColumnName("SOH_LC_GROSS_VAL");
             entity.Property(e => e.SohLcDiscVal).HasColumnName("SOH_LC_DISC_VAL");
+            entity.Property(e => e.SohCustName).HasColumnName("SOH_CUST_NAME").HasMaxLength(60);
+            entity.Property(e => e.SohCustAdd1).HasColumnName("SOH_CUST_ADD_1").HasMaxLength(30);
+            entity.Property(e => e.SohCustAdd2).HasColumnName("SOH_CUST_ADD_2").HasMaxLength(30);
+            entity.Property(e => e.SohCustAdd3).HasColumnName("SOH_CUST_ADD_3").HasMaxLength(30);
+            entity.Property(e => e.SohCustCouCode).HasColumnName("SOH_CUST_COU_CODE").HasMaxLength(200);
+            entity.Property(e => e.SohCustAreCode).HasColumnName("SOH_CUST_ARE_CODE").HasMaxLength(200);
+            entity.Property(e => e.SohCustCitCode).HasColumnName("SOH_CUST_CIT_CODE").HasMaxLength(200);
+            entity.Property(e => e.SohCustPhonNo).HasColumnName("SOH_CUST_PHON_NO");
+            entity.Property(e => e.SohDelAdd1).HasColumnName("SOH_DEL_ADD_1").HasMaxLength(30);
+            entity.Property(e => e.SohDelAdd2).HasColumnName("SOH_DEL_ADD_2").HasMaxLength(30);
+            entity.Property(e => e.SohDelAdd3).HasColumnName("SOH_DEL_ADD_3").HasMaxLength(30);
             entity.Property(e => e.SohCrDt).HasColumnName("SOH_CR_DT");
             entity.Property(e => e.SohCrUid).HasColumnName("SOH_CR_UID").HasMaxLength(10);
             entity.Property(e => e.SohUpdDt).HasColumnName("SOH_UPD_DT");
