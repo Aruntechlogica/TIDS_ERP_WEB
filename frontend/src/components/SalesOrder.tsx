@@ -1,15 +1,21 @@
-// Sales Order transaction screen: a list, and an entry form with an item grid.
-// A transaction, not a master — document numbering, base-unit conversion and tax
-// are deferred (see SalesOrderController), so this is a working data-entry cut.
-import { useState, useEffect, useCallback } from 'react';
+// Sales Order transaction screen (OT_SO_*). Item grid styled to match the
+// Sales Invoice item design — ItemPicker, toolbar (Add / CSV / Template / Import
+// / Print / shortcuts), rich column set, Enter-navigation, localStorage draft,
+// and a per-currency totals footer. Tax is still deferred server-side, so the
+// Tax column is intentionally absent here.
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText } from 'lucide-react';
+import {
+  Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText,
+  Download, Upload, Printer, Keyboard,
+} from 'lucide-react';
 import {
   fetchSalesOrders, createSalesOrder, type SoListRow, type SoItem,
 } from '../lib/salesOrders';
 import { listMaster, type MasterRow } from '../lib/master';
 import { useTxnCode } from '../lib/useTxnCode';
 import SearchableSelect from './SearchableSelect';
+import ItemPicker from './ItemPicker';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -19,15 +25,31 @@ const num = (v: unknown) => (v == null || v === '' ? 0 : Number(v));
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Date().toISOString().slice(0, 10);
 
+const CSV_COLS = ['Item', 'Description', 'UOM', 'Qty', 'Rate', 'FOC', 'Disc %'] as const;
+const csvCell = (v: unknown) => { const s = asStr(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const htmlEsc = (v: unknown) => asStr(v).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
+const parseCsvLine = (line: string): string[] => {
+  const out: string[] = []; let cur = ''; let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+};
+
 type Opt = { value: string; label: string };
 const toOpts = (rows: MasterRow[], v: string, l: string): Opt[] =>
   rows.map(r => ({ value: asStr(r[v]), label: asStr(r[l]) || asStr(r[v]) }));
 
 export default function SalesOrder() {
   const { txnCode: routeCode } = useParams();
-  // Locked to the menu's MENU_TXN_CODE when present; otherwise the user picks
-  // the document type from OM_TXN (TXN_TYPE = 'SO').
-  const { code, setCode, options: codeOpts, needsPick } = useTxnCode('SO', routeCode);
+  const { code } = useTxnCode('SO', routeCode);
 
   const [mode, setMode] = useState<'list' | 'new'>('list');
   const [rows, setRows] = useState<SoListRow[]>([]);
@@ -56,19 +78,13 @@ export default function SalesOrder() {
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <h3 className="text-sm font-semibold text-slate-700">Sales Orders <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-slate-100 text-slate-500">{rows.length}</span></h3>
-            {/* Menu carried a MENU_TXN_CODE → show it read-only; otherwise let the
-                user choose the document type from OM_TXN. */}
-            {needsPick ? (
-              <div className="w-56">
-                <SearchableSelect value={code} onChange={setCode} options={codeOpts} placeholder="Select document type…" />
-              </div>
-            ) : code ? (
+            {code ? (
               <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-[#2a54c0]/10 text-[#2a54c0] border border-[#2a54c0]/20">{code}</span>
             ) : null}
           </div>
           <div className="flex items-center gap-2">
             <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-            <button onClick={() => setMode('new')} disabled={needsPick && !code} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: GRADIENT }}>
+            <button onClick={() => setMode('new')} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
               <Plus size={16} /> New Sales Order
             </button>
           </div>
@@ -126,7 +142,6 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
-  // Lookups from the masters already built.
   const [opts, setOpts] = useState<Record<string, Opt[]>>({});
   useEffect(() => {
     Promise.all([
@@ -142,11 +157,6 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
   }, []);
 
   const set = (k: keyof typeof h, v: string) => setH(p => ({ ...p, [k]: v }));
-  const net = items.reduce((s, it) => s + num(it.qty) * num(it.rate), 0);
-
-  const addLine = () => setItems(p => [...p, { itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '' }]);
-  const setLine = (i: number, patch: Partial<SoItem>) => setItems(p => p.map((it, ix) => ix === i ? { ...it, ...patch } : it));
-  const delLine = (i: number) => setItems(p => p.filter((_, ix) => ix !== i));
 
   const submit = async () => {
     setErr('');
@@ -165,7 +175,11 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
 
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10';
   const label = 'text-xs font-medium text-slate-500 mb-1 block';
-  const cell = 'w-full px-2 py-1.5 text-sm rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7]';
+
+  // Totals mirror the invoice grid (no tax column — tax is deferred server-side).
+  const gross = items.reduce((s, it) => s + num(it.qty) * num(it.rate), 0);
+  const disc = items.reduce((s, it) => s + num(it.qty) * num(it.rate) * num(it.discPerc) / 100, 0);
+  const net = gross - disc;
 
   return (
     <div className="flex flex-col h-full">
@@ -191,7 +205,6 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
         </div>
 
         <div className="flex-1 min-h-0 overflow-auto p-6 space-y-6">
-          {/* Header */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div><label className={label}>Doc Date</label><input type="date" className={field} value={h.date} onChange={e => set('date', e.target.value)} /></div>
             <div><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => set('divnCode', v)} options={opts.division ?? []} placeholder="Select…" /></div>
@@ -204,57 +217,7 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
             <div><label className={label}>LPO Date</label><input type="date" className={field} value={h.lpoDt} onChange={e => set('lpoDt', e.target.value)} /></div>
           </div>
 
-          {/* Items */}
-          <div>
-            <h3 className="text-sm font-semibold text-slate-700 mb-2">Items</h3>
-            <div className="rounded-lg border border-slate-200/70 overflow-hidden">
-              {/* Grid toolbar — the round + adds a line, matching the legacy screen. */}
-              <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 bg-slate-50/60">
-                <button
-                  onClick={addLine}
-                  title="Add item line"
-                  className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm transition-all"
-                >
-                  <Plus size={16} />
-                </button>
-                <span className="text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
-              </div>
-              <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
-                  <tr>
-                    <th className="px-2 py-2 text-left w-10">#</th>
-                    <th className="px-2 py-2 text-left">Item *</th>
-                    <th className="px-2 py-2 text-left">Description</th>
-                    <th className="px-2 py-2 text-left w-20">UOM *</th>
-                    <th className="px-2 py-2 text-right w-24">Qty *</th>
-                    <th className="px-2 py-2 text-right w-28">Rate</th>
-                    <th className="px-2 py-2 text-center w-14">FOC</th>
-                    <th className="px-2 py-2 text-right w-28">Value</th>
-                    <th className="px-2 py-2 w-8"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {items.length === 0 ? (
-                    <tr><td colSpan={9} className="px-2 py-6 text-center text-xs text-slate-400">No lines — click “Add line”.</td></tr>
-                  ) : items.map((it, i) => (
-                    <tr key={i}>
-                      <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
-                      <td className="px-2 py-1.5"><input className={cell} value={it.itemCode} maxLength={20} onChange={e => setLine(i, { itemCode: e.target.value.toUpperCase() })} placeholder="Item code" /></td>
-                      <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={60} onChange={e => setLine(i, { desc: e.target.value })} /></td>
-                      <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
-                      <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLine(i, { qty: num(e.target.value) })} /></td>
-                      <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLine(i, { rate: num(e.target.value) })} /></td>
-                      <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
-                      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(num(it.qty) * num(it.rate))}</td>
-                      <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-          </div>
+          <SoItemsGrid items={items} setItems={setItems} locn={h.locnCode} totals={{ gross, disc, net }} />
         </div>
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
@@ -262,6 +225,270 @@ function SalesOrderForm({ txnCode, onBack, onSaved }: { txnCode: string; onBack:
           <button onClick={submit} disabled={saving} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
             {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save Order
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Item grid: same visual language as the invoice items modal — toolbar of
+// round action buttons, ItemPicker in the Item column, Enter-navigation,
+// per-line disc value + line value, sticky footer totals, keyboard shortcuts.
+function SoItemsGrid({ items, setItems, locn, totals }:
+  { items: SoItem[]; setItems: React.Dispatch<React.SetStateAction<SoItem[]>>; locn: string;
+    totals: { gross: number; disc: number; net: number } }) {
+  const emptyLine = (): SoItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0 });
+  const [showKeys, setShowKeys] = useState(false);
+  const [err, setErr] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+  const gridRef = useRef<HTMLTableElement>(null);
+  const focusNewRow = useRef(false);
+
+  const addLine = () => setItems(p => [...p, emptyLine()]);
+  const setLine = (i: number, patch: Partial<SoItem>) => setItems(p => p.map((it, ix) => ix === i ? { ...it, ...patch } : it));
+  const delLine = (i: number) => setItems(p => p.filter((_, ix) => ix !== i));
+
+  const lineGross = (it: SoItem) => num(it.qty) * num(it.rate);
+  const lineDisc = (it: SoItem) => lineGross(it) * num(it.discPerc) / 100;
+  const lineNet = (it: SoItem) => lineGross(it) - lineDisc(it);
+
+  useEffect(() => {
+    if (!focusNewRow.current) return;
+    focusNewRow.current = false;
+    gridRef.current?.querySelector<HTMLElement>('tbody tr:last-child input')?.focus();
+  }, [items.length]);
+
+  const rowIndexOf = (el: HTMLElement) => {
+    const tr = el.closest('tr');
+    const rows = Array.from(gridRef.current?.querySelectorAll('tbody tr') ?? []);
+    return tr ? rows.indexOf(tr) : -1;
+  };
+
+  const onGridKey = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.defaultPrevented) return;
+    const el = e.target as HTMLElement;
+    if (!(el instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    const inputs = Array.from(gridRef.current?.querySelectorAll<HTMLInputElement>('tbody input') ?? []);
+    const idx = inputs.indexOf(el);
+    if (idx === -1) return;
+    if (idx < inputs.length - 1) {
+      const next = inputs[idx + 1];
+      next.focus();
+      if (next.type === 'text' || next.type === 'number') next.select();
+    } else {
+      focusNewRow.current = true;
+      addLine();
+    }
+  };
+
+  const exportCsv = () => {
+    if (!items.length) return;
+    const rows = [CSV_COLS.join(',')];
+    items.forEach(it => rows.push([
+      it.itemCode, it.desc ?? '', it.uomCode, it.qty, it.rate,
+      it.foc ? 'Y' : 'N', it.discPerc ?? 0,
+    ].map(csvCell).join(',')));
+    const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'sales_order_items.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadTemplate = () => {
+    const example = ['ITEM001', 'Example description', 'PCS', 1, 0, 'N', 0];
+    const blob = new Blob(['﻿' + [CSV_COLS.join(','), example.map(csvCell).join(',')].join('\r\n')],
+      { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'sales_order_items_template.csv'; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importCsv = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? '');
+      const lines = text.split(/\r?\n/).filter(l => l.trim());
+      if (!lines.length) return setErr('The file is empty.');
+      const start = /item/i.test(lines[0]) ? 1 : 0;
+      const parsed: SoItem[] = [];
+      for (let i = start; i < lines.length; i++) {
+        const c = parseCsvLine(lines[i]);
+        if (!(c[0] ?? '').trim()) continue;
+        parsed.push({
+          itemCode: c[0].trim(), desc: c[1] ?? '', uomCode: (c[2] ?? '').trim(),
+          qty: num(c[3]) || 1, rate: num(c[4]), foc: /^\s*y/i.test(c[5] ?? ''),
+          discPerc: num(c[6]),
+        });
+      }
+      if (!parsed.length) return setErr('No item rows found in the file.');
+      setItems(parsed);
+      setErr('');
+    };
+    reader.readAsText(file);
+  };
+
+  const printGrid = () => {
+    if (!items.length) return;
+    const w = window.open('', '_blank', 'width=900,height=650');
+    if (!w) return setErr('Pop-up blocked — allow pop-ups to print.');
+    const body = items.map((it, i) => `<tr>
+      <td>${i + 1}</td><td>${htmlEsc(it.itemCode)}</td><td>${htmlEsc(it.desc)}</td>
+      <td>${htmlEsc(it.uomCode)}</td><td class="r">${htmlEsc(it.qty)}</td>
+      <td class="r">${money(num(it.rate))}</td><td class="c">${it.foc ? 'Y' : ''}</td>
+      <td class="r">${htmlEsc(it.discPerc)}</td><td class="r">${money(lineDisc(it))}</td>
+      <td class="r">${money(lineNet(it))}</td></tr>`).join('');
+    w.document.write(`<!doctype html><html><head><title>Sales Order — Items</title>
+      <style>body{font:13px system-ui,Arial;margin:24px;color:#0f172a}
+      h2{margin:0 0 12px}table{width:100%;border-collapse:collapse}
+      th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}
+      th{background:#f1f5f9;font-size:11px;text-transform:uppercase}
+      .r{text-align:right}.c{text-align:center}tfoot td{font-weight:600}</style></head><body>
+      <h2>Sales Order — Items</h2>
+      <table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>UOM</th>
+      <th>Qty</th><th>Rate</th><th>FOC</th><th>Disc %</th><th>Disc Val</th><th>Value</th></tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr><td colspan="9" class="r">Disc</td><td class="r">${money(totals.disc)}</td></tr>
+      <tr><td colspan="9" class="r">Total</td><td class="r">${money(totals.net)}</td></tr></tfoot>
+      </table></body></html>`);
+    w.document.close(); w.focus(); w.print();
+  };
+
+  // Alt shortcuts + delete/duplicate; parallels the invoice grid's window listener.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      switch (e.code) {
+        case 'KeyN': e.preventDefault(); focusNewRow.current = true; addLine(); break;
+        case 'KeyP': e.preventDefault(); printGrid(); break;
+        case 'KeyE': e.preventDefault(); exportCsv(); break;
+        case 'KeyD': {
+          e.preventDefault();
+          const i = rowIndexOf(document.activeElement as HTMLElement);
+          if (i >= 0) setItems(p => [...p.slice(0, i + 1), { ...p[i] }, ...p.slice(i + 1)]);
+          break;
+        }
+        case 'Delete': {
+          e.preventDefault();
+          const i = rowIndexOf(document.activeElement as HTMLElement);
+          if (i >= 0) delLine(i);
+          break;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [items]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cell = 'w-full px-2 py-1.5 text-sm rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7]';
+
+  const totalsMemo = useMemo(() => totals, [totals]);
+
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-slate-700 mb-2">Items</h3>
+      <div className="rounded-xl border border-slate-200/70 overflow-hidden bg-white">
+        {/* Toolbar — round action buttons matching the invoice modal */}
+        <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
+          <button onClick={addLine} title="Add item line (Alt+N)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm"><Plus size={16} /></button>
+          <button onClick={exportCsv} disabled={!items.length} title="Export to Excel (Alt+E)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
+          <button onClick={downloadTemplate} title="Download import template" className="h-8 px-2.5 flex items-center gap-1 rounded-full border border-slate-200 bg-white text-slate-500 text-xs hover:border-slate-300 hover:shadow-sm"><FileText size={13} /> Template</button>
+          <button onClick={() => fileRef.current?.click()} title="Import from CSV" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#7c3aed] hover:border-[#a855f7] hover:shadow-sm"><Upload size={15} /></button>
+          <button onClick={printGrid} disabled={!items.length} title="Print (Alt+P)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:shadow-sm disabled:opacity-40"><Printer size={15} /></button>
+          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
+            onChange={e => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ''; }} />
+          <div className="relative">
+            <button onClick={() => setShowKeys(v => !v)} title="Keyboard shortcuts"
+              className={`h-8 w-8 flex items-center justify-center rounded-full border bg-white hover:shadow-sm ${showKeys ? 'border-[#6a96f7] text-[#2a54c0]' : 'border-slate-200 text-slate-500 hover:border-slate-300'}`}>
+              <Keyboard size={15} />
+            </button>
+            {showKeys && (
+              <>
+                <div className="fixed inset-0 z-[120]" onClick={() => setShowKeys(false)} />
+                <div className="absolute left-0 top-10 z-[130] w-72 rounded-xl border border-slate-200 bg-white shadow-xl p-3 text-sm">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold text-slate-700 flex items-center gap-1.5"><Keyboard size={14} /> Shortcuts</span>
+                    <button onClick={() => setShowKeys(false)} className="text-slate-400 hover:text-slate-600"><X size={14} /></button>
+                  </div>
+                  <ul className="space-y-1.5 text-slate-600">
+                    {[
+                      ['Enter', 'Move to the next field'],
+                      ['Enter (last cell)', 'Add a new item line'],
+                      ['Alt + N', 'Add a new item line'],
+                      ['Alt + D', 'Duplicate the current line'],
+                      ['Alt + Delete', 'Delete the current line'],
+                      ['Alt + P', 'Print items'],
+                      ['Alt + E', 'Export to Excel (CSV)'],
+                    ].map(([k, d]) => (
+                      <li key={k} className="flex items-center justify-between gap-3">
+                        <span className="text-slate-500">{d}</span>
+                        <kbd className="shrink-0 px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-mono text-slate-700">{k}</kbd>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </>
+            )}
+          </div>
+          <span className="ml-1 text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
+          {err && <span className="ml-2 text-xs text-red-600">{err}</span>}
+        </div>
+
+        <div className="overflow-x-auto">
+          <table ref={gridRef} onKeyDown={onGridKey} className="w-full text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
+              <tr>
+                <th className="px-2 py-2 text-left w-10">#</th>
+                <th className="px-2 py-2 text-left w-32">Item *</th>
+                <th className="px-2 py-2 text-left min-w-[16rem]">Description</th>
+                <th className="px-2 py-2 text-left w-20">UOM *</th>
+                <th className="px-2 py-2 text-right w-24">Qty *</th>
+                <th className="px-2 py-2 text-right w-28">Rate</th>
+                <th className="px-2 py-2 text-center w-12">FOC</th>
+                <th className="px-2 py-2 text-right w-16">Disc %</th>
+                <th className="px-2 py-2 text-right w-24">Disc Val</th>
+                <th className="px-2 py-2 text-right w-28">Value</th>
+                <th className="px-2 py-2 w-8"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {items.length === 0 ? (
+                <tr><td colSpan={11} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
+              ) : items.map((it, i) => (
+                <tr key={i}>
+                  <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
+                  <td className="px-2 py-1.5">
+                    <ItemPicker className={cell} value={it.itemCode} locn={locn}
+                      onChange={code => setLine(i, { itemCode: code })}
+                      onPick={h => setLine(i, {
+                        itemCode: h.itemCode,
+                        desc: it.desc?.trim() ? it.desc : h.itemName,
+                        uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode,
+                      })}
+                      placeholder="Item code" />
+                  </td>
+                  <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
+                  <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLine(i, { qty: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLine(i, { rate: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLine(i, { discPerc: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
+                  <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex items-center justify-end gap-6 px-4 py-3 border-t border-slate-100 bg-slate-50/60 text-sm">
+          <span className="text-slate-500">Gross <b className="tabular-nums text-slate-800">{money(totalsMemo.gross)}</b></span>
+          <span className="text-slate-500">Disc <b className="tabular-nums text-slate-800">{money(totalsMemo.disc)}</b></span>
+          <span className="text-slate-500">Net <b className="tabular-nums text-slate-900">{money(totalsMemo.net)}</b></span>
         </div>
       </div>
     </div>

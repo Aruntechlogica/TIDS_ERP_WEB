@@ -26,6 +26,7 @@ export interface SoListRow {
 export interface SoItem {
   itemCode: string; uomCode: string; qty: number | null;
   qtyLs?: number | null; rate: number | null; foc?: boolean; desc?: string;
+  discPerc?: number | null;
 }
 
 export interface SoCreate {

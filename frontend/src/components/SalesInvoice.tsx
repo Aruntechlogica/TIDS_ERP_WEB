@@ -3,8 +3,8 @@
 // Note, Debit Note, Service, … — routed as /txn/INV/:txnCode. The txn code sets
 // INVH_TXN_CODE and the screen title.
 //
-// The entry form is tabbed (Invoice Info / More Info / Customer Info / Delivery
-// Address Info / Record Info) with a live per-currency totals panel and the
+// The entry form is tabbed (Invoice Info / Customer Info / Delivery Address Info
+// / Record Info) with a live per-currency totals panel and the
 // customer credit limit on the side. Adding an invoice is two-step: save the
 // header, then a large modal collects the item grid. Editing reuses the same
 // form. Numbering and base-unit conversion are deferred server-side; tax IS
@@ -13,11 +13,12 @@ import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'rea
 import { useParams } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText, Package, AlertTriangle,
-  Download, Upload, Printer, Search, Calendar, Keyboard, Receipt,
+  Download, Upload, Printer, Search, Calendar, Keyboard,
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency,
   fetchLocations, fetchRefFrom, fetchRefCodes, calcInvoiceTax, openInvoicePdf, confirmInvoice, fetchLineTax,
+  fetchLcAmount,
   type InvListRow, type InvItem, type InvHeader, type LineTaxRow,
 } from '../lib/invoices';
 import { listMaster, type MasterRow } from '../lib/master';
@@ -371,7 +372,7 @@ function DateFilterModal({ current, onClose, onApply, onClear }:
   );
 }
 
-const TABS = ['Invoice Info', 'More Info', 'Customer Info', 'Delivery Address Info', 'Record Info'] as const;
+const TABS = ['Invoice Info', 'Customer Info', 'Delivery Address Info', 'Record Info'] as const;
 type Tab = typeof TABS[number];
 
 // Best-effort credit-limit lookup: the customer master doesn't expose a single
@@ -390,6 +391,11 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     onBack: () => void; onSaved: (msg: string, opts?: { stay?: boolean }) => void }) {
   const [h, setH] = useState<InvHeader>(() => ({ ...emptyHeader(), txnCode: code }));
   const [items, setItems] = useState<InvItem[]>([]);
+  // LC (base-currency) conversion factor from the DB function GET_LC_AMT. Fetched
+  // once per (txnCode, currCode) change; the summary panel multiplies each FC total
+  // by it to fill the base-currency column. null = not yet fetched → fall back to
+  // the header's own ExgeRate so the panel is never blank.
+  const [lcRate, setLcRate] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>('Invoice Info');
   const [savedId, setSavedId] = useState<number | null>(editId);
   const [showItems, setShowItems] = useState(false);
@@ -410,6 +416,18 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
       .catch(() => { if (live) setRefFromOpts([]); });
     return () => { live = false; };
   }, [code]);
+
+  // GET_LC_AMT rate for (txnCode, currCode). Called with fcAmount = 1 so the
+  // returned value IS the multiplier — one round trip covers all four summary rows.
+  // Skipped when currency matches the base (LC == FC).
+  useEffect(() => {
+    if (!code || !h.currCode || h.currCode === BASE_CURR) { setLcRate(null); return; }
+    let live = true;
+    fetchLcAmount(code, h.currCode, 1)
+      .then(r => { if (live) setLcRate(r.lcAmount || null); })
+      .catch(() => { if (live) setLcRate(null); });
+    return () => { live = false; };
+  }, [code, h.currCode]);
 
   // "Ref Code" options depend on the txn code AND the chosen Ref From (OM_TXN_LINK).
   useEffect(() => {
@@ -513,7 +531,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   const REQUIRED: [keyof InvHeader, string, Tab][] = [
     ['divnCode', 'Division', 'Invoice Info'], ['custCode', 'Customer', 'Invoice Info'],
     ['locnCode', 'Location', 'Invoice Info'], ['termCode', 'Term', 'Invoice Info'],
-    ['currCode', 'Currency', 'Invoice Info'], ['smCode', 'Salesman', 'More Info'],
+    ['currCode', 'Currency', 'Invoice Info'], ['smCode', 'Salesman', 'Invoice Info'],
   ];
 
   // Reveal the first invalid field: switch to its tab, scroll it into view, focus it.
@@ -687,19 +705,14 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                   <div data-field="locnCode"><label className={label}>Location *</label><SearchableSelect value={asStr(h.locnCode)} onChange={v => set({ locnCode: v })} options={opts.location ?? []} placeholder="Select…" />{errMsg('locnCode')}</div>
                   <div data-field="termCode"><label className={label}>Term *</label><SearchableSelect value={asStr(h.termCode)} onChange={v => set({ termCode: v })} options={opts.term ?? []} placeholder="Select…" />{errMsg('termCode')}</div>
                   <div data-field="currCode"><label className={label}>Currency *</label><SearchableSelect value={asStr(h.currCode)} onChange={v => set({ currCode: v })} options={opts.currency ?? []} placeholder="Select…" />{errMsg('currCode')}</div>
+                  <div><label className={label}>Exchange Rate</label><input type="number" className={field} value={asStr(h.exgeRate)} onChange={e => set({ exgeRate: num(e.target.value) })} /></div>
                   <div><label className={label}>LPO Date</label><input type="date" className={field} value={asStr(h.lpoDt)} onChange={e => set({ lpoDt: e.target.value })} /></div>
                   <div><label className={label}>Delivery Date</label><input type="date" className={field} value={asStr(h.delDt)} onChange={e => set({ delDt: e.target.value })} /></div>
-                </div>
-              )}
-
-              {tab === 'More Info' && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* Merged from the former More Info tab. Department / Delivery
+                      Location / Type are dropped from the UI — the backend has
+                      sensible defaults (delLocnCode → locnCode, type → 'CR'). */}
                   <div data-field="smCode"><label className={label}>Salesman *</label><SearchableSelect value={asStr(h.smCode)} onChange={v => set({ smCode: v })} options={opts.salesman ?? []} placeholder="Select…" />{errMsg('smCode')}</div>
-                  <div><label className={label}>Exchange Rate</label><input type="number" className={field} value={asStr(h.exgeRate)} onChange={e => set({ exgeRate: num(e.target.value) })} /></div>
                   <div><label className={label}>LPO No.</label><input className={field} value={asStr(h.lpoNo)} maxLength={20} onChange={e => set({ lpoNo: e.target.value })} /></div>
-                  <div><label className={label}>Department</label><input className={field} value={asStr(h.deptCode)} maxLength={6} onChange={e => set({ deptCode: e.target.value.toUpperCase() })} /></div>
-                  <div><label className={label}>Delivery Location</label><input className={field} value={asStr(h.delLocnCode)} maxLength={4} onChange={e => set({ delLocnCode: e.target.value.toUpperCase() })} /></div>
-                  <div><label className={label}>Type</label><input className={field} value={asStr(h.type)} maxLength={2} onChange={e => set({ type: e.target.value.toUpperCase() })} /></div>
                   <div className="md:col-span-3"><label className={label}>Remark</label><textarea className={field} rows={2} value={asStr(h.remark)} maxLength={200} onChange={e => set({ remark: e.target.value })} /></div>
                 </div>
               )}
@@ -763,8 +776,8 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
             <div className="rounded-xl overflow-hidden border border-slate-200">
               <div className={`grid ${sameCurr ? 'grid-cols-2' : 'grid-cols-3'} bg-[#4f46e5] text-white text-xs font-semibold uppercase tracking-wide`}>
                 <div className="px-3 py-2">Currency</div>
-                {!sameCurr && <div className="px-3 py-2 text-right">{BASE_CURR}</div>}
                 <div className="px-3 py-2 text-right">{docCurr}</div>
+                {!sameCurr && <div className="px-3 py-2 text-right">{BASE_CURR}</div>}
               </div>
               {[
                 ['Gross Amount', gross],
@@ -774,8 +787,8 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
               ].map(([lbl, fc]) => (
                 <div key={lbl as string} className={`grid ${sameCurr ? 'grid-cols-2' : 'grid-cols-3'} text-sm border-t border-slate-100 bg-white`}>
                   <div className="px-3 py-2 text-slate-600">{lbl}</div>
-                  {!sameCurr && <div className="px-3 py-2 text-right tabular-nums text-slate-500">{money((fc as number) * rate)}</div>}
                   <div className="px-3 py-2 text-right tabular-nums text-slate-700">{money(fc as number)}</div>
+                  {!sameCurr && <div className="px-3 py-2 text-right tabular-nums text-slate-500">{money((fc as number) * (lcRate ?? rate))}</div>}
                 </div>
               ))}
             </div>
@@ -879,6 +892,31 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
   const [savedMsg, setSavedMsg] = useState('');
   const [err, setErr] = useState('');
   const [showKeys, setShowKeys] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  // Snapshot of the last-saved (or last-loaded) grid, used to detect unsaved
+  // edits on close. Updated after each successful Save so a saved-then-closed
+  // grid never triggers the prompt.
+  const savedSnap = useRef<string>(JSON.stringify(initial));
+  // A line counts as "real content" only when the user actually typed something —
+  // an untouched blank starter line should not trigger the warning.
+  const meaningful = (list: InvItem[]) => list.filter(it =>
+    (it.itemCode ?? '').trim() !== '' || (it.desc ?? '').trim() !== '' ||
+    (it.uomCode ?? '').trim() !== '' || num(it.rate) !== 0 ||
+    num(it.discPerc) !== 0 || !!it.foc);
+  // Only compare user-visible fields. `sysId`/`taxVal` etc. are server-assigned
+  // after a save, so a re-opened invoice must not look "dirty" just because the
+  // baseline lacks them while the freshly-loaded modal state has them.
+  const canon = (list: InvItem[]) => meaningful(list).map(it => ({
+    itemCode: (it.itemCode ?? '').trim(),
+    desc: (it.desc ?? '').trim(),
+    uomCode: (it.uomCode ?? '').trim(),
+    qty: num(it.qty),
+    rate: num(it.rate),
+    discPerc: num(it.discPerc),
+    foc: !!it.foc,
+  }));
+  const isDirty = () => JSON.stringify(canon(items)) !== JSON.stringify(canon(JSON.parse(savedSnap.current) as InvItem[]));
+  const requestClose = () => { if (isDirty()) setConfirmClose(true); else onClose(); };
   // Tax breakdown, shown INLINE: clicking a saved line's Tax Val toggles an expanded
   // row right under it (accordion) with its OT_INVOICE_TAX components.
   const [taxOpen, setTaxOpen] = useState<{ i: number; rows: LineTaxRow[] | null } | null>(null);
@@ -1073,7 +1111,6 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
     setSaving(true);
     try {
       await onSave(items);
-      clearDraft();
       // Stay open after saving: refresh the grid from the server so sys-ids + tax
       // reflect what was saved (the tax toggle needs the sys-ids), then flag success.
       const { items: serverItems } = await fetchInvoice(sysId);
@@ -1082,6 +1119,11 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
         foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
         taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
       })) : [emptyLine()]);
+      // Refresh the dirty-check baseline so closing right after Save is silent.
+      savedSnap.current = JSON.stringify(serverItems);
+      // Clear the draft AFTER updating items so the mirroring effect below doesn't
+      // rewrite the just-cleared key with the fresh (server) grid.
+      clearDraft();
       setSaving(false);
       const savedCount = serverItems.length;
       setSavedMsg(`${savedCount} item${savedCount === 1 ? '' : 's'} saved — Total ${money(totals.net + totals.tax)}`);
@@ -1089,9 +1131,14 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
 
-  // Mirror the grid to the browser on every change (offline safety net).
+  // Mirror the grid to the browser on every change (offline safety net). Skip
+  // when the current grid already matches the saved baseline — otherwise the
+  // post-save server refresh would re-populate the draft we just cleared.
   useEffect(() => {
-    try { localStorage.setItem(draftKey, JSON.stringify(items)); } catch { /* quota/private mode */ }
+    try {
+      if (JSON.stringify(items) === savedSnap.current) localStorage.removeItem(draftKey);
+      else localStorage.setItem(draftKey, JSON.stringify(items));
+    } catch { /* quota/private mode */ }
   }, [items, draftKey]);
 
   // Global shortcut listener for the modal. Uses e.code (physical key) so it is
@@ -1142,7 +1189,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
           <div>
             <h2 className="text-base font-semibold text-slate-800">{title} — Items</h2>
           </div>
-          <button onClick={onClose} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
+          <button onClick={requestClose} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
         </div>
 
         <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
@@ -1244,7 +1291,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
                 {taxOpen?.i === i && (
                   <tr>
                     <td colSpan={12} className="p-0 border-b border-slate-100">
-                      <InlineTax item={it} rows={taxOpen.rows} />
+                      <InlineTax rows={taxOpen.rows} />
                     </td>
                   </tr>
                 )}
@@ -1263,7 +1310,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
           </div>
           <div className="flex items-center gap-3">
             {err && <span className="text-sm text-red-600">{err}</span>}
-            <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Close</button>
+            <button onClick={requestClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Close</button>
             <button onClick={save} disabled={saving} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
               {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save Items
             </button>
@@ -1271,30 +1318,38 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
         </div>
       </div>
 
+      {confirmClose && (
+        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setConfirmClose(false)}>
+          <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
+              <AlertTriangle size={18} className="text-amber-500" />
+              <h3 className="text-sm font-semibold text-slate-800">Unsaved changes</h3>
+            </div>
+            <p className="px-5 py-4 text-sm text-slate-600">
+              You have edits that haven’t been saved. Do you want to save your items before closing?
+            </p>
+            <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-100">
+              <button onClick={() => setConfirmClose(false)} className="px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Keep editing</button>
+              <button onClick={() => { setConfirmClose(false); onClose(); }} className="px-3.5 py-2 rounded-lg text-sm font-medium text-red-700 bg-red-50 border border-red-100 hover:bg-red-100">Discard</button>
+              <button onClick={async () => { setConfirmClose(false); await save(); onClose(); }} disabled={saving} className="px-4 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
+                {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save & close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 // Inline tax breakdown — an accordion strip that expands under the item row (not a
 // floating popover). Styled as a mini "tax receipt": mono figures, dotted leaders.
-function InlineTax({ item, rows }: { item: InvItem; rows: LineTaxRow[] | null }) {
+function InlineTax({ rows }: { rows: LineTaxRow[] | null }) {
   // Show INVX_LC_VAL (local-currency tax value) for each component and the total.
   const total = (rows ?? []).reduce((s, r) => s + num(r.lcVal), 0);
   return (
     <div className="px-4 py-3">
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-        {/* Header band */}
-        <div className="flex items-center gap-2.5 px-4 py-2.5 bg-gradient-to-r from-[#2a54c0]/10 to-transparent border-b border-slate-100">
-          <span className="grid place-items-center w-6 h-6 rounded-lg bg-[#2a54c0] text-white shrink-0">
-            <Receipt size={13} />
-          </span>
-          <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-[0.2em] text-[#2a54c0] font-bold leading-tight">Tax Receipt</div>
-            <div className="text-[11px] text-slate-500 truncate">{item.itemCode} · {item.desc}</div>
-          </div>
-          <span className="ml-auto text-[9px] font-mono uppercase tracking-wider text-slate-400 shrink-0">OT_INVOICE_TAX</span>
-        </div>
-
         {/* Body */}
         <div className="px-4 py-2.5">
           {rows == null ? (
@@ -1316,7 +1371,7 @@ function InlineTax({ item, rows }: { item: InvItem; rows: LineTaxRow[] | null })
                     {num(r.taxPerc)}% <span className="text-slate-300">×</span> {money(num(r.taxableAmt))}
                   </span>
                   <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap px-1.5 py-0.5 rounded bg-slate-50 border border-slate-100">
-                    GL {r.mainAcnt}
+                    GL {r.mainAcnt}{r.subAcnt ? ` / ${r.subAcnt}` : ''}
                   </span>
                   <span className="flex-1 border-b border-dotted border-slate-200" />
                   <span className="tabular-nums font-semibold text-slate-800 whitespace-nowrap">{money(num(r.lcVal))}</span>

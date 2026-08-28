@@ -38,7 +38,7 @@ export interface InvItem {
 /** One OT_INVOICE_TAX row for a saved invoice line. */
 export interface LineTaxRow {
   sysId: number; type: string; taxCode: string; taxPerc: number | null;
-  taxVal: number; lcVal: number; taxableAmt: number | null; mainAcnt: string; afterDisc: string;
+  taxVal: number; lcVal: number; taxableAmt: number | null; mainAcnt: string; subAcnt?: string | null; afterDisc: string;
 }
 
 /** Tax breakdown (OT_INVOICE_TAX) for one invoice line. */
@@ -123,6 +123,12 @@ export const fetchNextInvoiceNo = (txnCode: string) =>
 
 export const fetchInvoices = (txnCode: string) =>
   api<InvListRow[]>(`/api/invoices?txnCode=${encodeURIComponent(txnCode)}`);
+
+/** Base-currency equivalent of a foreign amount via the Oracle function GET_LC_AMT. */
+export const fetchLcAmount = (txnCode: string, currCode: string, fcAmount: number) =>
+  api<{ lcAmount: number }>(
+    `/api/invoices/lc-amount?txnCode=${encodeURIComponent(txnCode)}` +
+    `&currCode=${encodeURIComponent(currCode)}&fcAmount=${fcAmount}`);
 
 /** One OT_INVOICE_TAX row as returned by GET /{id} (per invoice line). */
 export interface InvTaxRow {
