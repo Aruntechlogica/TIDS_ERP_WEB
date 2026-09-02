@@ -16,7 +16,8 @@ import {
 // Location list (OM_LOCN) is shared with invoices — reuse the existing helper
 // rather than duplicating it in salesOrders.ts.
 import {
-  fetchLocations, fetchLcAmount, fetchCustomerDivisions, fetchCreditLimit,
+  fetchLocations, fetchLcAmount, fetchCreditLimit, fetchDivisionsForTxn,
+  fetchEligibleCustomers, addCustomerCompanyDivision,
   fetchExchangeRate, updateCustCompDivnSalesman, fetchCustomerCompanyDivisions,
 } from '../lib/invoices';
 import { getActiveCompCode } from '../lib/companies';
@@ -194,8 +195,13 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
   // the summary aside can convert FC totals to base currency. Skipped when the
   // header currency IS the base — mirrors the invoice screen.
   const [lcRate, setLcRate] = useState<number | null>(null);
-  // Division codes attached to the selected customer (OM_CUST_COMP_DIVN).
-  const [custDivnCodes, setCustDivnCodes] = useState<string[] | null>(null);
+  // Divisions available on this SO txn — OM_TXN_DIVISION for (compCode, txnCode),
+  // falls back to every active FM_DIVISION for the company. Same shape as the
+  // invoice screen so behaviour matches for every SO sub-menu.
+  const [txnDivnOpts, setTxnDivnOpts] = useState<Opt[] | null>(null);
+  // Customers eligible for the picked (comp, division) via OM_CUST_COMP_DIVN.
+  // Null until a division is picked; empty = division has no attached customers.
+  const [eligibleCustCodes, setEligibleCustCodes] = useState<string[] | null>(null);
   // Term / currency / salesman pools attached to the picked customer — same
   // pattern as the invoice screen so behaviour matches across every txn.
   const [custTermCodes, setCustTermCodes] = useState<string[] | null>(null);
@@ -258,26 +264,41 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
     loadOrder(editId).catch(e => setErr((e as Error).message));
   }, [editId, loadOrder]);
 
-  // Attached divisions for the picked customer (OM_CUST_COMP_DIVN). Same
-  // pattern as the invoice screen — Division dropdown narrows to this list.
+  // Load divisions available for this SO txn code + active company. Server
+  // first tries OM_TXN_DIVISION; falls back to FM_DIVISION for the company.
   useEffect(() => {
-    if (!h.custCode) { setCustDivnCodes(null); return; }
+    if (!txnCode) return;
     let live = true;
-    fetchCustomerDivisions(h.custCode)
-      .then(rows => {
-        if (!live) return;
-        const codes = rows.map(r => r.divnCode);
-        setCustDivnCodes(codes);
-        if (h.divnCode && !codes.includes(h.divnCode)) set({ divnCode: '' });
-      })
-      .catch(() => { if (live) setCustDivnCodes([]); });
+    fetchDivisionsForTxn(txnCode)
+      .then(res => { if (live) setTxnDivnOpts(res.rows.map(r => ({ value: r.divnCode, label: `${r.divnCode} - ${r.divnName}` }))); })
+      .catch(() => { if (live) setTxnDivnOpts([]); });
+    return () => { live = false; };
+  }, [txnCode]);
+
+  // Eligible customers for the picked division. Reloaded on division change and
+  // after an in-form attach so the list stays in sync without a page refresh.
+  const reloadEligible = useCallback(async (divnCode: string): Promise<string[]> => {
+    if (!divnCode) { setEligibleCustCodes(null); return []; }
+    try {
+      const comp = getActiveCompCode() ?? undefined;
+      const rows = await fetchEligibleCustomers(divnCode, comp);
+      const codes = rows.map(r => r.custCode);
+      setEligibleCustCodes(codes);
+      return codes;
+    } catch { setEligibleCustCodes([]); return []; }
+  }, []);
+  useEffect(() => {
+    if (!h.divnCode) { setEligibleCustCodes(null); return; }
+    let live = true;
+    reloadEligible(h.divnCode).then(codes => {
+      if (!live) return;
+      if (h.custCode && !codes.includes(h.custCode)) set({ custCode: '' });
+    });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [h.custCode]);
+  }, [h.divnCode, reloadEligible]);
 
-  const divisionOpts: Opt[] = custDivnCodes == null
-    ? (opts.division ?? [])
-    : (opts.division ?? []).filter(o => custDivnCodes.includes(o.value));
+  const divisionOpts: Opt[] = txnDivnOpts ?? (opts.division ?? []);
 
   // Customer's sub-account (mirrors CustCode by default) — used to key
   // FM_SUB_CURR lookups. Matches the invoice screen.
@@ -363,6 +384,35 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [h.custCode, h.divnCode]);
+
+  // ── Attach-a-customer to (active company, picked division) — parallels the
+  //    invoice screen. Uses the same endpoint the Customer master's Company
+  //    Credit Limits panel calls, so parent OM_CUST_COMP is seeded too. ──
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachDraft, setAttachDraft] = useState<{ custCode: string; smCode: string; creditLimit: string }>({ custCode: '', smCode: '', creditLimit: '' });
+  const [attachSaving, setAttachSaving] = useState(false);
+  const [attachErr, setAttachErr] = useState('');
+  const openAttach = () => { setAttachDraft({ custCode: '', smCode: '', creditLimit: '' }); setAttachErr(''); setAttachOpen(true); };
+  const submitAttach = async () => {
+    const comp = getActiveCompCode();
+    if (!comp) { setAttachErr('No active company. Pick one from the header.'); return; }
+    if (!attachDraft.custCode) { setAttachErr('Choose a customer.'); return; }
+    if (!attachDraft.smCode) { setAttachErr('Choose a salesman.'); return; }
+    setAttachSaving(true); setAttachErr('');
+    try {
+      const justAttached = attachDraft.custCode;
+      await addCustomerCompanyDivision(justAttached, comp, {
+        divnCode: h.divnCode, smCode: attachDraft.smCode,
+        creditLimit: attachDraft.creditLimit === '' ? null : num(attachDraft.creditLimit),
+        payType: 'CR',
+      });
+      const codes = await reloadEligible(h.divnCode);
+      if (!codes.includes(justAttached)) setEligibleCustCodes(prev => (prev ? [...prev, justAttached] : [justAttached]));
+      onCustomer(justAttached);
+      setAttachOpen(false);
+    } catch (e) { setAttachErr((e as Error).message); }
+    finally { setAttachSaving(false); }
+  };
 
   // ── Attach flows (term / currency / salesman) — parallel the invoice
   //    screen's flows so behaviour matches across every txn. Term + currency
@@ -655,9 +705,19 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div><label className={label}>Code</label><input className={ro} value={txnCode || 'SO'} readOnly /></div>
               <div><label className={label}>Doc Date</label><input type="date" className={field} value={h.date} onChange={e => set({ date: e.target.value })} /></div>
-              <div data-field="divnCode"><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => set({ divnCode: v })} options={divisionOpts} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} />{errMsg('divnCode')}</div>
+              <div data-field="divnCode"><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => {
+                // Switching division invalidates every downstream pick — the eligible
+                // customer set changes, and with it the customer's own term / currency /
+                // salesman lists. Clear them so a stale selection can't be saved.
+                if (v !== h.divnCode) set({ divnCode: v, custCode: '', termCode: '', currCode: '', smCode: '' });
+                else set({ divnCode: v });
+              }} options={divisionOpts} placeholder="Select…" />{errMsg('divnCode')}</div>
               <div data-field="locnCode"><label className={label}>Location *</label><SearchableSelect value={h.locnCode} onChange={v => set({ locnCode: v })} options={opts.location ?? []} placeholder="Select…" />{errMsg('locnCode')}</div>
-              <div data-field="custCode"><label className={label}>Customer *</label><SearchableSelect value={h.custCode} onChange={onCustomer} options={opts.customer ?? []} placeholder="Select…" />{errMsg('custCode')}</div>
+              <div data-field="custCode"><label className={label}>Customer *</label><SearchableSelect value={h.custCode} onChange={onCustomer}
+                options={eligibleCustCodes == null ? (opts.customer ?? []) : (opts.customer ?? []).filter(o => eligibleCustCodes.includes(o.value))}
+                placeholder={h.divnCode ? 'Select…' : 'Pick division first'} disabled={!h.divnCode}
+                emptyText={h.divnCode ? 'No customers attached to this division yet' : 'No options'}
+                emptyAction={h.divnCode ? { label: 'Attach a customer to this division', onClick: openAttach } : undefined} />{errMsg('custCode')}</div>
               <div data-field="currCode"><label className={label}>Currency *</label><SearchableSelect value={h.currCode} onChange={v => {
                 set({ currCode: v });
                 // Auto-populate Exchange Rate from FM_EXCHANGE_RATE (sell rate).
@@ -885,6 +945,83 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
           }}
         />
       )}
+
+      {/* Attach-a-customer to (company, division) — mirrors the invoice
+          screen. Uses addCustomerCompanyDivision so parent OM_CUST_COMP is
+          seeded automatically when the customer isn't yet on this company. */}
+      {attachOpen && (() => {
+        const activeComp = getActiveCompCode() ?? '';
+        const divRow = (txnDivnOpts ?? []).find(d => d.value === h.divnCode);
+        const divLabel = divRow?.label ?? h.divnCode;
+        return (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
+            onClick={() => !attachSaving && setAttachOpen(false)}>
+            <div className="w-full max-w-xl bg-white rounded-2xl shadow-2xl overflow-hidden ring-1 ring-black/5"
+              onClick={e => e.stopPropagation()}>
+              <div className="relative px-6 py-5" style={{ background: GRADIENT }}>
+                <div className="flex items-start gap-4">
+                  <div className="h-11 w-11 rounded-xl flex items-center justify-center bg-white/20 backdrop-blur-sm ring-1 ring-white/30 shrink-0"><Package size={20} className="text-white" /></div>
+                  <div className="min-w-0 flex-1 text-white">
+                    <h3 className="text-base font-semibold">Attach customer to division</h3>
+                    <p className="text-[12px] text-white/80 mt-0.5">Creates the company + division link so the customer becomes eligible on this order.</p>
+                  </div>
+                  <button type="button" onClick={() => !attachSaving && setAttachOpen(false)} className="h-8 w-8 flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 shrink-0"><X size={16} /></button>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/15 text-white ring-1 ring-white/25">
+                    <span className="uppercase tracking-wider text-white/70">Company</span>
+                    <span className="font-semibold">{activeComp || '—'}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/15 text-white ring-1 ring-white/25">
+                    <span className="uppercase tracking-wider text-white/70">Division</span>
+                    <span className="font-semibold">{divLabel || '—'}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/15 text-white ring-1 ring-white/25">
+                    <span className="uppercase tracking-wider text-white/70">Pay type</span>
+                    <span className="font-semibold">CR (Credit)</span>
+                  </span>
+                </div>
+              </div>
+              <div className="px-6 py-5 space-y-4">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Customer <span className="text-red-500">*</span></label>
+                  <SearchableSelect value={attachDraft.custCode}
+                    onChange={v => setAttachDraft(p => ({ ...p, custCode: v }))}
+                    options={(opts.customer ?? []).filter(o => !(eligibleCustCodes ?? []).includes(o.value))}
+                    placeholder="Search & pick a customer…" emptyText="All customers already attached" />
+                  <p className="mt-1 text-[11px] text-slate-400">Only customers not already attached to this division are shown.</p>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Salesman <span className="text-red-500">*</span></label>
+                    <SearchableSelect value={attachDraft.smCode}
+                      onChange={v => setAttachDraft(p => ({ ...p, smCode: v }))}
+                      options={opts.salesman ?? []} placeholder="Pick salesman…" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">Credit Limit</label>
+                    <input type="number" className={field} placeholder="0.00"
+                      value={attachDraft.creditLimit}
+                      onChange={e => setAttachDraft(p => ({ ...p, creditLimit: e.target.value }))} />
+                    <p className="mt-1 text-[11px] text-slate-400">Leave blank for 0.</p>
+                  </div>
+                </div>
+                {attachErr && (
+                  <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50 border border-red-100 text-red-700 text-xs">
+                    <AlertTriangle size={13} className="mt-0.5 shrink-0" /><span className="flex-1">{attachErr}</span>
+                  </div>
+                )}
+              </div>
+              <div className="px-6 py-3.5 border-t border-slate-100 flex items-center justify-end gap-2 bg-slate-50/60">
+                <button type="button" onClick={() => !attachSaving && setAttachOpen(false)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 bg-white hover:bg-slate-50">Cancel</button>
+                <button type="button" onClick={submitAttach} disabled={attachSaving} className="px-4 py-2 rounded-lg text-sm font-semibold text-white shadow-sm disabled:opacity-60 flex items-center gap-2 hover:brightness-105" style={{ background: GRADIENT }}>
+                  {attachSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Attach
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Attach-a-term modal — mirrors the invoice screen. */}
       {termAttachOpen && (
