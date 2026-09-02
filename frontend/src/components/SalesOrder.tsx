@@ -265,11 +265,16 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
   }, [editId, loadOrder]);
 
   // Load divisions available for this SO txn code + active company. Server
-  // first tries OM_TXN_DIVISION; falls back to FM_DIVISION for the company.
+  // first tries OM_TXN_DIVISION for (txnCode, compCode); if there's no mapping
+  // it falls back to every active FM_DIVISION for the company. When the SO
+  // menu doesn't carry a MENU_TXN_CODE (so `txnCode` is blank) we still fire
+  // with a placeholder — the important guarantee is that the list is scoped
+  // to the ACTIVE COMPANY instead of the client-side master list which spans
+  // every company. That's the "based on the condition" filter the invoice
+  // screen relies on.
   useEffect(() => {
-    if (!txnCode) return;
     let live = true;
-    fetchDivisionsForTxn(txnCode)
+    fetchDivisionsForTxn(txnCode || 'SO')
       .then(res => { if (live) setTxnDivnOpts(res.rows.map(r => ({ value: r.divnCode, label: `${r.divnCode} - ${r.divnName}` }))); })
       .catch(() => { if (live) setTxnDivnOpts([]); });
     return () => { live = false; };
