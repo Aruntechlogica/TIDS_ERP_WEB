@@ -16,6 +16,8 @@ interface Props {
   options: Option[];
   placeholder?: string;
   emptyText?: string;          // shown when there are no options at all
+  emptyAction?: { label: string; onClick: () => void };  // optional CTA rendered under emptyText
+  autoPickSingle?: boolean;    // auto-select the only option when nothing is chosen
   disabled?: boolean;
   size?: 'sm' | 'md';
   className?: string;
@@ -27,7 +29,7 @@ interface Props {
  */
 export default function SearchableSelect({
   value, onChange, options, placeholder = 'Select…',
-  emptyText = 'No options', disabled = false, size = 'md', className = '',
+  emptyText = 'No options', emptyAction, autoPickSingle = false, disabled = false, size = 'md', className = '',
 }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -41,6 +43,14 @@ export default function SearchableSelect({
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const selected = options.find(o => o.value === value);
+
+  // Auto-pick when the list narrows to a single option and nothing is chosen
+  // yet — opt-in via autoPickSingle so screens that want the user to confirm
+  // (or leave blank on purpose) keep their behaviour.
+  useEffect(() => {
+    if (autoPickSingle && !disabled && !value && options.length === 1) onChange(options[0].value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options, value, disabled, autoPickSingle]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -203,6 +213,19 @@ export default function SearchableSelect({
               })
             )}
           </div>
+
+          {emptyAction && (
+            <div className="border-t border-slate-100 bg-slate-50/60 px-2 py-1.5">
+              <button
+                type="button"
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => { setOpen(false); emptyAction.onClick(); }}
+                className="w-full inline-flex items-center justify-center gap-1 rounded-md border border-[#6a96f7]/40 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2a54c0] hover:bg-[#6a96f7]/10"
+              >
+                + {emptyAction.label}
+              </button>
+            </div>
+          )}
         </div>,
         document.body,
       )}

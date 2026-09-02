@@ -93,11 +93,76 @@ export interface InvHeaderRead extends InvHeader {
 export const confirmInvoice = (sysId: number) =>
   api<{ status: number; message?: string }>(`/api/invoices/${sysId}/confirm`, { method: 'POST' });
 
-export interface InvTotals { sysId: number; docTotal: number; totTax: number; totIncTax: number }
+export interface InvTotals {
+  sysId: number; docTotal: number; totTax: number; totIncTax: number;
+  // Refreshed grid from the server so the caller can drop a follow-up fetchInvoice
+  // round-trip. Present when the save actually touched the grid or was a no-op.
+  items?: (InvItem & { sysId: number })[];
+}
+
+/** Divisions available for the invoice form. Server first tries the txn-specific
+ *  mapping (OM_TXN_DIVISION); falls back to FM_DIVISION for the caller's company. */
+export const fetchDivisionsForTxn = (txnCode: string, compCode?: string) => {
+  const qs = new URLSearchParams({ txnCode });
+  if (compCode) qs.set('compCode', compCode);
+  return api<{ mapped: boolean; rows: { divnCode: string; divnName: string }[] }>(
+    `/api/invoices/divisions?${qs.toString()}`);
+};
+
+/** Customers eligible for an invoice: filtered by company + division +
+ *  payment type via OM_CUSTOMER ⋈ OM_CUST_COMP_DIVN. */
+export interface EligibleCustomer {
+  custCode: string; custName: string;
+  blackListed: string | null; greyListed: string | null; routeCode: string | null;
+}
+export const fetchEligibleCustomers = (divnCode: string, compCode?: string, payType = 'CR') => {
+  const qs = new URLSearchParams({ divnCode, payType });
+  if (compCode) qs.set('compCode', compCode);
+  return api<EligibleCustomer[]>(`/api/invoices/eligible-customers?${qs.toString()}`);
+};
 
 /** Currency assigned to a customer's sub-account via FM_SUB_CURR (default AED). */
 export const fetchSubCurrency = (subAcnt: string) =>
   api<{ currCode: string }>(`/api/invoices/sub-currency/${encodeURIComponent(subAcnt)}`);
+
+/** Effective credit limit for a customer — division-level when supplied,
+ *  otherwise the (customer, company) row on OM_CUST_COMP. */
+export const fetchCreditLimit = (custCode: string, divnCode?: string) => {
+  const qs = new URLSearchParams({ custCode });
+  if (divnCode) qs.set('divnCode', divnCode);
+  return api<{ creditLimit: number; source: 'division' | 'company' | 'none' }>(
+    `/api/invoices/credit-limit?${qs.toString()}`);
+};
+
+/** Divisions attached to a customer via OM_CUST_COMP_DIVN — used by Sales
+ *  Invoice / Sales Order to restrict the Division dropdown per customer. */
+export const fetchCustomerDivisions = (custCode: string) =>
+  api<{ divnCode: string }[]>(`/api/invoices/customer-divisions/${encodeURIComponent(custCode)}`);
+
+/** Divisions attached to one (customer, company) row in OM_CUST_COMP_DIVN. */
+export interface CustCompDivnRow {
+  divnCode: string; smCode?: string | null; plCode?: string | null;
+  payType?: string | null;
+  creditLimit?: number | null; creditLimitInv?: number | null; creditLimitMth?: number | null;
+  discPercentInv?: number | null; discValInv?: number | null;
+  greyListedYn?: string | null; blackListedYn?: string | null;
+  frzFlag?: string | null;
+}
+export const fetchCustomerCompanyDivisions = (cust: string, comp: string) =>
+  api<CustCompDivnRow[]>(`/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions`);
+export const addCustomerCompanyDivision = (
+  cust: string, comp: string,
+  body: {
+    divnCode: string; smCode: string; plCode?: string | null; payType?: string | null;
+    creditLimit?: number | null; creditLimitInv?: number | null; creditLimitMth?: number | null;
+    discPercentInv?: number | null; discValInv?: number | null;
+    greyListed?: boolean; blackListed?: boolean;
+  },
+) => api<{ divnCode: string }>(`/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions`,
+  { method: 'POST', body: JSON.stringify(body) });
+export const deleteCustomerCompanyDivision = (cust: string, comp: string, divn: string) =>
+  api<void>(`/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions/${encodeURIComponent(divn)}`,
+    { method: 'DELETE' });
 
 /** Locations for the header dropdown (OM_LOCATION), scoped to the user's company. */
 export const fetchLocations = () =>
@@ -129,6 +194,16 @@ export const fetchLcAmount = (txnCode: string, currCode: string, fcAmount: numbe
   api<{ lcAmount: number }>(
     `/api/invoices/lc-amount?txnCode=${encodeURIComponent(txnCode)}` +
     `&currCode=${encodeURIComponent(currCode)}&fcAmount=${fcAmount}`);
+
+/** Reassign salesman on OM_CUST_COMP_DIVN (composite key: comp/cust/divn). */
+export const updateCustCompDivnSalesman = (cust: string, comp: string, divn: string, smCode: string) =>
+  api<{ smCode: string }>(
+    `/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions/${encodeURIComponent(divn)}/salesman`,
+    { method: 'PUT', body: JSON.stringify({ smCode }) });
+
+/** Current sell rate from FM_EXCHANGE_RATE for a currency (falls back to 1). */
+export const fetchExchangeRate = (currCode: string) =>
+  api<{ rate: number }>(`/api/invoices/exchange-rate?currCode=${encodeURIComponent(currCode)}`);
 
 /** One OT_INVOICE_TAX row as returned by GET /{id} (per invoice line). */
 export interface InvTaxRow {
