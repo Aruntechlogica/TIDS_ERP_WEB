@@ -763,9 +763,11 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
 
           {tab === 'Customer Address' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div><label className={label}>Customer Name</label><input className={field} value={h.custName} maxLength={60} onChange={e => set({ custName: e.target.value })} /></div>
+              {/* Customer Name spans two columns so long trade names aren't
+                  truncated at "AL MADINA HYPERMARKET LLC BR-2 (AL JA…"; phone
+                  stays in its own single column beside it. */}
+              <div className="md:col-span-2"><label className={label}>Customer Name</label><input className={field} value={h.custName} maxLength={60} onChange={e => set({ custName: e.target.value })} /></div>
               <div><label className={label}>Phone</label><input className={field} value={h.custPhone} maxLength={15} onChange={e => set({ custPhone: e.target.value })} /></div>
-              <div />
               <div><label className={label}>Address 1</label><input className={field} value={h.custAdd1} maxLength={30} onChange={e => set({ custAdd1: e.target.value })} /></div>
               <div><label className={label}>Address 2</label><input className={field} value={h.custAdd2} maxLength={30} onChange={e => set({ custAdd2: e.target.value })} /></div>
               <div><label className={label}>Address 3</label><input className={field} value={h.custAdd3} maxLength={30} onChange={e => set({ custAdd3: e.target.value })} /></div>

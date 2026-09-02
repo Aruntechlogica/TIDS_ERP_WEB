@@ -32,11 +32,13 @@ public class SalesOrderController : ControllerBase
 {
     private readonly ERPDbContext _db;
     private readonly ICurrentUserService _currentUser;
+    private readonly ISqlQuery _sql;
 
-    public SalesOrderController(ERPDbContext db, ICurrentUserService currentUser)
+    public SalesOrderController(ERPDbContext db, ICurrentUserService currentUser, ISqlQuery sql)
     {
         _db = db;
         _currentUser = currentUser;
+        _sql = sql;
     }
 
     // ── List ────────────────────────────────────────────────────────────
@@ -71,17 +73,26 @@ public class SalesOrderController : ControllerBase
         var h = await _db.OtSoHeads.FirstOrDefaultAsync(x => x.SohSysId == sysId, ct);
         if (h is null) return NotFound();
 
-        var items = await _db.OtSoItems
+        // Pull raw columns first, then shape in memory. Projecting the boolean
+        // (foc = SoiFocFlag == "Y") server-side makes EF emit a bare FALSE literal
+        // that Oracle rejects with ORA-00904. Mirrors the invoice controller's Get.
+        var itemRows = await _db.OtSoItems
             .Where(i => i.SoiSohSysId == sysId)
             .OrderBy(i => i.SoiSlNo)
             .Select(i => new
             {
-                sysId = i.SoiSysId, slNo = i.SoiSlNo, itemCode = i.SoiItemCode,
-                uomCode = i.SoiUomCode, qty = i.SoiQty, qtyLs = i.SoiQtyLs,
-                rate = i.SoiRate, discPerc = i.SoiDiscPerc, fcVal = i.SoiFcVal,
-                focFlag = i.SoiFocFlag == "Y", desc = i.SoiItemDesc1,
+                i.SoiSysId, i.SoiSlNo, i.SoiItemCode, i.SoiUomCode, i.SoiQty, i.SoiQtyLs,
+                i.SoiRate, i.SoiDiscPerc, i.SoiFcVal, i.SoiFocFlag, i.SoiItemDesc1,
             })
             .ToListAsync(ct);
+
+        var items = itemRows.Select(i => new
+        {
+            sysId = i.SoiSysId, slNo = i.SoiSlNo, itemCode = i.SoiItemCode,
+            uomCode = i.SoiUomCode, qty = i.SoiQty, qtyLs = i.SoiQtyLs,
+            rate = i.SoiRate, discPerc = i.SoiDiscPerc, fcVal = i.SoiFcVal,
+            foc = i.SoiFocFlag == "Y", desc = i.SoiItemDesc1,
+        }).ToList();
 
         return Ok(new { header = ToHeaderDto(h), items });
     }
@@ -105,7 +116,7 @@ public class SalesOrderController : ControllerBase
         decimal net = 0;
         var lines = new List<OtSoItem>();
         short sl = 1;
-        foreach (var it in dto.Items)
+        foreach (var it in dto.Items ?? new List<SalesOrderItemDto>())
         {
             var qty = it.Qty ?? 0;
             var rate = it.Rate ?? 0;
@@ -139,9 +150,10 @@ public class SalesOrderController : ControllerBase
             SohCompCode = comp,
             // The menu's MENU_TXN_CODE (OM_TXN.TXN_CODE) when supplied; "SO" otherwise.
             SohTxnCode = string.IsNullOrWhiteSpace(dto.TxnCode) ? "SO" : dto.TxnCode!.Trim().ToUpperInvariant(),
-            SohNo = 0,                            // TODO: document numbering
+            SohNo = 0,                            // filled from O_GEN_DOC_NO just before SaveChanges
             SohDt = dto.Date ?? now,
-            SohRefFrom = "DIR",                   // direct entry
+            // DB check constraint OT_SO_HEAD_C14 only allows 'D' (direct) or 'SO'.
+            SohRefFrom = "D",                     // direct entry
             SohCustCode = dto.CustCode ?? "",
             SohLocnCode = dto.LocnCode ?? "",
             SohCurrCode = dto.CurrCode ?? "",
@@ -153,7 +165,8 @@ public class SalesOrderController : ControllerBase
             SohTermCode = dto.TermCode ?? "",
             SohDiscPerc = 0,
             SohFcDiscVal = 0,
-            SohResAt = "N",
+            // DB check constraint OT_SO_HEAD_C1 only allows 'C' or 'L'.
+            SohResAt = "C",
             SohAprStatus = "N",                   // starts unapproved
             SohDivnCode = dto.DivnCode ?? "",
             SohRemark = dto.Remark,
@@ -185,7 +198,17 @@ public class SalesOrderController : ControllerBase
 
         try
         {
+            // Allocate the document number via O_GEN_DOC_NO (same helper the
+            // invoice save uses). Without it every save wrote SOH_NO = 0 and
+            // the second one collided on OT_SO_HEAD_UK (COMP + TXN + NO).
+            // Post-save Reload picks up whatever the DB actually stored, so if
+            // a native trigger overwrites the allocation the response is still
+            // correct.
+            await using var trx = await _db.Database.BeginTransactionAsync(ct);
+            head.SohNo = await _sql.GenDocNoAsync(head.SohCompCode, head.SohTxnCode, ct);
             await _db.SaveChangesAsync(ct);
+            await _db.Entry(head).ReloadAsync(ct);
+            await trx.CommitAsync(ct);
         }
         catch (DbUpdateException ex)
         {
@@ -193,6 +216,127 @@ public class SalesOrderController : ControllerBase
         }
 
         return Ok(new { sysId = head.SohSysId, no = head.SohNo });
+    }
+
+    // ── Save items (replace all lines) — mirrors the invoice's items-save flow
+    // so the frontend can save the header first and then send the lines from
+    // the Items modal. Existing rows for this SO are wiped and rewritten in
+    // one transaction; the header totals are recomputed from the new lines.
+    [HttpPost("{sysId:long}/items")]
+    public async Task<IActionResult> SaveItems(long sysId, [FromBody] List<SalesOrderItemDto> items, CancellationToken ct)
+    {
+        var head = await _db.OtSoHeads.FirstOrDefaultAsync(h => h.SohSysId == sysId, ct);
+        if (head is null) return NotFound();
+
+        // Validate incoming rows before touching anything.
+        foreach (var it in items ?? new List<SalesOrderItemDto>())
+        {
+            if (string.IsNullOrWhiteSpace(it.ItemCode)) return BadRequest("Every line needs an item.");
+            if (string.IsNullOrWhiteSpace(it.UomCode)) return BadRequest("Every line needs a UOM.");
+            if ((it.Qty ?? 0) <= 0) return BadRequest("Every line needs a quantity.");
+        }
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var now = DateTime.Now;
+
+        var existing = await _db.OtSoItems.Where(i => i.SoiSohSysId == sysId).ToListAsync(ct);
+        _db.OtSoItems.RemoveRange(existing);
+
+        var nextItem = (await _db.OtSoItems.MaxAsync(x => (long?)x.SoiSysId, ct) ?? 0) + 1;
+        decimal net = 0;
+        short sl = 1;
+        foreach (var it in items ?? new List<SalesOrderItemDto>())
+        {
+            var qty = it.Qty ?? 0;
+            var rate = it.Rate ?? 0;
+            var lineVal = qty * rate;
+            net += lineVal;
+            _db.OtSoItems.Add(new OtSoItem
+            {
+                SoiSysId = nextItem++,
+                SoiSohSysId = sysId,
+                SoiItemCode = it.ItemCode ?? "",
+                SoiUomCode = it.UomCode ?? "",
+                SoiQty = qty,
+                SoiQtyLs = it.QtyLs ?? 0,
+                SoiQtyBu = qty,
+                SoiRate = rate,
+                SoiDiscPerc = 0,
+                SoiFcDiscVal = 0,
+                SoiFcVal = lineVal,
+                SoiItemDesc1 = string.IsNullOrWhiteSpace(it.Desc) ? "0" : it.Desc!,
+                SoiFocFlag = it.Foc == true ? "Y" : "N",
+                SoiSlNo = sl++,
+                SoiCrDt = now,
+                SoiCrUid = uid,
+            });
+        }
+
+        head.SohDocTotal = net;
+        head.SohLcNetTotal = net;
+        head.SohLcGrossVal = net;
+        head.SohLcDiscVal = 0;
+        head.SohLcTaxTotal = 0;
+        head.SohUpdDt = now;
+        head.SohUpdUid = uid;
+
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) { return BadRequest(ex.GetBaseException().Message); }
+
+        return Ok(new { sysId = head.SohSysId, docTotal = net });
+    }
+
+    // ── Live tax value for one grid line — mirrors the invoice's /tax-calc.
+    // Returns the tax VALUE from the ERP's TIDS_TAX_CALCULATE function using
+    // the saved header for its tax context (customer / currency / txn code).
+    [HttpPost("{sysId:long}/tax-calc")]
+    public async Task<IActionResult> TaxCalc(long sysId, [FromBody] SoTaxCalcDto dto, CancellationToken ct)
+    {
+        var head = await _db.OtSoHeads.FirstOrDefaultAsync(x => x.SohSysId == sysId, ct);
+        if (head is null) return NotFound();
+        if (string.IsNullOrWhiteSpace(dto.ItemCode)) return Ok(new { taxVal = 0m, net = 0m });
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var qty = dto.Qty ?? 0;
+        var rate = dto.Rate ?? 0;
+        var gross = qty * rate;
+        var discVal = Math.Round(gross * (dto.DiscPerc ?? 0) / 100m, 3);
+        var lineVal = gross - discVal;
+
+        var tax = Math.Round(await CalcSoLineTaxAsync(head, sysId, dto.ItemCode!, qty, gross, discVal, lineVal, uid, ct), 3);
+        return Ok(new { taxVal = tax, net = lineVal });
+    }
+
+    // Call the legacy Oracle function TIDS_TAX_CALCULATE for one SO line. The
+    // context source is 'S' (sales order) so tax rules keyed on doc type still
+    // resolve. Ref/SO links are 0 for a direct-entry SO.
+    private async Task<decimal> CalcSoLineTaxAsync(OtSoHead h, long sohSysId, string itemCode,
+        decimal qtyBu, decimal fcValWithoutDisc, decimal fcDiscVal, decimal fcVal, string uid, CancellationToken ct)
+    {
+        const string sql = @"SELECT NVL(TIDS_TAX_CALCULATE(
+            :CustCode, NULL, :SohSysId, 'S', 'INSERT', 'SO', :TxnCode, :ItemCode,
+            :QtyBu, :ValWithoutDisc, :DiscVal, :FcVal, 0, 0, :CrUid, :RefFrom,
+            :RefSysId, :SoiSysId, :CompCode, :Dt, :CurrCode, :ExgeRate), 0) FROM DUAL";
+        var val = await _sql.ExecuteScalarAsync<decimal?>(sql, new
+        {
+            CustCode = h.SohCustCode ?? "",
+            SohSysId = sohSysId,
+            TxnCode = h.SohTxnCode ?? "SO",
+            ItemCode = itemCode,
+            QtyBu = qtyBu,
+            ValWithoutDisc = fcValWithoutDisc,
+            DiscVal = fcDiscVal,
+            FcVal = fcVal,
+            CrUid = uid,
+            RefFrom = string.IsNullOrWhiteSpace(h.SohRefFrom) ? "D" : h.SohRefFrom!,
+            RefSysId = 0,
+            SoiSysId = 0,
+            CompCode = h.SohCompCode ?? "",
+            Dt = h.SohDt,
+            CurrCode = h.SohCurrCode ?? "",
+            ExgeRate = h.SohExgeRate,
+        }, ct);
+        return val ?? 0m;
     }
 
     private static string? Validate(SalesOrderDto d)
@@ -203,12 +347,17 @@ public class SalesOrderController : ControllerBase
         if (string.IsNullOrWhiteSpace(d.DivnCode)) return "Division is required.";
         if (string.IsNullOrWhiteSpace(d.SmCode)) return "Salesman is required.";
         if (string.IsNullOrWhiteSpace(d.TermCode)) return "Terms are required.";
-        if (d.Items is null || d.Items.Count == 0) return "Add at least one item.";
-        foreach (var it in d.Items)
+        // Items are optional here — the invoice-style flow lets the header be
+        // saved first and items added in a second step. Rows that ARE supplied
+        // still have to be complete.
+        if (d.Items is not null)
         {
-            if (string.IsNullOrWhiteSpace(it.ItemCode)) return "Every line needs an item.";
-            if (string.IsNullOrWhiteSpace(it.UomCode)) return "Every line needs a UOM.";
-            if ((it.Qty ?? 0) <= 0) return "Every line needs a quantity.";
+            foreach (var it in d.Items)
+            {
+                if (string.IsNullOrWhiteSpace(it.ItemCode)) return "Every line needs an item.";
+                if (string.IsNullOrWhiteSpace(it.UomCode)) return "Every line needs a UOM.";
+                if ((it.Qty ?? 0) <= 0) return "Every line needs a quantity.";
+            }
         }
         return null;
     }
@@ -218,8 +367,59 @@ public class SalesOrderController : ControllerBase
         sysId = h.SohSysId, no = h.SohNo, date = h.SohDt, custCode = h.SohCustCode,
         locnCode = h.SohLocnCode, currCode = h.SohCurrCode, divnCode = h.SohDivnCode,
         smCode = h.SohSmCode, termCode = h.SohTermCode, lpoNo = h.SohLpoNo, lpoDt = h.SohLpoDt,
+        delDt = h.SohDelDt, exgeRate = h.SohExgeRate,
         lcNo = h.SohLcNo, remark = h.SohRemark, docTotal = h.SohDocTotal, aprStatus = h.SohAprStatus,
+        custName = h.SohCustName, custPhone = h.SohCustPhonNo == null ? null : h.SohCustPhonNo.ToString(),
+        custAdd1 = h.SohCustAdd1, custAdd2 = h.SohCustAdd2, custAdd3 = h.SohCustAdd3,
+        custCouCode = h.SohCustCouCode, custCitCode = h.SohCustCitCode, custAreCode = h.SohCustAreCode,
+        delAdd1 = h.SohDelAdd1, delAdd2 = h.SohDelAdd2, delAdd3 = h.SohDelAdd3,
     };
+
+    // ── Update header (edit uses the same form) ─────────────────────────
+    [HttpPut("{sysId:long}")]
+    public async Task<IActionResult> Update(long sysId, [FromBody] SalesOrderDto dto, CancellationToken ct)
+    {
+        var err = Validate(dto);
+        if (err != null) return BadRequest(err);
+
+        var head = await _db.OtSoHeads.FirstOrDefaultAsync(x => x.SohSysId == sysId, ct);
+        if (head is null) return NotFound();
+
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        var now = DateTime.Now;
+
+        head.SohDt = dto.Date ?? head.SohDt;
+        head.SohCustCode = dto.CustCode ?? head.SohCustCode;
+        head.SohLocnCode = dto.LocnCode ?? head.SohLocnCode;
+        head.SohCurrCode = dto.CurrCode ?? head.SohCurrCode;
+        head.SohDivnCode = dto.DivnCode ?? head.SohDivnCode;
+        head.SohSmCode = dto.SmCode ?? head.SohSmCode;
+        head.SohTermCode = dto.TermCode ?? head.SohTermCode;
+        head.SohExgeRate = dto.ExgeRate ?? head.SohExgeRate;
+        head.SohDelDt = dto.DelDt ?? head.SohDelDt;
+        head.SohLpoNo = dto.LpoNo;
+        head.SohLpoDt = dto.LpoDt;
+        head.SohLcNo = dto.LcNo;
+        head.SohRemark = dto.Remark;
+        head.SohCustName = dto.CustName;
+        head.SohCustPhonNo = long.TryParse(dto.CustPhone, out var p) ? p : (long?)null;
+        head.SohCustAdd1 = dto.CustAdd1;
+        head.SohCustAdd2 = dto.CustAdd2;
+        head.SohCustAdd3 = dto.CustAdd3;
+        head.SohCustCouCode = dto.CustCouCode;
+        head.SohCustCitCode = dto.CustCitCode;
+        head.SohCustAreCode = dto.CustAreCode;
+        head.SohDelAdd1 = dto.DelAdd1;
+        head.SohDelAdd2 = dto.DelAdd2;
+        head.SohDelAdd3 = dto.DelAdd3;
+        head.SohUpdDt = now;
+        head.SohUpdUid = uid;
+
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) { return BadRequest(ex.GetBaseException().Message); }
+
+        return Ok(new { sysId = head.SohSysId, no = head.SohNo });
+    }
 }
 
 public class SalesOrderDto
@@ -266,4 +466,13 @@ public class SalesOrderItemDto
     public decimal? Rate { get; set; }
     public bool? Foc { get; set; }
     public string? Desc { get; set; }
+}
+
+/// <summary>Body of POST /api/salesorders/{id}/tax-calc — one grid line.</summary>
+public class SoTaxCalcDto
+{
+    public string? ItemCode { get; set; }
+    public decimal? Qty { get; set; }
+    public decimal? Rate { get; set; }
+    public decimal? DiscPerc { get; set; }
 }
