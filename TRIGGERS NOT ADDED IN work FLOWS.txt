@@ -1,0 +1,5 @@
+TRIGGERS NOT ADDED IN work FLOWS
+
+Table name ----OT_INVOICE_ITEM table 
+
+1.OT_WP_TAX_INV

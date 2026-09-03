@@ -29,3 +29,6 @@ appsettings.Local.json
 
 # Oracle dev MCP server deps
 tools/oracle-mcp/node_modules/
+
+# Local Claude Code settings — contains bash-allowlist entries with credential-shaped strings; never commit
+.claude/settings.local.json
