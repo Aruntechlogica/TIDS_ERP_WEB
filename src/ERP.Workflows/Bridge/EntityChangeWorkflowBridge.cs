@@ -31,27 +31,30 @@ public sealed class EntityChangeWorkflowBridge : INotificationHandler<EntityChan
 
     public async Task Handle(EntityChangedNotification notification, CancellationToken cancellationToken)
     {
-        // Table → workflow map. Extend as more Oracle triggers are ported.
-        // OT_INVOICE_HEAD is routed by (table + operation) — inserts and deletes have
-        // no equivalent trigger in this map yet; only the AFTER UPDATE of the print
-        // status matters. Firing the workflow for every modification is fine — the
-        // activity re-checks the WHEN clause and no-ops when it does not match.
-        var workflow = notification.Table.ToUpperInvariant() switch
-        {
-            "OM_CUSTOMER" => typeof(CustomerTriggerWorkflow),
-            "OT_INVOICE_HEAD" when notification.Operation == EntityChangeOperation.Modified
-                => typeof(StockConfirmOnPrintWorkflow),
-            _ => null,
-        };
-        if (workflow is null) return;
+        // Table → ordered list of workflows. A single row change can trigger several
+        // Oracle triggers (e.g. an OM_ITEM insert fires both TRG_INS_TAX_ITEM and
+        // TRG_AUTO_VAT_UPDATION); replay them in order here. Firing a workflow for
+        // every modification is fine — its activity re-checks the WHEN clause and
+        // no-ops when it does not match.
+        var workflows = WorkflowsFor(notification);
+        if (workflows.Count == 0) return;
 
         _context.Current = notification;
         try
         {
-            if (workflow == typeof(CustomerTriggerWorkflow))
-                await _runner.RunAsync<CustomerTriggerWorkflow>(cancellationToken: cancellationToken);
-            else if (workflow == typeof(StockConfirmOnPrintWorkflow))
-                await _runner.RunAsync<StockConfirmOnPrintWorkflow>(cancellationToken: cancellationToken);
+            foreach (var wf in workflows)
+            {
+                if (wf == typeof(CustomerTriggerWorkflow))
+                    await _runner.RunAsync<CustomerTriggerWorkflow>(cancellationToken: cancellationToken);
+                else if (wf == typeof(StockConfirmOnPrintWorkflow))
+                    await _runner.RunAsync<StockConfirmOnPrintWorkflow>(cancellationToken: cancellationToken);
+                else if (wf == typeof(ItemTaxSeedWorkflow))
+                    await _runner.RunAsync<ItemTaxSeedWorkflow>(cancellationToken: cancellationToken);
+                else if (wf == typeof(ItemVatUpdateWorkflow))
+                    await _runner.RunAsync<ItemVatUpdateWorkflow>(cancellationToken: cancellationToken);
+                else if (wf == typeof(ItemBarcodeSeedWorkflow))
+                    await _runner.RunAsync<ItemBarcodeSeedWorkflow>(cancellationToken: cancellationToken);
+            }
         }
         catch (System.Exception ex)
         {
@@ -62,5 +65,30 @@ public sealed class EntityChangeWorkflowBridge : INotificationHandler<EntityChan
         {
             _context.Current = null;
         }
+    }
+
+    private static List<Type> WorkflowsFor(EntityChangedNotification n)
+    {
+        var list = new List<Type>();
+        switch (n.Table.ToUpperInvariant())
+        {
+            case "OM_CUSTOMER":
+                list.Add(typeof(CustomerTriggerWorkflow));
+                break;
+            case "OT_INVOICE_HEAD" when n.Operation == EntityChangeOperation.Modified:
+                list.Add(typeof(StockConfirmOnPrintWorkflow));
+                break;
+            // OM_ITEM insert fires three triggers on the DB; replay in a valid order.
+            // TRG_INS_TAX_ITEM (seed) must come before TRG_AUTO_VAT_UPDATION because
+            // the VAT update reads V_ACTIVE_TAX which is populated by the seed rows.
+            // TRG_AUTO_ITEM_BARCODE is independent (writes to a different table) —
+            // place it last for a deterministic run order.
+            case "OM_ITEM" when n.Operation == EntityChangeOperation.Added:
+                list.Add(typeof(ItemTaxSeedWorkflow));
+                list.Add(typeof(ItemVatUpdateWorkflow));
+                list.Add(typeof(ItemBarcodeSeedWorkflow));
+                break;
+        }
+        return list;
     }
 }

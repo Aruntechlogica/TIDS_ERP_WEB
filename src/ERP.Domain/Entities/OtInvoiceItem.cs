@@ -29,6 +29,9 @@ public class OtInvoiceItem
     public decimal? InviFcValIncTax { get; set; }          // INVI_FC_VAL_INC_TAX
     public int? InviSlNo { get; set; }                     // INVI_SL_NO
     public string? InviRemarks { get; set; }               // INVI_REMARKS
+    // Traceability back to the source OT_SO_ITEM row when this line was pulled
+    // from a Sales Order via the Item Pull modal. NULL for direct-entry lines.
+    public long? InviSoiSysId { get; set; }                // INVI_SOI_SYS_ID
 
     // Denormalized from the header, stamped by OT_INV_ITEM_UPD_LOCDT_TRG01 on
     // legacy Oracle. The app now stamps them itself in BuildLinesAsync so

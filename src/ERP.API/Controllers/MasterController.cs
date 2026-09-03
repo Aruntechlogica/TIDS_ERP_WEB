@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ERP.API.Masters;
 using ERP.Application.Common.Interfaces;
+using ERP.Domain.Entities;
 using ERP.Persistence;
 
 namespace ERP.API.Controllers;
@@ -115,7 +116,20 @@ public class MasterController : ControllerBase
         if (!MasterRegistry.TryGet(key, out var def)) return NotFound($"Unknown master '{key}'.");
 
         var entity = await FindAsync(def, id);
-        return entity is null ? NotFound() : Ok(ToDict(def, entity));
+        if (entity is null) return NotFound();
+        var dict = ToDict(def, entity);
+        // Customer form carries a required Payment Type — stored alongside in
+        // OM_CUST_PAYMENT_TERM, not on OM_CUSTOMER itself. Surface the current
+        // value so the form re-populates on edit.
+        if (string.Equals(key, "customer", StringComparison.OrdinalIgnoreCase))
+        {
+            var cpt = await _db.OmCustPaymentTerms
+                .Where(x => x.CptCustCode == id)
+                .OrderByDescending(x => x.CptSysId)
+                .FirstOrDefaultAsync();
+            dict["custPayType"] = cpt?.CptTermCode;
+        }
+        return Ok(dict);
     }
 
     // ── Create ──────────────────────────────────────────────────────────
@@ -123,6 +137,17 @@ public class MasterController : ControllerBase
     public async Task<IActionResult> Create(string key, [FromBody] Dictionary<string, JsonElement> body)
     {
         if (!MasterRegistry.TryGet(key, out var def)) return NotFound($"Unknown master '{key}'.");
+
+        // TRG_ITEM_CODE_SPACE_CHECK — OM_ITEM.ITEM_CODE must not contain ANY
+        // whitespace (leading, trailing, or internal). Checked on the raw incoming
+        // value, before Trim() would silently strip edges, so users are told to
+        // fix it rather than silently getting a different code.
+        if (string.Equals(key, "item", StringComparison.OrdinalIgnoreCase))
+        {
+            var rawCode = ReadValue(body, "ItemCode") as string;
+            if (!string.IsNullOrEmpty(rawCode) && Regex.IsMatch(rawCode, @"\s"))
+                return BadRequest("Space is not allowed for item code");
+        }
 
         // Every part of the key must be supplied on create — except a generated key,
         // which the server assigns (MAX+1) below.
@@ -157,7 +182,17 @@ public class MasterController : ControllerBase
         _db.Add(entity);
         var addErr = await SaveAsync(def);
         if (addErr != null) return BadRequest(addErr);
-        return Ok(ToDict(def, entity));
+
+        if (string.Equals(key, "customer", StringComparison.OrdinalIgnoreCase))
+        {
+            var sideErr = await UpsertCustomerPayTypeAsync(entity, body, isNew: true);
+            if (sideErr != null) return BadRequest(sideErr);
+        }
+
+        var outDict = ToDict(def, entity);
+        if (string.Equals(key, "customer", StringComparison.OrdinalIgnoreCase))
+            outDict["custPayType"] = ReadValue(body, "CustPayType") as string;
+        return Ok(outDict);
     }
 
     // ── Update ──────────────────────────────────────────────────────────
@@ -175,7 +210,64 @@ public class MasterController : ControllerBase
 
         var updErr = await SaveAsync(def);
         if (updErr != null) return BadRequest(updErr);
-        return Ok(ToDict(def, entity));
+
+        if (string.Equals(key, "customer", StringComparison.OrdinalIgnoreCase))
+        {
+            var sideErr = await UpsertCustomerPayTypeAsync(entity, body, isNew: false);
+            if (sideErr != null) return BadRequest(sideErr);
+        }
+
+        var outDict = ToDict(def, entity);
+        if (string.Equals(key, "customer", StringComparison.OrdinalIgnoreCase))
+            outDict["custPayType"] = ReadValue(body, "CustPayType") as string;
+        return Ok(outDict);
+    }
+
+    /// <summary>
+    /// Writes the "Payment Type" chosen on the customer form into OM_CUST_PAYMENT_TERM.
+    /// Legacy table needs one row per customer — this upserts the latest row for the
+    /// customer, or inserts a new one if none exists.
+    /// </summary>
+    private async Task<SaveError?> UpsertCustomerPayTypeAsync(object entity, Dictionary<string, JsonElement> body, bool isNew)
+    {
+        var payType = (ReadValue(body, "CustPayType") as string)?.Trim();
+        if (string.IsNullOrWhiteSpace(payType))
+            return null;
+
+        var custCode = (entity.GetType().GetProperty(nameof(OmCustomer.CustCode))!.GetValue(entity) as string)?.Trim() ?? string.Empty;
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId;
+        var now = DateTime.Now;
+
+        var existing = await _db.OmCustPaymentTerms
+            .Where(x => x.CptCustCode == custCode)
+            .OrderByDescending(x => x.CptSysId)
+            .FirstOrDefaultAsync();
+
+        if (existing is null)
+        {
+            var nextId = (await _db.OmCustPaymentTerms.MaxAsync(x => (long?)x.CptSysId) ?? 0) + 1;
+            _db.OmCustPaymentTerms.Add(new OmCustPaymentTerm
+            {
+                CptSysId = nextId,
+                CptCustCode = custCode,
+                CptTermCode = payType,
+                CptFrzFlag = "N",
+                CptCrUid = uid,
+                CptCrDt = now,
+            });
+        }
+        else
+        {
+            existing.CptTermCode = payType;
+            existing.CptUpdUid = uid;
+            existing.CptUpdDt = now;
+        }
+
+        try { await _db.SaveChangesAsync(); return null; }
+        catch (DbUpdateException ex)
+        {
+            return new SaveError { Field = "custPayType", Message = ex.GetBaseException().Message };
+        }
     }
 
     // ── Delete ──────────────────────────────────────────────────────────

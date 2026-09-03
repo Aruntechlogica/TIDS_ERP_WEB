@@ -198,14 +198,27 @@ public class SalesOrderController : ControllerBase
 
         try
         {
-            // Allocate the document number via O_GEN_DOC_NO (same helper the
-            // invoice save uses). Without it every save wrote SOH_NO = 0 and
-            // the second one collided on OT_SO_HEAD_UK (COMP + TXN + NO).
-            // Post-save Reload picks up whatever the DB actually stored, so if
-            // a native trigger overwrites the allocation the response is still
-            // correct.
+            // Allocate the document number. Prefer the legacy Oracle procedure
+            // O_GEN_DOC_NO (same helper the invoice save uses) so numbers come
+            // from OM_TXN_DOC_RANGE. When that table has no row for this
+            // (comp, txn) — legacy SO codes typically don't yet — the procedure
+            // raises ORA-20486; fall back to MAX(SOH_NO)+1 scoped to (comp,
+            // txn) so the save still succeeds without colliding on OT_SO_HEAD_UK.
             await using var trx = await _db.Database.BeginTransactionAsync(ct);
-            head.SohNo = await _sql.GenDocNoAsync(head.SohCompCode, head.SohTxnCode, ct);
+            try
+            {
+                head.SohNo = await _sql.GenDocNoAsync(head.SohCompCode, head.SohTxnCode, ct);
+            }
+            catch (Exception ex) when (ex.GetBaseException().Message.Contains("ORA-20486"))
+            {
+                // Matches by message text (ORA-20486 = "Document number is
+                // not available") so we don't have to reach for the Oracle
+                // driver's exception type in the API project.
+                var maxNo = await _db.OtSoHeads
+                    .Where(x => x.SohCompCode == head.SohCompCode && x.SohTxnCode == head.SohTxnCode)
+                    .MaxAsync(x => (long?)x.SohNo, ct) ?? 0;
+                head.SohNo = maxNo + 1;
+            }
             await _db.SaveChangesAsync(ct);
             await _db.Entry(head).ReloadAsync(ct);
             await trx.CommitAsync(ct);
@@ -307,14 +320,16 @@ public class SalesOrderController : ControllerBase
         return Ok(new { taxVal = tax, net = lineVal });
     }
 
-    // Call the legacy Oracle function TIDS_TAX_CALCULATE for one SO line. The
-    // context source is 'S' (sales order) so tax rules keyed on doc type still
-    // resolve. Ref/SO links are 0 for a direct-entry SO.
+    // Call the legacy Oracle function TIDS_TAX_CALCULATE for one SO line. Uses
+    // the SAME context signature as the invoice screen ('I' / 'INV') because
+    // the tax rules on this database are keyed on the invoice document type;
+    // calling with ('S' / 'SO') resolved to a zero-tax fallback and the grid
+    // showed no tax value. Ref/SO links stay 0 for a direct-entry SO.
     private async Task<decimal> CalcSoLineTaxAsync(OtSoHead h, long sohSysId, string itemCode,
         decimal qtyBu, decimal fcValWithoutDisc, decimal fcDiscVal, decimal fcVal, string uid, CancellationToken ct)
     {
         const string sql = @"SELECT NVL(TIDS_TAX_CALCULATE(
-            :CustCode, NULL, :SohSysId, 'S', 'INSERT', 'SO', :TxnCode, :ItemCode,
+            :CustCode, NULL, :SohSysId, 'I', 'INSERT', 'INV', :TxnCode, :ItemCode,
             :QtyBu, :ValWithoutDisc, :DiscVal, :FcVal, 0, 0, :CrUid, :RefFrom,
             :RefSysId, :SoiSysId, :CompCode, :Dt, :CurrCode, :ExgeRate), 0) FROM DUAL";
         var val = await _sql.ExecuteScalarAsync<decimal?>(sql, new
@@ -388,13 +403,24 @@ public class SalesOrderController : ControllerBase
         var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
         var now = DateTime.Now;
 
+        // Header identity fields are immutable after the SO is saved — same
+        // rule as the invoice header. Dependent data (items, stock context,
+        // customer/term/currency-linked configuration) is keyed on these
+        // values. Return a clean 400 rather than silently ignoring a change.
+        static string? Locked(string label, string? incoming, string current)
+            => (!string.IsNullOrWhiteSpace(incoming)
+                && !string.Equals(incoming, current, StringComparison.OrdinalIgnoreCase))
+                ? $"{label} cannot be changed after the sales order header is saved."
+                : null;
+        var lockErr = Locked("Division", dto.DivnCode, head.SohDivnCode ?? "")
+                   ?? Locked("Customer", dto.CustCode, head.SohCustCode ?? "")
+                   ?? Locked("Location", dto.LocnCode, head.SohLocnCode ?? "")
+                   ?? Locked("Term", dto.TermCode, head.SohTermCode ?? "")
+                   ?? Locked("Currency", dto.CurrCode, head.SohCurrCode ?? "")
+                   ?? Locked("Salesman", dto.SmCode, head.SohSmCode ?? "");
+        if (lockErr != null) return BadRequest(lockErr);
+
         head.SohDt = dto.Date ?? head.SohDt;
-        head.SohCustCode = dto.CustCode ?? head.SohCustCode;
-        head.SohLocnCode = dto.LocnCode ?? head.SohLocnCode;
-        head.SohCurrCode = dto.CurrCode ?? head.SohCurrCode;
-        head.SohDivnCode = dto.DivnCode ?? head.SohDivnCode;
-        head.SohSmCode = dto.SmCode ?? head.SohSmCode;
-        head.SohTermCode = dto.TermCode ?? head.SohTermCode;
         head.SohExgeRate = dto.ExgeRate ?? head.SohExgeRate;
         head.SohDelDt = dto.DelDt ?? head.SohDelDt;
         head.SohLpoNo = dto.LpoNo;

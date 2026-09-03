@@ -7,6 +7,7 @@ import {
   listMaster, listMasterPage, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
 } from '../lib/master';
 import type { MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
+import { getActiveCompCode } from '../lib/companies';
 import SearchableSelect from './SearchableSelect';
 
 const ACCENT = '#2a54c0';
@@ -27,11 +28,15 @@ function groupFields(fields: MasterFieldConfig[]): { name?: string; fields: Mast
   return groups;
 }
 
-/** Seed an empty form: '' for text, false for toggles, first option for selects. */
+/** Seed an empty form: '' for text, false for toggles, first option for selects.
+ *  A field named `compCode` also seeds from the app-wide active company so
+ *  company-scoped masters open pre-filled with the user's current selection. */
 function emptyForm(cfg: MasterConfig): MasterRow {
+  const activeComp = getActiveCompCode();
   const f: MasterRow = {};
   for (const field of cfg.fields) {
     if (field.defaultValue !== undefined) { f[field.name] = field.defaultValue; continue; }
+    if (field.name === 'compCode' && activeComp) { f[field.name] = activeComp; continue; }
     f[field.name] = field.type === 'toggle' ? false
       : field.type === 'date' ? ''
       : field.type === 'number' ? 0
@@ -84,6 +89,29 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
 
   useEffect(() => { setSearch(''); setConfirmDel(null); }, [config.key]);
 
+  // Company-scoped masters (any field named 'compCode') are filtered to the
+  // app's active company — the same value the New form pre-fills. Keeps the
+  // list consistent with what a fresh record would be scoped to.
+  const scopedByCompany = useMemo(
+    () => config.fields.some(f => f.name === 'compCode'),
+    [config.fields],
+  );
+  const [activeComp, setActiveComp] = useState<string | null>(() => getActiveCompCode());
+  useEffect(() => {
+    // CompanySwitcher broadcasts on every switch; storage event covers other tabs.
+    const sync = () => setActiveComp(getActiveCompCode());
+    window.addEventListener('erp-company-changed', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('erp-company-changed', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  const visibleRows = useMemo(() => {
+    if (!scopedByCompany || !activeComp) return rows;
+    return rows.filter(r => String(r.compCode ?? '') === activeComp);
+  }, [rows, scopedByCompany, activeComp]);
+
   // Load on mount / master change (immediate), and on typing (debounced).
   useEffect(() => {
     const t = setTimeout(() => loadFirst(search), search ? 300 : 0);
@@ -121,7 +149,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
           It always fills the page height, so short and long lists frame the same. */}
       <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
-          <h3 className="text-sm font-semibold text-slate-700 shrink-0">{config.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{total ?? `${rows.length}${hasMore ? '+' : ''}`}</span></h3>
+          <h3 className="text-sm font-semibold text-slate-700 shrink-0">{config.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{scopedByCompany && activeComp ? `${visibleRows.length}${hasMore ? '+' : ''}` : (total ?? `${rows.length}${hasMore ? '+' : ''}`)}</span></h3>
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -147,7 +175,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
         <div className="flex-1 overflow-auto" onScroll={onScroll}>
           {loading ? (
             <div className="h-full flex items-center justify-center text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
-          ) : rows.length === 0 ? (
+          ) : visibleRows.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
               <Database size={28} className="text-slate-300" />
               <p className="text-sm text-slate-400">{search ? 'No matches.' : `No ${config.title.toLowerCase()} records yet.`}</p>
@@ -163,7 +191,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {rows.map(r => {
+                {visibleRows.map(r => {
                   const id = rowId(r, config.keyFields);
                   return (
                     <tr key={id} className="hover:bg-slate-50/60 transition-colors">
@@ -196,8 +224,8 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
           {loadingMore && (
             <div className="flex items-center justify-center py-3 text-slate-400"><Loader2 size={16} className="animate-spin" /></div>
           )}
-          {!loading && !loadingMore && rows.length > 0 && !hasMore && (
-            <div className="py-3 text-center text-xs text-slate-300">All {total ?? rows.length} shown</div>
+          {!loading && !loadingMore && visibleRows.length > 0 && !hasMore && (
+            <div className="py-3 text-center text-xs text-slate-300">All {scopedByCompany && activeComp ? visibleRows.length : (total ?? rows.length)} shown</div>
           )}
         </div>
       </div>
@@ -403,7 +431,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         ? rows.filter(r => conds.every(c => asStr(r[c.on]) === asStr(form[c.field])))
         : [];
     }
-    return rows.map(r => ({ value: asStr(r[src.value]), label: asStr(r[src.label]) || asStr(r[src.value]) }));
+    return rows.map(r => {
+      const code = asStr(r[src.value]);
+      const name = asStr(r[src.label]);
+      return { value: code, label: name ? `${code} - ${name}` : code };
+    });
   };
 
   // A master can supply its own side panel via `renderExtra` (see registry.ts).
@@ -427,7 +459,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           <FieldInput
             f={f}
             value={form[f.name]}
-            disabled={isEdit && config.keyFields.includes(f.name)}
+            disabled={f.disabled === true || (isEdit && config.keyFields.includes(f.name))}
             invalid={!!fieldErr[f.name]}
             onChange={v => set(f.name, v)}
             labelCls={label}
@@ -543,7 +575,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           <div className="flex-1 flex items-center justify-center text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
         ) : showExtra && Extra ? (
           // Form on the left, the master's own panel on the right — both inside this card.
-          <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1fr_360px] xl:grid-rows-1">
+          <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1fr_280px] xl:grid-rows-1">
             {formBody}
             <div className="min-h-0 overflow-auto border-t xl:border-t-0 xl:border-l border-slate-100 bg-slate-50/30 p-5">
               {/* Suspense covers the lazy import; a master's panel failing to load

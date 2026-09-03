@@ -45,6 +45,20 @@ public class CompaniesController : ControllerBase
         return Ok(new { compCode, year = yr?.ToString() });
     }
 
+    // ── One OM_COMP_PARAMETER value for the given company + PARA_CODE ────
+    // Small helper the UI uses to read house-keeping flags (e.g. CPMTH — the
+    // current accounting month as 'YYYYMM'). Returns null when the row is
+    // missing rather than 404 so the caller can decide the fallback.
+    [HttpGet("{compCode}/parameter/{code}")]
+    public async Task<IActionResult> Parameter(string compCode, string code)
+    {
+        var val = await _context.OmCompParameters
+            .Where(p => p.ParaCompCode == compCode && p.ParaCode == code)
+            .Select(p => p.ParaValue)
+            .FirstOrDefaultAsync();
+        return Ok(new { compCode, code, value = val });
+    }
+
     private static bool IsY(string? flag) =>
         string.Equals(flag?.Trim(), "Y", StringComparison.OrdinalIgnoreCase);
 

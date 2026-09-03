@@ -78,6 +78,9 @@ public static class WorkflowsModule
             elsa.AddWorkflow<HelloTriggerWorkflow>();
             elsa.AddWorkflow<CustomerTriggerWorkflow>();
             elsa.AddWorkflow<StockConfirmOnPrintWorkflow>();
+            elsa.AddWorkflow<ItemTaxSeedWorkflow>();
+            elsa.AddWorkflow<ItemVatUpdateWorkflow>();
+            elsa.AddWorkflow<ItemBarcodeSeedWorkflow>();
         });
 
         // Entity-change → workflow bridge (the app-side "trigger"). The handler

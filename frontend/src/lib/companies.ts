@@ -42,6 +42,9 @@ export async function selectCompany(compCode: string): Promise<string> {
   // Replace the token wherever it currently lives (remember-me vs session).
   if (localStorage.getItem('erp_token')) localStorage.setItem('erp_token', token);
   else sessionStorage.setItem('erp_token', token);
+  // Broadcast so any mounted screen (e.g. the master list) can re-scope its
+  // data to the new company without waiting for a full app reload.
+  window.dispatchEvent(new CustomEvent('erp-company-changed', { detail: { compCode } }));
   return token;
 }
 
@@ -114,3 +117,12 @@ export function companyColor(c: Company): string {
 export const fetchAccountingYear = (compCode: string) =>
   api<{ compCode: string; year: string | null }>(
     `/api/companies/${encodeURIComponent(compCode)}/accounting-year`);
+
+/**
+ * One OM_COMP_PARAMETER row for the given company. `value` is null when the
+ * PARA_CODE isn't defined for the company — callers pick a sensible fallback
+ * rather than error out.
+ */
+export const fetchCompParameter = (compCode: string, code: string) =>
+  api<{ compCode: string; code: string; value: string | null }>(
+    `/api/companies/${encodeURIComponent(compCode)}/parameter/${encodeURIComponent(code)}`);

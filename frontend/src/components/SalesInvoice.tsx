@@ -19,9 +19,9 @@ import {
 } from 'lucide-react';
 import {
   fetchInvoices, fetchInvoice, createInvoice, updateInvoice, saveInvoiceItems, fetchSubCurrency, fetchCustomerDivisions, fetchCustomerCompanyDivisions, fetchCreditLimit, fetchDivisionsForTxn, fetchEligibleCustomers, addCustomerCompanyDivision,
-  fetchLocations, fetchRefFrom, fetchRefCodes, calcInvoiceTax, openInvoicePdf, confirmInvoice, fetchLineTax,
+  fetchLocations, fetchRefFrom, fetchRefCodes, fetchRefNos, fetchRefNoDetail, calcInvoiceTax, openInvoicePdf, confirmInvoice, fetchLineTax,
   fetchLcAmount, fetchExchangeRate, updateCustCompDivnSalesman,
-  type InvListRow, type InvItem, type InvHeader, type LineTaxRow,
+  type InvListRow, type InvItem, type InvHeader, type LineTaxRow, type RefSoItem,
 } from '../lib/invoices';
 import { listMaster, createMaster, type MasterRow } from '../lib/master';
 import { getActiveCompCode, fetchCompParameter } from '../lib/companies';
@@ -468,6 +468,10 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   const [tab, setTab] = useState<Tab>('Invoice Info');
   const [savedId, setSavedId] = useState<number | null>(editId);
   const [showItems, setShowItems] = useState(false);
+  // Item Pull modal: only enabled once a Ref No is picked (we know the source
+  // SO sysId from refNoIndex). Independent of the main Items modal — pulling
+  // just replaces the invoice's item grid; the user still opens Items to save.
+  const [showItemPull, setShowItemPull] = useState(false);
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});   // per-field "… is required"
   const [record, setRecord] = useState<{ no?: number; aprStatus?: string; status?: number; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
   const [saving, setSaving] = useState(false);
@@ -475,6 +479,10 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   const [ok, setOk] = useState('');
   const [refFromOpts, setRefFromOpts] = useState<Opt[]>([]);
   const [refCodeOpts, setRefCodeOpts] = useState<Opt[]>([]);
+  // Ref No dropdown: pending Sales Orders for the selected Ref Code. Keyed by
+  // the SO sysId so a pick can fetch the full SO for auto-populate.
+  const [refNoOpts, setRefNoOpts] = useState<Opt[]>([]);
+  const [refNoIndex, setRefNoIndex] = useState<Record<string, number>>({}); // "SO_NO" → sysId
   // Division codes attached to the selected customer (OM_CUST_COMP_DIVN). Null
   // until a customer is picked; empty array = customer has no attached divisions.
   const [custDivnCodes, setCustDivnCodes] = useState<string[] | null>(null);
@@ -565,10 +573,11 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     reloadCustTerms(h.custCode)
       .then(codes => {
         if (!live) return;
-        if (h.termCode && codes.length > 0 && !codes.includes(h.termCode)) set({ termCode: '' });
-        // Auto-pick when only one is configured — saves a click on the
-        // common single-term customer.
-        else if (!h.termCode && codes.length === 1) set({ termCode: codes[0] });
+        // Single-code pool always wins (avoids the split-tick issue where
+        // clearing a stale value in one effect run left the auto-pick branch
+        // to never fire because deps hadn't changed).
+        if (codes.length === 1) set({ termCode: codes[0] });
+        else if (h.termCode && codes.length > 0 && !codes.includes(h.termCode)) set({ termCode: '' });
       })
       .catch(() => { if (live) setCustTermCodes([]); });
     return () => { live = false; };
@@ -601,8 +610,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     reloadCustCurrs(h.custCode)
       .then(codes => {
         if (!live) return;
-        if (h.currCode && codes.length > 0 && !codes.includes(h.currCode)) set({ currCode: '' });
-        else if (!h.currCode && codes.length === 1) set({ currCode: codes[0] });
+        // Same single-code-wins rule as Term / Salesman.
+        if (codes.length === 1) set({ currCode: codes[0] });
+        else if (h.currCode && codes.length > 0 && !codes.includes(h.currCode)) set({ currCode: '' });
       })
       .catch(() => { if (live) setCustCurrCodes([]); });
     return () => { live = false; };
@@ -878,6 +888,88 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     return () => { live = false; };
   }, [code, h.refFrom]);
 
+  // "Ref No" options: pending Sales Orders for the selected Ref Code. Loaded on
+  // demand and cleared when Ref Code is empty. The value shown is the SO doc
+  // number; the map remembers the sysId so we can fetch the full SO on pick.
+  // On an edit of a saved invoice, the fetched list only contains SOs that
+  // still have un-invoiced qty — so a fully-consumed reference (INVH_REF_NO)
+  // would render as an empty select. To keep the saved value visible, we
+  // prepend a synthetic option for it if the pending list doesn't include it.
+  useEffect(() => {
+    if (!h.refTxnCode) { setRefNoOpts([]); setRefNoIndex({}); return; }
+    let live = true;
+    fetchRefNos(h.refTxnCode)
+      .then(rows => {
+        if (!live) return;
+        const idx: Record<string, number> = {};
+        const opts: Opt[] = rows.map(r => {
+          const key = asStr(r.no);
+          idx[key] = r.sysId;
+          return { value: key, label: `${r.no}` };
+        });
+        // Preserve the saved Ref No — if the referenced SO is no longer pending
+        // (fully invoiced), it won't be in `rows`; keep it visible so the edit
+        // screen doesn't render an empty select.
+        const savedKey = asStr(h.refNo);
+        if (savedKey && !opts.some(o => o.value === savedKey)) {
+          opts.unshift({ value: savedKey, label: savedKey });
+        }
+        setRefNoOpts(opts);
+        setRefNoIndex(idx);
+      })
+      .catch(() => {
+        if (!live) return;
+        // Network / permission failure — still show the saved value so the
+        // user can see what the invoice is linked to.
+        const savedKey = asStr(h.refNo);
+        setRefNoOpts(savedKey ? [{ value: savedKey, label: savedKey }] : []);
+        setRefNoIndex({});
+      });
+    return () => { live = false; };
+  }, [h.refTxnCode, h.refNo]);
+
+  // Ref No pick → fetch the SO (header + items) and copy every SO field onto the
+  // invoice form. Only touches Ref-related fields plus the ones the SO carries;
+  // any invoice-only field (dept, delLocnCode, invoice-specific address) is left
+  // as the user has it. Item rows come from the SO with taxVal cleared — the
+  // invoice's own tax pipeline (calcInvoiceTax) fills those in.
+  const applyRefNo = async (noKey: string) => {
+    const sysId = refNoIndex[noKey];
+    if (sysId == null) { set({ refNo: noKey === '' ? null : num(noKey) }); return; }
+    try {
+      const { header: s, items: si } = await fetchRefNoDetail(sysId);
+      set({
+        refNo: Number(noKey) || null,
+        custCode: s.custCode || h.custCode,
+        custName: asStr(s.custName) || h.custName,
+        custPhone: asStr(s.custPhone),
+        custAdd1: asStr(s.custAdd1), custAdd2: asStr(s.custAdd2), custAdd3: asStr(s.custAdd3),
+        custCouCode: asStr(s.custCouCode), custCitCode: asStr(s.custCitCode), custAreCode: asStr(s.custAreCode),
+        delAdd1: asStr(s.delAdd1), delAdd2: asStr(s.delAdd2), delAdd3: asStr(s.delAdd3),
+        locnCode: s.locnCode || h.locnCode,
+        currCode: s.currCode || h.currCode,
+        divnCode: s.divnCode || h.divnCode,
+        smCode: s.smCode || h.smCode,
+        termCode: s.termCode || h.termCode,
+        exgeRate: num(s.exgeRate) || h.exgeRate,
+        lpoNo: asStr(s.lpoNo),
+        lpoDt: asStr(s.lpoDt).slice(0, 10) || h.lpoDt,
+        delDt: asStr(s.delDt).slice(0, 10) || h.delDt,
+        remark: asStr(s.remark),
+      });
+      // Items are NOT auto-pulled here — the user picks them explicitly with
+      // the "Item Pull" button, which opens ItemPullModal against this SO. The
+      // caller can still see how many lines the SO has via `si.length` if we
+      // need to badge the button; for now we just enable it by presence of
+      // refSoSysId (set below).
+      void si;
+    } catch (e) {
+      setErr((e as Error).message);
+      // Even on error, keep the picked number so the field reflects the choice.
+      set({ refNo: Number(noKey) || null });
+    }
+  };
+
   // Load an existing invoice (header + items) into the form. Reused by edit-open
   // and by Cancel (discard unsaved edits).
   const loadInvoice = async (id: number) => {
@@ -902,6 +994,9 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
       itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
       foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
       taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
+      // Preserve the SO source link so a subsequent re-save doesn't drop the
+      // reference on lines that were originally pulled from an SO.
+      soiSysId: (i as InvItem & { soiSysId?: number | null }).soiSysId ?? null,
     })));
   };
 
@@ -1146,7 +1241,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                     className={`relative flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
                       isActive ? 'text-white shadow-sm' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
                     }`}
-                    style={isActive ? { background: 'linear-gradient(135deg,#6a96f7,#7c3aed)' } : undefined}>
+                    style={isActive ? { background: 'linear-gradient(135deg,#6a96f7,#2a54c0)' } : undefined}>
                     {t}
                     {hasErr && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
                   </button>
@@ -1168,12 +1263,51 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                     const refIsDirect = rf === 'DIR' || rf === 'DIRECT' || rfLabel === 'DIRECT';
                     return <>
                       <div><label className={label}>Ref From</label><SearchableSelect value={asStr(h.refFrom)} onChange={v => {
-                        const vLabel = (rfOpts.find(o => o.value.toUpperCase() === v.toUpperCase())?.label ?? '').toUpperCase();
-                        const goingDirect = v.toUpperCase() === 'DIR' || v.toUpperCase() === 'DIRECT' || vLabel === 'DIRECT';
-                        set({ refFrom: v, ...(goingDirect ? { refTxnCode: '', refNo: null } : {}) });
-                      }} options={rfOpts} placeholder="Enter Reference From" autoPickSingle /></div>
-                      <div><label className={label}>Ref Code</label><SearchableSelect value={asStr(h.refTxnCode)} onChange={v => set({ refTxnCode: v })} options={refCodeOpts} placeholder="Select…" disabled={refIsDirect} /></div>
-                      <div><label className={label}>Ref No.</label><input type="number" className={field} value={asStr(h.refNo)} disabled={refIsDirect} onChange={e => set({ refNo: e.target.value === '' ? null : num(e.target.value) })} /></div>
+                        // Switching Ref From invalidates every field a previous
+                        // Ref No auto-populated (customer / term / currency /
+                        // salesman / addresses / LPO / delivery date / remark)
+                        // and the item grid. Clear them so a stale value from
+                        // the old reference can't be saved. Ref Code + Ref No
+                        // are always cleared too.
+                        if (v.toUpperCase() === asStr(h.refFrom).toUpperCase()) { set({ refFrom: v }); return; }
+                        set({
+                          refFrom: v, refTxnCode: '', refNo: null,
+                          custCode: '', custName: '', custPhone: '',
+                          custAdd1: '', custAdd2: '', custAdd3: '',
+                          custCouCode: '', custCitCode: '', custAreCode: '',
+                          delAdd1: '', delAdd2: '', delAdd3: '',
+                          locnCode: '', currCode: '', divnCode: '',
+                          smCode: '', termCode: '', exgeRate: 1,
+                          lpoNo: '', lpoDt: today(), delDt: today(),
+                          remark: '',
+                        });
+                        setItems([]);
+                      }} options={rfOpts} placeholder="Enter Reference From" autoPickSingle disabled={savedId != null} /></div>
+                      <div><label className={label}>Ref Code</label><SearchableSelect value={asStr(h.refTxnCode)} onChange={v => {
+                        // Same reset rule as Ref From: switching Ref Code
+                        // invalidates the previously-populated fields + items.
+                        if (v.toUpperCase() === asStr(h.refTxnCode).toUpperCase()) { set({ refTxnCode: v }); return; }
+                        set({
+                          refTxnCode: v, refNo: null,
+                          custCode: '', custName: '', custPhone: '',
+                          custAdd1: '', custAdd2: '', custAdd3: '',
+                          custCouCode: '', custCitCode: '', custAreCode: '',
+                          delAdd1: '', delAdd2: '', delAdd3: '',
+                          locnCode: '', currCode: '', divnCode: '',
+                          smCode: '', termCode: '', exgeRate: 1,
+                          lpoNo: '', lpoDt: today(), delDt: today(),
+                          remark: '',
+                        });
+                        setItems([]);
+                      }} options={refCodeOpts} placeholder="Select…" disabled={refIsDirect || savedId != null} /></div>
+                      <div><label className={label}>Ref No.</label>
+                        {refIsDirect
+                          ? <input type="number" className={field} value={asStr(h.refNo)} disabled onChange={() => {}} />
+                          : <SearchableSelect value={asStr(h.refNo)} onChange={v => applyRefNo(v)}
+                              options={refNoOpts} placeholder={h.refTxnCode ? 'Select a document…' : 'Pick Ref Code first'}
+                              disabled={!h.refTxnCode || savedId != null}
+                              emptyText={h.refTxnCode ? 'No pending documents' : 'No options'} />}
+                      </div>
                     </>;
                   })()}
                   <div data-field="divnCode"><label className={label}>Division *</label><SearchableSelect value={asStr(h.divnCode)} onChange={v => {
@@ -1182,25 +1316,37 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // salesman lists. Clear them so a stale selection can't be saved.
   if (v !== h.divnCode) set({ divnCode: v, custCode: '', termCode: '', currCode: '', smCode: '' });
   else set({ divnCode: v });
-}} options={divisionOpts} placeholder="Select…" />{errMsg('divnCode')}</div>
+}} options={divisionOpts} placeholder="Select…" disabled={savedId != null} />{errMsg('divnCode')}</div>
                   <div data-field="custCode">
                     <label className={label}>Customer *</label>
                     <SearchableSelect value={asStr(h.custCode)} onChange={onCustomer}
                       options={eligibleCustCodes == null ? (opts.customer ?? []) : (opts.customer ?? []).filter(o => eligibleCustCodes.includes(o.value))}
-                      placeholder={h.divnCode ? 'Select…' : 'Pick division first'} disabled={!h.divnCode}
+                      placeholder={h.divnCode ? 'Select…' : 'Pick division first'} disabled={!h.divnCode || savedId != null}
                       emptyText={h.divnCode ? 'No customers attached to this division yet' : 'No options'}
                       emptyAction={h.divnCode ? { label: 'Attach a customer to this division', onClick: openAttach } : undefined} />
                     {errMsg('custCode')}
                   </div>
-                  <div data-field="locnCode"><label className={label}>Location *</label><SearchableSelect value={asStr(h.locnCode)} onChange={v => set({ locnCode: v })} options={opts.location ?? []} placeholder="Select…" />{errMsg('locnCode')}</div>
+                  <div data-field="locnCode"><label className={label}>Location *</label><SearchableSelect
+                    value={asStr(h.locnCode)}
+                    onChange={v => set({ locnCode: v })}
+                    options={opts.location ?? []}
+                    placeholder="Select…"
+                    // Once the header is saved, item stock (and lookups keyed on
+                    // location) are all tied to this Location — changing it now
+                    // would leave items pointing to stock at a different store.
+                    disabled={savedId != null}
+                  />{errMsg('locnCode')}</div>
                   <div data-field="termCode"><label className={label}>Term *</label><SearchableSelect value={asStr(h.termCode)} onChange={v => set({ termCode: v })} options={(() => {
   const all = opts.term ?? [];
-  // Filter to the customer's configured terms (OM_CUST_PAYMENT_TERM). Fall
-  // back to the full catalog when the customer has none seeded — otherwise
-  // legacy customers would have an empty dropdown.
-  if (!h.custCode || custTermCodes == null || custTermCodes.length === 0) return all;
+  // Filter to the customer's configured terms (OM_CUST_PAYMENT_TERM).
+  // `null` = still loading → show all so the field isn't blank. Empty array
+  // = customer has no terms seeded → keep it empty so the "+ Attach a term"
+  // action inside the dropdown is the obvious next step (same behaviour
+  // regardless of which INV sub-menu / customer combination is open).
+  if (!h.custCode || custTermCodes == null) return all;
   return all.filter(o => custTermCodes.includes(o.value));
-})()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode}
+})()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode || savedId != null}
+  emptyText={h.custCode ? 'No terms attached to this customer yet' : 'No options'}
   emptyAction={h.custCode ? { label: 'Attach a term to this customer', onClick: openTermAttach } : undefined} />{errMsg('termCode')}</div>
                   <div data-field="currCode"><label className={label}>Currency *</label><SearchableSelect value={asStr(h.currCode)} onChange={v => {
   set({ currCode: v });
@@ -1211,12 +1357,13 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   fetchExchangeRate(v).then(r => set({ exgeRate: r.rate })).catch(() => { /* keep manual value */ });
 }} options={(() => {
   const all = opts.currency ?? [];
-  // Filter to the customer's attached currencies (FM_SUB_CURR / Customer →
-  // Currency panel). Fall back to the full catalog when the customer has
-  // none configured so legacy customers aren't blocked.
-  if (!h.custCode || custCurrCodes == null || custCurrCodes.length === 0) return all;
+  // Same rule as Term: `null` = still loading → show all. Empty = customer
+  // has none seeded → keep the list empty so "+ Attach a currency" is the
+  // clear action instead of silently showing the full catalog.
+  if (!h.custCode || custCurrCodes == null) return all;
   return all.filter(o => custCurrCodes.includes(o.value));
-})()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode}
+})()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode || savedId != null}
+  emptyText={h.custCode ? 'No currencies attached to this customer yet' : 'No options'}
   emptyAction={h.custCode ? { label: 'Attach a currency to this customer', onClick: openCurrAttach } : undefined} />{errMsg('currCode')}</div>
                   <div><label className={label}>Exchange Rate</label><input type="number" className={field} value={asStr(h.exgeRate)} disabled readOnly /></div>
                   <div><label className={label}>LPO Date</label><PrettyDateInput className={field} value={asStr(h.lpoDt)} onChange={v => set({ lpoDt: v })} /></div>
@@ -1231,7 +1378,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // "Attach" action in the dropdown UPDATEs that field to swap it.
   if (!h.custCode || custSmCodes == null || custSmCodes.length === 0) return all;
   return all.filter(o => custSmCodes.includes(o.value));
-})()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode}
+})()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode || savedId != null}
   emptyAction={h.custCode && h.divnCode && (custSmCodes == null || custSmCodes.length === 0)
     ? { label: 'Attach a salesman to this customer', onClick: openSmAttach } : undefined} />{errMsg('smCode')}</div>
                   <div><label className={label}>LPO No.</label><input className={field} value={asStr(h.lpoNo)} maxLength={20} onChange={e => set({ lpoNo: e.target.value })} /></div>
@@ -1345,6 +1492,21 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
             style={{ background: GRADIENT }}>
             {saving ? <Loader2 size={15} className="animate-spin" /> : <Package size={15} />} Items <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-white/20">{items.length}</span>
           </button>
+          {/* Item Pull — shown only when the Ref No points to a known SO. Pulls
+              its items into the invoice's grid (user picks which lines + qty). */}
+          {(() => {
+            const soSysId = h.refNo != null ? refNoIndex[asStr(h.refNo)] ?? null : null;
+            if (soSysId == null) return null;
+            return (
+              <button
+                onClick={() => setShowItemPull(true)}
+                disabled={saving}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[#2a54c0] bg-white border border-[#2a54c0]/30 hover:bg-[#2a54c0]/5 shadow-sm disabled:opacity-60"
+                title="Pull items from the referenced Sales Order">
+                <Download size={15} /> Item Pull
+              </button>
+            );
+          })()}
 
           {/* Update / Save (green) */}
           <button onClick={saveHeader} disabled={saving}
@@ -1401,6 +1563,30 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
           locn={asStr(h.locnCode)}
           onClose={() => setShowItems(false)}
           onSave={saveItems}
+        />
+      )}
+
+      {showItemPull && h.refNo != null && refNoIndex[asStr(h.refNo)] != null && (
+        <ItemPullModal
+          soSysId={refNoIndex[asStr(h.refNo)]!}
+          soNo={num(h.refNo)}
+          onClose={() => setShowItemPull(false)}
+          onApply={async pulled => {
+            // APPEND the pulled lines to the existing grid (don't replace) so
+            // a second pull after saving the first doesn't drop the earlier
+            // items. Then persist immediately — the user asked "Pull items"
+            // to be a save action, not a stage-then-save.
+            const merged = [...items, ...pulled];
+            setItems(merged);
+            try {
+              if (savedId != null) await saveItems(merged);
+              setShowItemPull(false);
+            } catch (e) {
+              setErr((e as Error).message);
+              // Roll back the client-side merge so the user can retry.
+              setItems(items);
+            }
+          }}
         />
       )}
 
@@ -1706,20 +1892,13 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
   // Start with one blank line so the grid opens ready to type, rather than empty.
   const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxVal: 0 });
 
-  // Local draft: the entire grid is mirrored to the browser (localStorage) on every
-  // change, so a dropped connection, page refresh or crash mid-entry loses nothing —
-  // even lines not yet valid enough to reach the server. Keyed per invoice. On reopen
-  // the draft is restored and can be discarded. (Server-side auto-save, below, is the
-  // durable copy; this is the offline safety net for the "100 items then connection
-  // drops" case.)
-  const draftKey = `inv-items-draft:${sysId}`;
-  const readDraft = (): InvItem[] | null => {
-    try { const raw = localStorage.getItem(draftKey); const d = raw ? JSON.parse(raw) as InvItem[] : null; return d && d.length ? d : null; }
-    catch { return null; }
-  };
-  const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
-
-  const [items, setItems] = useState<InvItem[]>(() => readDraft() ?? (initial.length ? initial : [emptyLine()]));
+  // No localStorage draft — the server is the sole source of truth. A stale
+  // draft was reappearing after rows were deleted directly in the DB. Any
+  // legacy drafts left by earlier versions are cleared on mount below.
+  const [items, setItems] = useState<InvItem[]>(() => initial.length ? initial : [emptyLine()]);
+  useEffect(() => {
+    try { localStorage.removeItem(`inv-items-draft:${sysId}`); } catch { /* ignore */ }
+  }, [sysId]);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [err, setErr] = useState('');
@@ -1801,6 +1980,24 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
     clearTimeout(taxTimers.current[i]);
     taxTimers.current[i] = setTimeout(() => refreshTax(i, it), 350);
   };
+
+  // On first open of the modal, seed the Tax Val column for any line that
+  // came back from the server with taxVal = 0 (or missing). Common when the
+  // invoice was saved with a client-supplied 0 before the tax pipeline was
+  // wired up, or when OT_INVOICE_TAX rows exist but INVI_FC_TAX_VAL is stale.
+  // Runs once per (sysId) — subsequent edits use scheduleTax through
+  // setLineTaxed, so this doesn't fight live edits.
+  const taxSeededFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (taxSeededFor.current === sysId) return;
+    taxSeededFor.current = sysId;
+    items.forEach((it, i) => {
+      if ((it.itemCode ?? '').trim() && num(it.qty) > 0 && num(it.taxVal) === 0) {
+        scheduleTax(i, it);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sysId]);
   // Apply a line edit AND re-fetch its tax with the updated values.
   const setLineTaxed = (i: number, patch: Partial<InvItem>) => {
     setItems(p => {
@@ -1954,9 +2151,6 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
       })) : [emptyLine()]);
       // Refresh the dirty-check baseline so closing right after Save is silent.
       savedSnap.current = JSON.stringify(serverItems);
-      // Clear the draft AFTER updating items so the mirroring effect below doesn't
-      // rewrite the just-cleared key with the fresh (server) grid.
-      clearDraft();
       setSaving(false);
       const savedCount = serverItems.length;
       setSavedMsg(`${savedCount} item${savedCount === 1 ? '' : 's'} saved — Total ${money(totals.net + totals.tax)}`);
@@ -1964,15 +2158,8 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
 
-  // Mirror the grid to the browser on every change (offline safety net). Skip
-  // when the current grid already matches the saved baseline — otherwise the
-  // post-save server refresh would re-populate the draft we just cleared.
-  useEffect(() => {
-    try {
-      if (JSON.stringify(items) === savedSnap.current) localStorage.removeItem(draftKey);
-      else localStorage.setItem(draftKey, JSON.stringify(items));
-    } catch { /* quota/private mode */ }
-  }, [items, draftKey]);
+  // (Removed) The old localStorage draft mirror caused stale item lines to
+  // reappear after direct DB deletes. The server is the sole source of truth.
 
   // Global shortcut listener for the modal. Uses e.code (physical key) so it is
   // keyboard-layout independent, and lives on window so it fires from any cell or
@@ -2029,7 +2216,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
           <button onClick={addLine} title="Add item line" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm"><Plus size={16} /></button>
           <button onClick={exportCsv} disabled={!items.length} title="Export to Excel (CSV)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
           <button onClick={downloadTemplate} title="Download import template" className="h-8 px-2.5 flex items-center gap-1 rounded-full border border-slate-200 bg-white text-slate-500 text-xs hover:border-slate-300 hover:shadow-sm"><FileText size={13} /> Template</button>
-          <button onClick={() => fileRef.current?.click()} title="Import from CSV (fill the template first)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#7c3aed] hover:border-[#a855f7] hover:shadow-sm"><Upload size={15} /></button>
+          <button onClick={() => fileRef.current?.click()} title="Import from CSV (fill the template first)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#a855f7] hover:shadow-sm"><Upload size={15} /></button>
           <button onClick={printGrid} disabled={!items.length} title="Print items" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:shadow-sm disabled:opacity-40"><Printer size={15} /></button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ''; }} />
@@ -2101,7 +2288,25 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
                 <Fragment key={i}>
                 <tr className={taxOpen?.i === i ? 'bg-[#2a54c0]/5' : ''}>
                   <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
-                  <td className="px-2 py-1.5"><ItemPicker className={cell} value={it.itemCode} locn={locn} onChange={code => setLineTaxed(i, { itemCode: code })} onPick={h => setLineTaxed(i, { itemCode: h.itemCode, desc: it.desc?.trim() ? it.desc : h.itemName, uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode })} placeholder="Item code" /></td>
+                  <td className="px-2 py-1.5"><ItemPicker className={cell} value={it.itemCode} locn={locn} onChange={code => setLineTaxed(i, { itemCode: code })} onPick={h => {
+                    // Switching to a DIFFERENT item: overwrite the auto-fillable
+                    // fields (desc / uom / rate / discount) so the line reflects
+                    // the newly picked item — previously desc & uom were kept
+                    // from the prior item, and rate was left as manually typed.
+                    // Re-picking the SAME item preserves any manual edits.
+                    const isSwitch = it.itemCode !== h.itemCode;
+                    if (isSwitch) setLineTaxed(i, {
+                      itemCode: h.itemCode,
+                      desc: h.itemName,
+                      uomCode: h.uomCode ?? '',
+                      rate: 0, discPerc: 0, taxVal: 0,
+                    });
+                    else setLineTaxed(i, {
+                      itemCode: h.itemCode,
+                      desc: it.desc?.trim() ? it.desc : h.itemName,
+                      uomCode: h.uomCode?.trim() ? h.uomCode : it.uomCode,
+                    });
+                  }} placeholder="Item code" /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLineTaxed(i, { qty: num(e.target.value) })} /></td>
@@ -2218,6 +2423,279 @@ function InlineTax({ rows }: { rows: LineTaxRow[] | null }) {
         <div className="flex items-center justify-end gap-2.5 px-4 py-2 bg-slate-50 border-t border-slate-100">
           <span className="text-[10px] uppercase tracking-[0.15em] text-slate-400 font-semibold">Total Tax</span>
           <span className="text-[15px] font-bold tabular-nums text-slate-900">{money(total)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Item Pull modal ────────────────────────────────────────────────────────
+// Shown from the Sales Invoice header when a Ref No (SO) is selected. Lists
+// every line on that SO with a checkbox and an editable qty. All other fields
+// are read-only. Save returns the picked lines to the caller which sets them
+// as the invoice's items.
+function ItemPullModal({ soSysId, soNo, onClose, onApply }:
+  { soSysId: number; soNo: number; onClose: () => void; onApply: (items: InvItem[]) => void }) {
+  const [rows, setRows] = useState<{ src: RefSoItem; qty: number; picked: boolean }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    fetchRefNoDetail(soSysId)
+      .then(d => {
+        if (!live) return;
+        // Backend excludes fully-pulled lines, but keep a client-side filter
+        // as belt-and-braces in case the DB trigger hasn't run yet or the
+        // response was served before the last save committed. Seed qty from
+        // remainingQty (never from 0).
+        const eligible = d.items.filter(i => num(i.remainingQty) > 0);
+        setRows(eligible.map(i => ({ src: i, qty: num(i.remainingQty), picked: false })));
+      })
+      .catch(e => { if (live) setErr((e as Error).message); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [soSysId]);
+
+  const allPicked = rows.length > 0 && rows.every(r => r.picked);
+  const somePicked = rows.some(r => r.picked);
+  const toggleAll = () => setRows(p => p.map(r => ({ ...r, picked: !allPicked })));
+  const toggleOne = (i: number) => setRows(p => p.map((r, ix) => ix === i ? { ...r, picked: !r.picked } : r));
+  // Cap edit to the remaining pull-eligible qty. Negative or NaN clamps to 0.
+  const setQty = (i: number, q: number) => setRows(p => p.map((r, ix) => {
+    if (ix !== i) return r;
+    const max = num(r.src.remainingQty);
+    const clamped = Math.max(0, Math.min(q, max));
+    return { ...r, qty: clamped };
+  }));
+
+  const apply = () => {
+    // Filter to explicitly ticked rows only. Unpicked rows must NEVER reach
+    // the invoice grid, even if their qty was pre-seeded from remainingQty.
+    const picked = rows.filter(r => r.picked === true);
+    if (picked.length === 0) { setErr('Select at least one item using the checkbox.'); return; }
+    // Every picked row needs a positive qty. Zero or negative → user needs to
+    // enter a qty before we can pull it.
+    const noQty = picked.find(r => !(num(r.qty) > 0));
+    if (noQty) {
+      setErr(`Item ${noQty.src.itemCode}: enter a qty greater than 0.`);
+      return;
+    }
+    // Belt-and-braces cap check (setQty already clamps to remainingQty).
+    const over = picked.find(r => num(r.qty) > num(r.src.remainingQty));
+    if (over) {
+      setErr(`Item ${over.src.itemCode}: qty exceeds remaining ${money(num(over.src.remainingQty))}.`);
+      return;
+    }
+    // Map SO lines → invoice InvItem shape. taxVal left undefined so the server
+    // computes it via TIDS_TAX_CALCULATE on Save Items. `qty` uses `num(r.qty)`
+    // (not `r.qty`) so the payload is always a plain number, never a string
+    // an earlier onChange might have left behind.
+    const payload: InvItem[] = picked.map(r => ({
+      itemCode: r.src.itemCode,
+      uomCode: r.src.uomCode,
+      qty: num(r.qty),
+      rate: num(r.src.rate),
+      foc: !!r.src.foc,
+      desc: asStr(r.src.desc),
+      discPerc: num(r.src.discPerc),
+      // Carry the source SO line id so the server can stamp INVI_SOI_SYS_ID.
+      soiSysId: r.src.sysId,
+    }));
+    // Diagnostic log — keeps a record of exactly what left the modal so a
+    // future "wrong qty saved" report can be compared against the network
+    // panel and the server-side incoming payload.
+    console.info('[Item Pull → invoice]', payload.map(x => ({
+      itemCode: x.itemCode, qty: x.qty, soiSysId: x.soiSysId,
+    })));
+    onApply(payload);
+  };
+
+  const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pickedRows = rows.filter(r => r.picked);
+  // Live line values scale linearly with qty; tax is prorated the same way so
+  // the totals track edits in the modal without a second server round trip.
+  const lineTaxOf = (r: { src: RefSoItem; qty: number }) =>
+    num(r.src.qty) > 0 ? num(r.src.taxVal) * (r.qty / num(r.src.qty)) : 0;
+  const lineNetOf = (r: { src: RefSoItem; qty: number }) => r.qty * num(r.src.rate);
+  const pickedTotal = pickedRows.reduce((s, r) => s + lineNetOf(r), 0);
+  const pickedTax = pickedRows.reduce((s, r) => s + lineTaxOf(r), 0);
+  const roCell = 'w-full h-9 px-2.5 rounded-lg bg-transparent text-slate-600 text-[13px] cursor-default select-none';
+  const qtyCell = 'w-full h-9 px-2.5 rounded-lg border border-slate-200 focus:outline-none focus:border-[#2a54c0] focus:ring-2 focus:ring-[#2a54c0]/15 text-[13px] tabular-nums text-right font-medium text-slate-800 disabled:bg-slate-50 disabled:text-slate-300';
+
+  return (
+    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4" onClick={onClose}>
+      <div className="w-full max-w-6xl max-h-[88vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col ring-1 ring-black/5" onClick={e => e.stopPropagation()}>
+        {/* Header — gradient band with SO context and a strong title */}
+        <div className="relative overflow-hidden" style={{ background: 'linear-gradient(135deg, #6a96f7 0%, #2a54c0 55%, #1e3a8a 100%)' }}>
+          <div className="absolute inset-0 opacity-20 pointer-events-none"
+            style={{ backgroundImage: 'radial-gradient(circle at 20% 30%, rgba(255,255,255,.35) 0, transparent 40%), radial-gradient(circle at 90% 80%, rgba(255,255,255,.25) 0, transparent 45%)' }} />
+          <div className="relative flex items-center justify-between px-6 py-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur flex items-center justify-center ring-1 ring-white/20">
+                <Download size={18} className="text-white" />
+              </div>
+              <div>
+                <div className="text-[11px] uppercase tracking-widest text-white/70 font-semibold">Item Pull</div>
+                <div className="text-white text-lg font-semibold leading-tight">Sales Order #{soNo}</div>
+              </div>
+            </div>
+            <button onClick={onClose} className="p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition"><X size={18} /></button>
+          </div>
+          {/* Metrics strip */}
+          <div className="relative px-6 pb-4 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur text-white text-xs font-medium ring-1 ring-white/15">
+              <Package size={12} /> {rows.length} available
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur text-white text-xs font-medium ring-1 ring-white/15">
+              <Check size={12} /> {pickedRows.length} selected
+            </span>
+            {pickedRows.length > 0 && (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur text-white text-xs font-medium ring-1 ring-white/15">
+                  Tax <span className="tabular-nums">{money(pickedTax)}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-[#1e3a8a] text-xs font-semibold shadow-sm">
+                  Total <span className="tabular-nums">{money(pickedTotal + pickedTax)}</span>
+                </span>
+              </>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              <button onClick={toggleAll} type="button"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition backdrop-blur ring-1 ring-white/15">
+                {allPicked ? 'Clear all' : 'Select all'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 min-h-0 overflow-auto bg-slate-50/40">
+          {loading ? (
+            <div className="p-16 flex flex-col items-center justify-center gap-3 text-slate-400 text-sm">
+              <div className="w-10 h-10 rounded-full bg-white shadow-sm ring-1 ring-slate-200 flex items-center justify-center">
+                <Loader2 size={18} className="animate-spin text-[#2a54c0]" />
+              </div>
+              Loading SO items…
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="p-16 flex flex-col items-center gap-2 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center">
+                <Package size={20} className="text-slate-400" />
+              </div>
+              <div className="text-sm font-medium text-slate-600">Nothing left to pull</div>
+              <div className="text-xs text-slate-400">Every line on this Sales Order has already been fully invoiced.</div>
+            </div>
+          ) : (
+            <div className="p-4">
+              <div className="rounded-xl bg-white shadow-sm ring-1 ring-slate-200 overflow-hidden">
+                <table className="w-full text-[13px]">
+                  <thead className="bg-gradient-to-b from-slate-50 to-slate-100/60 text-[11px] uppercase tracking-widest text-slate-500 sticky top-0 z-10">
+                    <tr>
+                      <th className="px-4 py-3 text-center w-12">
+                        <input type="checkbox" checked={allPicked}
+                          ref={el => { if (el) el.indeterminate = !allPicked && somePicked; }}
+                          onChange={toggleAll}
+                          className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0] cursor-pointer" />
+                      </th>
+                      <th className="px-2 py-3 text-left w-10 font-semibold">#</th>
+                      <th className="px-3 py-3 text-left w-36 font-semibold">Item</th>
+                      <th className="px-3 py-3 text-left min-w-[18rem] font-semibold">Description</th>
+                      <th className="px-3 py-3 text-left w-20 font-semibold">UOM</th>
+                      <th className="px-3 py-3 text-right w-28 font-semibold">Qty</th>
+                      <th className="px-3 py-3 text-right w-28 font-semibold">Rate</th>
+                      <th className="px-3 py-3 text-center w-14 font-semibold">FOC</th>
+                      <th className="px-3 py-3 text-right w-20 font-semibold">Disc %</th>
+                      <th className="px-3 py-3 text-right w-24 font-semibold">Tax Val</th>
+                      <th className="px-3 py-3 text-right w-28 font-semibold">Line Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rows.map((r, i) => {
+                      const lineVal = r.qty * num(r.src.rate);
+                      return (
+                        <tr key={i}
+                          onClick={() => toggleOne(i)}
+                          className={`cursor-pointer transition-colors ${r.picked
+                            ? 'bg-[#2a54c0]/5 hover:bg-[#2a54c0]/10'
+                            : 'hover:bg-slate-50'}`}>
+                          <td className="px-4 py-2 text-center" onClick={e => e.stopPropagation()}>
+                            <input type="checkbox" checked={r.picked} onChange={() => toggleOne(i)}
+                              className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0] cursor-pointer" />
+                          </td>
+                          <td className="px-2 py-2 text-slate-400 tabular-nums">{i + 1}</td>
+                          <td className="px-3 py-2">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-semibold ${r.picked ? 'bg-[#2a54c0]/10 text-[#1e3a8a]' : 'bg-slate-100 text-slate-700'}`}>
+                              {r.src.itemCode}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-slate-700 truncate max-w-[24rem]" title={asStr(r.src.desc)}>{asStr(r.src.desc) || <span className="text-slate-300 italic">—</span>}</td>
+                          <td className="px-3 py-2"><div className={roCell}>{r.src.uomCode}</div></td>
+                          <td className="px-2 py-2" onClick={e => e.stopPropagation()}>
+                            <input type="number" className={qtyCell} value={asStr(r.qty)}
+                              disabled={!r.picked}
+                              min={0} max={num(r.src.remainingQty)} step="any"
+                              onChange={e => setQty(i, num(e.target.value))}
+                              // Select-all on focus AND click so any keystroke
+                              // replaces the pre-seeded value instead of being
+                              // appended to it. Prevents the "typed 1 but saved
+                              // 21 → clamped back to 2" trap.
+                              onFocus={e => e.currentTarget.select()}
+                              onClick={e => (e.currentTarget as HTMLInputElement).select()}
+                              title={`Remaining: ${money(num(r.src.remainingQty))} of ${money(num(r.src.orderedQty))} ordered`} />
+                            <div className="mt-0.5 text-[10px] text-slate-400 text-right tabular-nums">
+                              of {money(num(r.src.remainingQty))} left
+                            </div>
+                          </td>
+                          <td className="px-3 py-2"><div className={`${roCell} text-right tabular-nums`}>{money(num(r.src.rate))}</div></td>
+                          <td className="px-3 py-2 text-center">
+                            {r.src.foc
+                              ? <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">FOC</span>
+                              : <span className="text-slate-300">—</span>}
+                          </td>
+                          <td className="px-3 py-2"><div className={`${roCell} text-right tabular-nums`}>{num(r.src.discPerc) > 0 ? `${num(r.src.discPerc)}%` : <span className="text-slate-300">—</span>}</div></td>
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-600">{money(lineTaxOf(r))}</td>
+                          <td className="px-3 py-2 text-right tabular-nums font-medium text-slate-700">{money(lineVal + lineTaxOf(r))}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-3 text-[11px] text-slate-400 px-1">
+                Tip: click any row to toggle its selection. Only the Qty column can be edited — all other values come from the Sales Order.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-200 bg-white">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-[#2a54c0]/10 text-[#2a54c0] flex items-center justify-center text-xs font-bold tabular-nums">
+                {pickedRows.length}
+              </div>
+              <div className="text-xs text-slate-500 leading-tight">
+                <div className="font-semibold text-slate-700">{pickedRows.length} of {rows.length}</div>
+                <div>item{pickedRows.length === 1 ? '' : 's'} selected</div>
+              </div>
+            </div>
+            {err && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 text-red-700 text-xs font-medium ring-1 ring-red-100">
+                <AlertTriangle size={13} /> {err}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-slate-50 transition">Cancel</button>
+            <button onClick={apply} disabled={loading || !somePicked}
+              className="px-5 py-2 rounded-lg text-sm font-semibold text-white flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition hover:brightness-110"
+              style={{ background: GRADIENT }}>
+              <Check size={15} /> Pull {pickedRows.length > 0 && <span className="ml-0.5">{pickedRows.length}</span>} item{pickedRows.length === 1 ? '' : 's'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

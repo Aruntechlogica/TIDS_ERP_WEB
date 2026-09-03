@@ -33,6 +33,10 @@ export interface InvItem {
   discPerc?: number | null; taxCode?: string; taxPerc?: number | null;
   // Tax value from the OM/ERP tax function (TIDS_TAX_CALCULATE) — not a %.
   taxVal?: number | null;
+  // OT_SO_ITEM.SOI_SYS_ID of the source SO line when this line was created via
+  // Item Pull. Persisted to INVI_SOI_SYS_ID for traceability. Null on direct-
+  // entry lines and preserved across save/load so a re-save keeps the link.
+  soiSysId?: number | null;
 }
 
 /** One OT_INVOICE_TAX row for a saved invoice line. */
@@ -176,6 +180,43 @@ export const fetchRefFrom = (txnCode: string) =>
 export const fetchRefCodes = (txnCode: string, refType: string) =>
   api<{ code: string; label: string }[]>(
     `/api/invoices/ref-codes?txnCode=${encodeURIComponent(txnCode)}&refType=${encodeURIComponent(refType)}`);
+
+/** "Ref No" options: pending Sales Order documents (with un-invoiced qty) for the
+ *  chosen Ref Code (SO txn type), scoped to the caller's company. */
+export interface RefNoRow {
+  sysId: number; no: number; dt: string; custCode: string; custName: string | null;
+  locnCode: string; termCode: string | null; currCode: string | null;
+  lpoNo: string | null; smCode: string; smName: string | null; delDt: string | null;
+}
+export const fetchRefNos = (refCode: string) =>
+  api<RefNoRow[]>(`/api/invoices/ref-nos?refCode=${encodeURIComponent(refCode)}`);
+
+/** Full Sales Order (header + items) for the invoice's Ref No auto-populate. */
+export interface RefSoItem {
+  sysId: number; itemCode: string; uomCode: string; qty: number; qtyLs: number | null;
+  rate: number; discPerc: number | null; foc: boolean; desc: string | null;
+  // Server-computed via TIDS_TAX_CALCULATE using the SO's header context, for
+  // display in the Item Pull modal. Invoice recomputes tax on Save Items.
+  taxVal?: number | null;
+  // Remaining pull-eligible qty = SOI_QTY_BU − SOI_DNI_QTY_BU − SOI_INVI_QTY_BU.
+  // The modal seeds Qty from this and caps user input to it. `orderedQty` is
+  // shown alongside so the user sees ordered vs remaining.
+  remainingQty: number;
+  orderedQty: number;
+}
+export interface RefSoHeader {
+  sysId: number; no: number; date: string;
+  custCode: string; custName: string | null; custPhone: string | null;
+  custAdd1: string | null; custAdd2: string | null; custAdd3: string | null;
+  custCouCode: string | null; custCitCode: string | null; custAreCode: string | null;
+  delAdd1: string | null; delAdd2: string | null; delAdd3: string | null;
+  locnCode: string; currCode: string; divnCode: string;
+  smCode: string; termCode: string; exgeRate: number;
+  lpoNo: string | null; lpoDt: string | null; delDt: string | null;
+  lcNo: string | null; remark: string | null;
+}
+export const fetchRefNoDetail = (sysId: number) =>
+  api<{ header: RefSoHeader; items: RefSoItem[] }>(`/api/invoices/ref-nos/${sysId}`);
 
 /** Item search for the invoice grid popup (OM_ITEM + stock), by location + term. */
 export type ItemHit = { itemCode: string; itemName: string; uomCode: string | null; barCode: string | null; stock: number };

@@ -865,6 +865,27 @@ public static class MasterRegistry
                 UpdatedAtProp = nameof(OmCustGroup.CgUpdDt),
             },
 
+            // ── Customer pay type (OM_CUST_PAY_TYPE) — small lookup master used for
+            //    the required "Payment Type" dropdown on the customer form. ──
+            ["custpaytype"] = new MasterDef
+            {
+                EntityType = typeof(OmCustPayType),
+                KeyProps = new[] { nameof(OmCustPayType.PayTypeCode) },
+                DisplayProp = nameof(OmCustPayType.PayTypeName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustPayType.PayTypeCode), editable: false),
+                    new MasterField(nameof(OmCustPayType.PayTypeName)),
+                    new MasterField(nameof(OmCustPayType.PayTypeDescription)),
+                    new MasterField(nameof(OmCustPayType.PayTypeFrzFlg), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustPayType.PayTypeFrzFlg),
+                CreatedByProp = nameof(OmCustPayType.PayTypeCrUid),
+                CreatedAtProp = nameof(OmCustPayType.PayTypeCrDt),
+                UpdatedByProp = nameof(OmCustPayType.PayTypeUpdUid),
+                UpdatedAtProp = nameof(OmCustPayType.PayTypeUpdDt),
+            },
+
             // ── Customer (OM_CUSTOMER) — the main customer master, with a per-company
             //    credit-limit child (OM_CUST_COMP). ──
             ["customer"] = new MasterDef
@@ -950,6 +971,105 @@ public static class MasterRegistry
                 CreatedAtProp = nameof(OmCustomer.CustCrDt),
                 UpdatedByProp = nameof(OmCustomer.CustUpdUid),
                 UpdatedAtProp = nameof(OmCustomer.CustUpdDt),
+            },
+
+            // ── Customer → payment-term rows (OM_CUST_PAYMENT_TERM). Grid on the
+            //    customer master's Payment Details tab — one row per
+            //    (customer, company, division) pointing at a term / pay-type. ──
+            ["custpaymentterm"] = new MasterDef
+            {
+                EntityType = typeof(OmCustPaymentTerm),
+                KeyProps = new[] { nameof(OmCustPaymentTerm.CptSysId) },
+                GeneratedKeyProp = nameof(OmCustPaymentTerm.CptSysId),
+                DisplayProp = nameof(OmCustPaymentTerm.CptTermCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustPaymentTerm.CptSysId), editable: false, isNumeric: true),
+                    new MasterField(nameof(OmCustPaymentTerm.CptCustCode)),
+                    new MasterField(nameof(OmCustPaymentTerm.CptCompCode), lookupMaster: "company"),
+                    new MasterField(nameof(OmCustPaymentTerm.CptDivnCode)),
+                    new MasterField(nameof(OmCustPaymentTerm.CptTermCode), lookupMaster: "term"),
+                    new MasterField(nameof(OmCustPaymentTerm.CptFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustPaymentTerm.CptFrzFlag),
+                CreatedByProp = nameof(OmCustPaymentTerm.CptCrUid),
+                CreatedAtProp = nameof(OmCustPaymentTerm.CptCrDt),
+                UpdatedByProp = nameof(OmCustPaymentTerm.CptUpdUid),
+                UpdatedAtProp = nameof(OmCustPaymentTerm.CptUpdDt),
+            },
+
+            // ── Price list (OM_PRICE_LIST) — lookup master used from the customer
+            //    Pricelist tab. Read-only via the generic master flow here — the
+            //    composite key (comp + cust-pl-num + code) makes bespoke UI a
+            //    dedicated screen concern, but the list endpoint is enough for
+            //    the dropdown. ──
+            ["pricelist"] = new MasterDef
+            {
+                EntityType = typeof(OmPriceList),
+                KeyProps = new[] { nameof(OmPriceList.PlCompCode), nameof(OmPriceList.PlCode) },
+                DisplayProp = nameof(OmPriceList.PlName),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmPriceList.PlCompCode), editable: false),
+                    new MasterField(nameof(OmPriceList.PlCode), editable: false),
+                    new MasterField(nameof(OmPriceList.PlCustPlNum), isNumeric: true),
+                    new MasterField(nameof(OmPriceList.PlName)),
+                    new MasterField(nameof(OmPriceList.PlShortName)),
+                    new MasterField(nameof(OmPriceList.PlCurrCode), lookupMaster: "currency"),
+                    new MasterField(nameof(OmPriceList.PlFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmPriceList.PlFrzFlag),
+                CreatedByProp = nameof(OmPriceList.PlCrUid),
+                CreatedAtProp = nameof(OmPriceList.PlCrDt),
+                UpdatedByProp = nameof(OmPriceList.PlUpdUid),
+                UpdatedAtProp = nameof(OmPriceList.PlUpdDt),
+            },
+
+            // ── Customer × company → price-list attachment (OM_CUST_COMP_PRICE_LIST).
+            //    Grid on the customer master's Pricelist tab. CCPR_SYS_ID is a
+            //    server-generated MAX+1 surrogate key. ──
+            ["custcomppricelist"] = new MasterDef
+            {
+                EntityType = typeof(OmCustCompPriceList),
+                KeyProps = new[] { nameof(OmCustCompPriceList.CcprSysId) },
+                GeneratedKeyProp = nameof(OmCustCompPriceList.CcprSysId),
+                DisplayProp = nameof(OmCustCompPriceList.CcprPlCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(OmCustCompPriceList.CcprSysId), editable: false, isNumeric: true),
+                    new MasterField(nameof(OmCustCompPriceList.CcprCustCode)),
+                    new MasterField(nameof(OmCustCompPriceList.CcprCompCode), lookupMaster: "company"),
+                    new MasterField(nameof(OmCustCompPriceList.CcprPlCode)),
+                    new MasterField(nameof(OmCustCompPriceList.CcprFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(OmCustCompPriceList.CcprFrzFlag),
+                CreatedByProp = nameof(OmCustCompPriceList.CcprCrUid),
+                CreatedAtProp = nameof(OmCustCompPriceList.CcprCrDt),
+                UpdatedByProp = nameof(OmCustCompPriceList.CcprUpdUid),
+                UpdatedAtProp = nameof(OmCustCompPriceList.CcprUpdDt),
+            },
+
+            // ── Customer → allowed currencies (FM_SUB_CURR).
+            //    Keyed by SCURR_SYS_ID (server-generated MAX+1). SCURR_SUB_ACNT_CODE
+            //    receives the customer code (the sub-account mirrors it). ──
+            ["custsubcurr"] = new MasterDef
+            {
+                EntityType = typeof(FmSubCurr),
+                KeyProps = new[] { nameof(FmSubCurr.ScurrSysId) },
+                GeneratedKeyProp = nameof(FmSubCurr.ScurrSysId),
+                DisplayProp = nameof(FmSubCurr.ScurrCurrCode),
+                Fields = new[]
+                {
+                    new MasterField(nameof(FmSubCurr.ScurrSysId), editable: false, isNumeric: true),
+                    new MasterField(nameof(FmSubCurr.ScurrSubAcntCode)),
+                    new MasterField(nameof(FmSubCurr.ScurrCurrCode), lookupMaster: "currency"),
+                    new MasterField(nameof(FmSubCurr.ScurrFrzFlag), isYnFlag: true),
+                },
+                FreezeProp = nameof(FmSubCurr.ScurrFrzFlag),
+                CreatedByProp = nameof(FmSubCurr.ScurrCrUid),
+                CreatedAtProp = nameof(FmSubCurr.ScurrCrDt),
+                UpdatedByProp = nameof(FmSubCurr.ScurrUpdUid),
+                UpdatedAtProp = nameof(FmSubCurr.ScurrUpdDt),
             },
 
             // ── Customer → company credit limit (OM_CUST_COMP). ──

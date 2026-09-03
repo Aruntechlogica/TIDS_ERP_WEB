@@ -1,0 +1,46 @@
+{
+  "id": "item-tax-seed",
+  "definitionId": "ItemTaxSeedWorkflow",
+  "name": "Item Tax Seed",
+  "description": "TRG_INS_TAX_ITEM ported to Elsa. Runs after an OM_ITEM row is inserted (only when Triggers:Mode = Workflow) and seeds ERP_OE_TAX_ITEM per company. For each company in FM_COMPANY, picks confirmed unfrozen ERP_OE_TAX_HEAD rows in the applicable group (VAT for regular items, PMS when ITEM_IG_CODE = 'UPR') and writes one ERP_OE_TAX_ITEM row per (tax, item, company) with unit price 0 and freeze flag 'N'.",
+  "version": 1,
+  "isLatest": true,
+  "isPublished": true,
+  "options": {
+    "autoUpdateConsumingWorkflows": false,
+    "usableAsActivity": false
+  },
+  "variables": [],
+  "inputs": [],
+  "outputs": [],
+  "outcomes": [],
+  "customProperties": {
+    "sourceTrigger": "ERPTIDS.TRG_INS_TAX_ITEM",
+    "table": "OM_ITEM",
+    "triggerEvent": "AFTER INSERT",
+    "whenClause": "always fires (item group decides VAT vs PMS)",
+    "triggersModeGate": "Workflow"
+  },
+  "root": {
+    "id": "root-flowchart",
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "name": "Item Tax Seed",
+    "metadata": {
+      "displayText": "TRG_INS_TAX_ITEM"
+    },
+    "start": "apply-item-tax-seed",
+    "activities": [
+      {
+        "id": "apply-item-tax-seed",
+        "type": "ERP.Workflows.Activities.ApplyItemTaxSeed",
+        "version": 1,
+        "metadata": {
+          "displayText": "Apply Item Tax Seed",
+          "description": "For every company in FM_COMPANY, insert one ERP_OE_TAX_ITEM row per confirmed unfrozen ERP_OE_TAX_HEAD in the applicable tax group (VAT / PMS), with unit price 0 and freeze flag 'N'."
+        }
+      }
+    ],
+    "connections": []
+  }
+}

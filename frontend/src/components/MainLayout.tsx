@@ -6,6 +6,7 @@ import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
 import { getActiveCompCode } from '../lib/companies';
 import { routeForMenu } from '../lib/menuRoutes';
+import { writeMenuLabels } from '../lib/menuLabels';
 import MenuSearch from './MenuSearch';
 import MenuTabs, { useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
@@ -162,6 +163,18 @@ export default function MainLayout() {
       else roots.push(node);
     }
     return roots;
+  }, [menus]);
+
+  // Publish a synchronous path → menu-name map so transaction screens can paint
+  // the specific label (e.g. "Credit Invoices") on their first render, instead
+  // of waiting for OM_TXN.TXN_NAME to arrive. Skips the placeholder ('#') hrefs.
+  useEffect(() => {
+    const map: Record<string, string> = {};
+    for (const m of menus) {
+      const href = hrefFor(m);
+      if (href && href !== '#') map[href] = m.menuScrName;
+    }
+    writeMenuLabels(map);
   }, [menus]);
 
   const toggle = (id: string) => setExpanded(p => ({ ...p, [id]: !p[id] }));

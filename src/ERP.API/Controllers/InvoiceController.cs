@@ -176,6 +176,23 @@ public class InvoiceController : ControllerBase
         var rows = await _sql.QueryAsync<CustCompDivnRow>(sql, new { Cust = cust, Comp = comp }, ct);
         return Ok(rows);
     }
+    // Pending Sales Order row for the invoice's "Ref No" picker (RefNos endpoint).
+    public class RefNoRow
+    {
+        public long SysId { get; set; }
+        public long No { get; set; }
+        public DateTime Dt { get; set; }
+        public string? CustCode { get; set; }
+        public string? CustName { get; set; }
+        public string? LocnCode { get; set; }
+        public string? TermCode { get; set; }
+        public string? CurrCode { get; set; }
+        public string? LpoNo { get; set; }
+        public string? SmCode { get; set; }
+        public string? SmName { get; set; }
+        public DateTime? DelDt { get; set; }
+    }
+
     public class CustCompDivnRow
     {
         public string? DivnCode { get; set; }
@@ -464,8 +481,8 @@ public class InvoiceController : ControllerBase
         return Ok(rows.Select(r => new { code = r.code, label = string.IsNullOrWhiteSpace(r.desc) ? r.code : r.desc }));
     }
 
-    // ── "Ref Code" options: the previous txn codes (OM_TXN_LINK) whose transaction
-    //    type matches the chosen "Ref From", for this txn code. ──
+    // ── "Ref Code" options: OM_TXN_HARDLINK rows for (this txn code, chosen Ref From
+    //    type), joined to OM_TXN_TYPE for the description. ──
     [HttpGet("ref-codes")]
     public async Task<IActionResult> RefCodes([FromQuery] string txnCode, [FromQuery] string refType, CancellationToken ct)
     {
@@ -475,14 +492,173 @@ public class InvoiceController : ControllerBase
         var refT = refType.Trim().ToUpperInvariant();
 
         var rows = await (
-            from l in _db.OmTxnLinks
-            join t in _db.OmTxns on l.TxnlPrevTxnCode equals t.TxnCode
-            where l.TxnlTxnCode == txn && t.TxnType == refT
-            orderby l.TxnlPrevTxnCode
-            select new { code = l.TxnlPrevTxnCode, name = t.TxnName })
+            from h in _db.OmTxnHardlinks
+            join t in _db.OmTxnTypes on h.TxnhTtCode equals t.TtCode
+            where h.TxnhTxnCode == txn && h.TxnhTtCode == refT
+            orderby h.TxnhTtCode
+            select new { code = h.TxnhTtCode, name = t.TtDesc })
             .ToListAsync(ct);
 
         return Ok(rows.Select(r => new { code = r.code, label = string.IsNullOrWhiteSpace(r.name) ? r.code : r.name }));
+    }
+
+    // ── "Ref No." options: pending Sales Order documents (any remaining un-invoiced
+    //    line qty) for the chosen Ref Code, scoped to the caller's company. The
+    //    payload carries the SO header fields the client needs to auto-populate
+    //    the invoice form on selection. ──
+    [HttpGet("ref-nos")]
+    public async Task<IActionResult> RefNos([FromQuery] string refCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(refCode)) return Ok(System.Array.Empty<object>());
+        var comp = _currentUser.CompCode ?? "";
+        // Raw SQL — the query has grouped-max subqueries per customer and an
+        // EXISTS on pending item qty that don't map cleanly to LINQ. Same shape
+        // the legacy screen uses.
+        const string sql = @"
+SELECT
+    SOH.SOH_SYS_ID    AS SysId,
+    SOH.SOH_NO        AS No,
+    SOH.SOH_DT        AS Dt,
+    SOH.SOH_CUST_CODE AS CustCode,
+    SOH.SOH_CUST_NAME AS CustName,
+    SOH.SOH_LOCN_CODE AS LocnCode,
+    CPT.CPT_TERM_CODE AS TermCode,
+    SC.SCURR_CURR_CODE AS CurrCode,
+    SOH.SOH_LPO_NO    AS LpoNo,
+    SOH.SOH_SM_CODE   AS SmCode,
+    SM.SM_NAME        AS SmName,
+    SOH.SOH_DEL_DT    AS DelDt
+FROM OT_SO_HEAD SOH
+INNER JOIN (
+    SELECT CPT_CUST_CODE, MAX(CPT_TERM_CODE) AS CPT_TERM_CODE
+      FROM OM_CUST_PAYMENT_TERM
+     GROUP BY CPT_CUST_CODE
+) CPT ON SOH.SOH_CUST_CODE = CPT.CPT_CUST_CODE
+INNER JOIN (
+    SELECT SCURR_SUB_ACNT_CODE, MAX(SCURR_CURR_CODE) AS SCURR_CURR_CODE
+      FROM FM_SUB_CURR
+     GROUP BY SCURR_SUB_ACNT_CODE
+) SC ON SOH.SOH_CUST_CODE = SC.SCURR_SUB_ACNT_CODE
+INNER JOIN OM_SALESMAN SM ON SOH.SOH_SM_CODE = SM.SM_CODE
+WHERE SOH.SOH_TXN_CODE = :TxnCode
+  AND SOH.SOH_COMP_CODE = :CompCode
+  AND EXISTS (
+        SELECT 1 FROM OT_SO_ITEM SOI
+         WHERE SOI.SOI_SOH_SYS_ID = SOH.SOH_SYS_ID
+           AND (NVL(SOI.SOI_QTY_BU, 0)
+              - (NVL(SOI.SOI_DNI_QTY_BU, 0) + NVL(SOI.SOI_INVI_QTY_BU, 0))) > 0
+      )
+ORDER BY SOH.SOH_DT DESC";
+        var rows = await _sql.QueryAsync<RefNoRow>(sql, new
+        {
+            TxnCode = refCode.Trim().ToUpperInvariant(),
+            CompCode = comp,
+        }, ct);
+        return Ok(rows);
+    }
+
+    // ── Full Sales Order (header + items) for populating the invoice form when a
+    //    Ref No is picked. Delegates to the SO controller's shape by reading the
+    //    same tables — kept local so this feature has no cross-controller wiring. ──
+    [HttpGet("ref-nos/{sysId:long}")]
+    public async Task<IActionResult> RefNoDetail(long sysId, CancellationToken ct)
+    {
+        var h = await _db.OtSoHeads.FirstOrDefaultAsync(x => x.SohSysId == sysId, ct);
+        if (h is null) return NotFound();
+
+        // Only expose lines with pull-remaining qty > 0 — the DB trigger keeps
+        // SOI_INVI_QTY_BU in sync with invoice lines that carry INVI_SOI_SYS_ID,
+        // so once a line is fully pulled it drops out of this list. Matches the
+        // same EXISTS predicate the /ref-nos list uses.
+        var itemRows = await _db.OtSoItems
+            .Where(i => i.SoiSohSysId == sysId
+                && (i.SoiQtyBu - i.SoiDniQtyBu - i.SoiInviQtyBu) > 0)
+            .OrderBy(i => i.SoiSlNo)
+            .Select(i => new
+            {
+                i.SoiSysId, i.SoiItemCode, i.SoiUomCode, i.SoiQty, i.SoiQtyLs,
+                i.SoiRate, i.SoiDiscPerc, i.SoiFocFlag, i.SoiItemDesc1,
+                i.SoiQtyBu, i.SoiDniQtyBu, i.SoiInviQtyBu,
+            })
+            .ToListAsync(ct);
+
+        // Per-line tax: reuse the ERP tax function via the same signature the SO
+        // screen uses ('I' / 'INV'). Runs one round trip per item; SO grids are
+        // small so this stays cheap. The result is only for display in the pull
+        // modal — the invoice's own tax pipeline runs again on Save Items.
+        var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
+        const string taxSql = @"SELECT NVL(TIDS_TAX_CALCULATE(
+            :CustCode, NULL, :SohSysId, 'I', 'INSERT', 'INV', :TxnCode, :ItemCode,
+            :QtyBu, :ValWithoutDisc, :DiscVal, :FcVal, 0, 0, :CrUid, :RefFrom,
+            :RefSysId, :SoiSysId, :CompCode, :Dt, :CurrCode, :ExgeRate), 0) FROM DUAL";
+
+        var items = new List<object>();
+        foreach (var i in itemRows)
+        {
+            // Remaining = ordered - already-delivered - already-invoiced. This is
+            // the qty the user is allowed to pull now. The tax preview scales
+            // with this so the modal shows the right value up front.
+            var remaining = i.SoiQtyBu - i.SoiDniQtyBu - i.SoiInviQtyBu;
+            var qty = remaining;
+            var rate = i.SoiRate;
+            var gross = qty * rate;
+            var discVal = Math.Round(gross * (i.SoiDiscPerc) / 100m, 3);
+            var lineVal = gross - discVal;
+            decimal taxVal = 0m;
+            try
+            {
+                var v = await _sql.ExecuteScalarAsync<decimal?>(taxSql, new
+                {
+                    CustCode = h.SohCustCode ?? "",
+                    SohSysId = sysId,
+                    TxnCode = h.SohTxnCode ?? "SO",
+                    ItemCode = i.SoiItemCode ?? "",
+                    QtyBu = qty,
+                    ValWithoutDisc = gross,
+                    DiscVal = discVal,
+                    FcVal = lineVal,
+                    CrUid = uid,
+                    RefFrom = string.IsNullOrWhiteSpace(h.SohRefFrom) ? "D" : h.SohRefFrom!,
+                    RefSysId = 0,
+                    SoiSysId = 0,
+                    CompCode = h.SohCompCode ?? "",
+                    Dt = h.SohDt,
+                    CurrCode = h.SohCurrCode ?? "",
+                    ExgeRate = h.SohExgeRate,
+                }, ct);
+                taxVal = Math.Round(v ?? 0m, 3);
+            }
+            catch { /* tax fn failure on one line → 0; other lines still show */ }
+            items.Add(new
+            {
+                sysId = i.SoiSysId, itemCode = i.SoiItemCode, uomCode = i.SoiUomCode,
+                // `qty` returned to the client is the remaining pull-eligible qty;
+                // the modal seeds the editable Qty from this and caps input to it.
+                qty, qtyLs = i.SoiQtyLs, rate,
+                discPerc = i.SoiDiscPerc, foc = i.SoiFocFlag == "Y", desc = i.SoiItemDesc1,
+                taxVal,
+                remainingQty = remaining,
+                orderedQty = i.SoiQtyBu,
+            });
+        }
+
+        return Ok(new
+        {
+            header = new
+            {
+                sysId = h.SohSysId, no = h.SohNo, date = h.SohDt,
+                custCode = h.SohCustCode, custName = h.SohCustName,
+                custPhone = h.SohCustPhonNo == null ? null : h.SohCustPhonNo.ToString(),
+                custAdd1 = h.SohCustAdd1, custAdd2 = h.SohCustAdd2, custAdd3 = h.SohCustAdd3,
+                custCouCode = h.SohCustCouCode, custCitCode = h.SohCustCitCode, custAreCode = h.SohCustAreCode,
+                delAdd1 = h.SohDelAdd1, delAdd2 = h.SohDelAdd2, delAdd3 = h.SohDelAdd3,
+                locnCode = h.SohLocnCode, currCode = h.SohCurrCode, divnCode = h.SohDivnCode,
+                smCode = h.SohSmCode, termCode = h.SohTermCode, exgeRate = h.SohExgeRate,
+                lpoNo = h.SohLpoNo, lpoDt = h.SohLpoDt, delDt = h.SohDelDt,
+                lcNo = h.SohLcNo, remark = h.SohRemark,
+            },
+            items,
+        });
     }
 
     // ── Item search for the invoice item grid. Returns code, name and available
@@ -641,19 +817,9 @@ public class InvoiceController : ControllerBase
             {
                 i.InviSysId, i.InviSlNo, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviRate,
                 i.InviDiscPerc, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal, i.InviFocFlag, i.InviItemDesc1,
+                i.InviSoiSysId,
             })
             .ToListAsync(ct);
-
-        var items = itemRows.Select(i => new
-        {
-            sysId = i.InviSysId, slNo = i.InviSlNo, itemCode = i.InviItemCode,
-            uomCode = i.InviUomCode, qty = i.InviQty, rate = i.InviRate,
-            discPerc = i.InviDiscPerc, fcVal = i.InviFcVal,
-            taxCode = i.InviTaxCode, taxVal = i.InviFcTaxVal,
-            // Reconstruct the entered tax % from the stored line value / tax.
-            taxPerc = i.InviFcVal != 0 ? Math.Round((i.InviFcTaxVal ?? 0) / i.InviFcVal * 100m, 2) : 0m,
-            foc = i.InviFocFlag == "Y", desc = i.InviItemDesc1,
-        }).ToList();
 
         var tax = await _db.OtInvoiceTaxes
             .Where(t => t.InvxInvhSysId == sysId)
@@ -663,6 +829,30 @@ public class InvoiceController : ControllerBase
                 taxPerc = t.InvxTaxPerc, taxVal = t.InvxTaxVal, taxableAmt = t.InvxTaxableAmt,
             })
             .ToListAsync(ct);
+
+        // Per-line tax = sum of OT_INVOICE_TAX rows for that line; the header line
+        // column (INVI_FC_TAX_VAL) can be stale/zero on rows created before the
+        // save wired it up, so the tax rows are the source of truth for display.
+        var taxByLine = tax
+            .Where(t => t.inviSysId != null)
+            .GroupBy(t => t.inviSysId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.taxVal));
+
+        var items = itemRows.Select(i =>
+        {
+            decimal lineTax = taxByLine.TryGetValue(i.InviSysId, out var s) ? s : (i.InviFcTaxVal ?? 0);
+            return new
+            {
+                sysId = i.InviSysId, slNo = i.InviSlNo, itemCode = i.InviItemCode,
+                uomCode = i.InviUomCode, qty = i.InviQty, rate = i.InviRate,
+                discPerc = i.InviDiscPerc, fcVal = i.InviFcVal,
+                taxCode = i.InviTaxCode, taxVal = lineTax,
+                // Reconstruct the entered tax % from the stored line value / tax.
+                taxPerc = i.InviFcVal != 0 ? Math.Round(lineTax / i.InviFcVal * 100m, 2) : 0m,
+                foc = i.InviFocFlag == "Y", desc = i.InviItemDesc1,
+                soiSysId = i.InviSoiSysId,
+            };
+        }).ToList();
 
         return Ok(new { header = ToHeaderDto(h), items, tax });
     }
@@ -850,19 +1040,33 @@ public class InvoiceController : ControllerBase
         var uid = string.IsNullOrWhiteSpace(_currentUser.UserId) ? "SYSTEM" : _currentUser.UserId!;
         var docDt = dto.Date ?? head.InvhDt;
 
-        head.InvhDivnCode = dto.DivnCode ?? head.InvhDivnCode;
+        // Header identity fields are immutable after the invoice is saved —
+        // dependent data (items, stock, tax context, referenced SO qty, terms,
+        // currency, division scope, salesman assignment, reference document
+        // chain) is all keyed on these values. Reject changes with a clear
+        // 400 rather than silently ignoring, so a stale UI is not left with a
+        // mismatched selection.
+        static string? Locked(string label, string? incoming, string current)
+            => (!string.IsNullOrWhiteSpace(incoming)
+                && !string.Equals(incoming, current, StringComparison.OrdinalIgnoreCase))
+                ? $"{label} cannot be changed after the invoice header is saved."
+                : null;
+        var lockErr = Locked("Division", dto.DivnCode, head.InvhDivnCode ?? "")
+                   ?? Locked("Customer", dto.CustCode, head.InvhCustCode ?? "")
+                   ?? Locked("Location", dto.LocnCode, head.InvhLocnCode ?? "")
+                   ?? Locked("Term", dto.TermCode, head.InvhTermCode ?? "")
+                   ?? Locked("Currency", dto.CurrCode, head.InvhCurrCode ?? "")
+                   ?? Locked("Salesman", dto.SmCode, head.InvhSmCode ?? "")
+                   ?? Locked("Ref From", dto.RefFrom, head.InvhRefFrom ?? "")
+                   ?? Locked("Ref Code", dto.RefTxnCode, head.InvhRefTxnCode ?? "");
+        if (lockErr != null) return BadRequest(lockErr);
+        if (dto.RefNo.HasValue && head.InvhRefNo.HasValue && dto.RefNo.Value != head.InvhRefNo.Value)
+            return BadRequest("Ref No cannot be changed after the invoice header is saved.");
+
         head.InvhDt = docDt;
         head.InvhAcntYearMth = new DateTime(docDt.Year, docDt.Month, 1);
-        head.InvhRefFrom = string.IsNullOrWhiteSpace(dto.RefFrom) ? head.InvhRefFrom : dto.RefFrom!.Trim().ToUpperInvariant();
-        head.InvhRefTxnCode = Blank(dto.RefTxnCode);
-        head.InvhRefNo = dto.RefNo;
-        head.InvhLocnCode = dto.LocnCode ?? head.InvhLocnCode;
         head.InvhDelLocnCode = string.IsNullOrWhiteSpace(dto.DelLocnCode) ? head.InvhLocnCode : dto.DelLocnCode!;
-        head.InvhSmCode = dto.SmCode ?? head.InvhSmCode;
-        head.InvhCustCode = dto.CustCode ?? head.InvhCustCode;
         head.InvhType = string.IsNullOrWhiteSpace(dto.Type) ? head.InvhType : dto.Type!;
-        head.InvhTermCode = dto.TermCode ?? head.InvhTermCode;
-        head.InvhCurrCode = dto.CurrCode ?? head.InvhCurrCode;
         head.InvhExgeRate = dto.ExgeRate ?? head.InvhExgeRate;
         head.InvhLpoNo = dto.LpoNo;
         head.InvhLpoDt = dto.LpoDt;
@@ -905,6 +1109,15 @@ public class InvoiceController : ControllerBase
         var err = ValidateItems(dto.Items);
         if (err != null) return BadRequest(err);
 
+        // Diagnostic log of the incoming grid for pulled lines — lets us
+        // compare what the browser sent against what the DB actually persists,
+        // in case a DB trigger rewrites INVI_QTY based on the linked SO line.
+        foreach (var i in dto.Items ?? new List<InvoiceItemDto>())
+        {
+            if (i.SoiSysId is not null and > 0)
+                Console.WriteLine($"[Invoice SaveItems {sysId}] pulled line: item={i.ItemCode} qty={i.Qty} soiSysId={i.SoiSysId}");
+        }
+
         // OT_INVOICE_ITEM_TRG03 (status lock): any non-null INVH_STATUS blocks
         // item changes. Checked first — cheapest and covers the widest case.
         if (head.InvhStatus is not null)
@@ -935,6 +1148,49 @@ public class InvoiceController : ControllerBase
         if (rateErr != null) return BadRequest(rateErr);
         var stkErr = await ValidateStockAvailabilityAsync(head.InvhCompCode, head.InvhLocnCode ?? "", dto.Items, ct);
         if (stkErr != null) return BadRequest(stkErr);
+
+        // ── SO-pull cap ────────────────────────────────────────────────────
+        // For every line carrying INVI_SOI_SYS_ID (i.e. sourced from a Sales
+        // Order via Item Pull), enforce that the requested qty does not exceed
+        // what remains on that SO line. Trigger keeps SOI_INVI_QTY_BU in sync
+        // with pulled invoice qty, so:
+        //     available = SOI_QTY_BU − SOI_DNI_QTY_BU − SOI_INVI_QTY_BU
+        // The "already claimed by this invoice" portion is added back — the
+        // SaveItems flow deletes existing lines first (the trigger unwinds
+        // their qty from SOI_INVI_QTY_BU), so an edit that leaves qty
+        // unchanged must still be valid. Client-side the modal caps input
+        // to `remainingQty`; this is the belt-and-braces guard.
+        var incomingBySoi = dto.Items
+            .Where(x => x.SoiSysId is not null and > 0 && (x.Qty ?? 0) > 0)
+            .GroupBy(x => x.SoiSysId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Qty ?? 0));
+        if (incomingBySoi.Count > 0)
+        {
+            var soiIds = incomingBySoi.Keys.ToList();
+            var soRows = await _db.OtSoItems
+                .Where(i => soiIds.Contains(i.SoiSysId))
+                .Select(i => new { i.SoiSysId, i.SoiQtyBu, i.SoiDniQtyBu, i.SoiInviQtyBu, i.SoiItemCode })
+                .ToListAsync(ct);
+            // Aggregate in memory — Oracle-friendly, avoids EF's GroupBy
+            // translation which had been hanging the SaveItems round trip.
+            var priorRows = await _db.OtInvoiceItems
+                .Where(i => i.InviInvhSysId == sysId && i.InviSoiSysId != null && soiIds.Contains(i.InviSoiSysId!.Value))
+                .Select(i => new { SoiSysId = i.InviSoiSysId!.Value, Qty = i.InviQtyBu })
+                .ToListAsync(ct);
+            var priorMap = priorRows
+                .GroupBy(x => x.SoiSysId)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Qty));
+            foreach (var kv in incomingBySoi)
+            {
+                var so = soRows.FirstOrDefault(r => r.SoiSysId == kv.Key);
+                if (so is null) return BadRequest($"Sales Order line {kv.Key} no longer exists.");
+                var alreadyPulledElsewhere = so.SoiInviQtyBu - (priorMap.TryGetValue(kv.Key, out var p) ? p : 0m);
+                var available = so.SoiQtyBu - so.SoiDniQtyBu - alreadyPulledElsewhere;
+                if (kv.Value > available)
+                    return BadRequest(
+                        $"Item {so.SoiItemCode}: requested qty {kv.Value} exceeds remaining {available} on Sales Order line.");
+            }
+        }
 
         // Diff-check: when the incoming grid exactly matches what is already on
         // disk (line-by-line, by sysId and every write-through field), skip the
@@ -977,6 +1233,11 @@ public class InvoiceController : ControllerBase
             // engine gates VAT on the header's delivery country via FUNC_WP_GINVCOU, so
             // deleting the lines first has no effect on the recomputed per-line tax.)
             await using var trx = await _db.Database.BeginTransactionAsync(ct);
+
+            // Short DB command timeout so a hanging DB trigger surfaces as an
+            // error quickly instead of the client spinning for two minutes. If
+            // a legitimate long-running proc needs more, we can bump this.
+            _db.Database.SetCommandTimeout(TimeSpan.FromSeconds(30));
 
             // Trigger-less DBs: run PAK_TAX + PROC_OT_INVOICE_ITEM_01 with mode=DELETE
             // for each old item BEFORE we drop the rows, so tax rows and reservation
@@ -1048,21 +1309,40 @@ public class InvoiceController : ControllerBase
             .Select(i => new {
                 i.InviSysId, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviRate,
                 i.InviDiscPerc, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal,
-                i.InviFocFlag, i.InviItemDesc1,
+                i.InviFocFlag, i.InviItemDesc1, i.InviSoiSysId,
             })
             .ToListAsync(ct);
-        return rows.Select(i => (object)new {
-            sysId = i.InviSysId,
-            itemCode = i.InviItemCode,
-            uomCode = i.InviUomCode,
-            qty = i.InviQty,
-            rate = i.InviRate,
-            foc = i.InviFocFlag == "Y",
-            desc = i.InviItemDesc1,
-            discPerc = i.InviDiscPerc,
-            taxCode = i.InviTaxCode,
-            taxPerc = i.InviFcVal != 0 ? Math.Round((i.InviFcTaxVal ?? 0) / i.InviFcVal * 100m, 2) : 0m,
-            taxVal = i.InviFcTaxVal,
+
+        // Prefer the sum of OT_INVOICE_TAX rows over INVI_FC_TAX_VAL for display
+        // — same reasoning as fetchInvoice: the tax rows are authoritative and
+        // survive stale line-level values written by pre-fix saves. Aggregate
+        // in memory to avoid EF's server-side GroupBy translation on Oracle,
+        // which was hanging SaveItems.
+        var taxRows = await _db.OtInvoiceTaxes
+            .Where(t => t.InvxInvhSysId == sysId && t.InvxInviSysId != null)
+            .Select(t => new { InviSysId = t.InvxInviSysId!.Value, Val = t.InvxTaxVal })
+            .ToListAsync(ct);
+        var taxLookup = taxRows
+            .GroupBy(x => x.InviSysId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Val));
+
+        return rows.Select(i =>
+        {
+            decimal lineTax = taxLookup.TryGetValue(i.InviSysId, out var s) ? s : (i.InviFcTaxVal ?? 0);
+            return (object)new {
+                sysId = i.InviSysId,
+                itemCode = i.InviItemCode,
+                uomCode = i.InviUomCode,
+                qty = i.InviQty,
+                rate = i.InviRate,
+                foc = i.InviFocFlag == "Y",
+                desc = i.InviItemDesc1,
+                discPerc = i.InviDiscPerc,
+                taxCode = i.InviTaxCode,
+                taxPerc = i.InviFcVal != 0 ? Math.Round(lineTax / i.InviFcVal * 100m, 2) : 0m,
+                taxVal = lineTax,
+                soiSysId = i.InviSoiSysId,
+            };
         }).ToList();
     }
 
@@ -1218,6 +1498,9 @@ public class InvoiceController : ControllerBase
                 InviLcTaxVal = lineTax,
                 InviFcValIncTax = lineVal + lineTax,
                 InviSlNo = sl++,
+                // Traceability back to the source SO line when Item Pull sourced
+                // this row. NULL for direct-entry / non-pulled lines.
+                InviSoiSysId = it.SoiSysId,
                 InviCrDt = now,
                 InviCrUid = uid,
             });
@@ -1699,4 +1982,8 @@ public class InvoiceItemDto
     /// /tax-calc while editing. When present, BuildLinesAsync trusts it and
     /// skips the per-line TIDS_TAX_CALCULATE round-trip.</summary>
     public decimal? TaxVal { get; set; }
+    /// <summary>Source OT_SO_ITEM.SOI_SYS_ID when the line was pulled from a
+    /// Sales Order via the Item Pull modal. Written to INVI_SOI_SYS_ID for
+    /// traceability. Null on direct-entry lines.</summary>
+    public long? SoiSysId { get; set; }
 }

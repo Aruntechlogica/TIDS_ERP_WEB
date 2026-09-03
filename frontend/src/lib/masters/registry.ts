@@ -55,6 +55,9 @@ export interface MasterFieldConfig {
   section?: string;
   /** Small helper line under the label (or beside a toggle). */
   description?: string;
+  /** Render the field read-only. Used for fields whose value comes from app-wide
+   *  context (e.g. the active company code) and must not be changed inline. */
+  disabled?: boolean;
 }
 
 export interface MasterColumnConfig {
@@ -476,17 +479,19 @@ export const MASTERS: Record<string, MasterConfig> = {
       { field: 'frzFlag', label: 'Status', kind: 'flag' },
     ],
     fields: [
-      // Both key parts are set at create and locked afterwards — FM_DIVISION's
-      // primary key is (DIVN_COMP_CODE, DIVN_CODE).
-      {
-        name: 'compCode', label: 'Company', type: 'select', required: true, section: 'Division Info',
-        optionsFrom: { master: 'company', value: 'compCode', label: 'compName' },
-      },
+      // Key parts are set at create and locked afterwards — FM_DIVISION's primary
+      // key is (DIVN_COMP_CODE, DIVN_CODE). Company is disabled always: it's
+      // pre-filled from the app's active company (see emptyForm() in MasterPage)
+      // and must not be changed inline — switch companies in the header instead.
       { name: 'divnCode', label: 'Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. D01', section: 'Division Info' },
       { name: 'divnName', label: 'Name', type: 'text', required: true, maxLength: 30, placeholder: 'Division name', section: 'Division Info' },
       { name: 'divnShortName', label: 'Short Name', type: 'text', required: true, maxLength: 15, placeholder: 'Short name', section: 'Division Info' },
       { name: 'divnHeader', label: 'Header', type: 'text', required: true, maxLength: 10, placeholder: 'Header', section: 'Division Info' },
       { name: 'divnIncharge', label: 'In-charge', type: 'text', maxLength: 15, placeholder: 'Person in charge', section: 'Division Info' },
+      {
+        name: 'compCode', label: 'Company', type: 'select', required: true, disabled: true, section: 'Division Info',
+        optionsFrom: { master: 'company', value: 'compCode', label: 'compName' },
+      },
       { name: 'frzFlag', label: 'Freeze?', type: 'toggle', section: 'Division Info' },
     ],
     searchKeys: ['compCode', 'divnCode', 'divnName', 'divnShortName'],
@@ -743,8 +748,9 @@ export const MASTERS: Record<string, MasterConfig> = {
       { name: 'custCode', label: 'Code', type: 'text', required: true, maxLength: 6, upper: true, placeholder: 'e.g. CC0033', section: 'Customer Info' },
       { name: 'custName', label: 'Name', type: 'text', required: true, maxLength: 60, placeholder: 'Customer name', section: 'Customer Info' },
       { name: 'custShortName', label: 'Short Name', type: 'text', maxLength: 15, placeholder: 'Short name', section: 'Customer Info' },
+      // Long Name sits alongside Name / Short Name — keeps every "name" field together.
+      { name: 'custLongName', label: 'Long Name', type: 'text', maxLength: 2000, placeholder: 'Full legal name', section: 'Customer Info' },
       { name: 'custParentName', label: 'Parent Name', type: 'text', maxLength: 30, placeholder: 'Parent customer', section: 'Customer Info' },
-      { name: 'custLongName', label: 'Long Name', type: 'textarea', maxLength: 2000, placeholder: 'Full legal name', section: 'Customer Info' },
       { name: 'custType', label: 'Type', type: 'select', section: 'Customer Info', optionsFrom: { master: 'customergrouptype', value: 'cgtCode', label: 'cgtName' } },
       { name: 'custCgCode', label: 'Group', type: 'select', section: 'Customer Info', optionsFrom: { master: 'customergroup', value: 'cgCode', label: 'cgName' } },
       { name: 'custCsCode', label: 'Customer Class', type: 'text', maxLength: 5, upper: true, section: 'Customer Info' },

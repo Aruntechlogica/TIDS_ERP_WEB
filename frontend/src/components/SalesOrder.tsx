@@ -3,7 +3,7 @@
 // / Print / shortcuts), rich column set, Enter-navigation, localStorage draft,
 // and a per-currency totals footer. Tax is still deferred server-side, so the
 // Tax column is intentionally absent here.
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText,
@@ -708,21 +708,31 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
             <div className="flex-1 min-h-0 overflow-auto px-6 pt-6 pb-6 flex flex-col">
           {tab === 'Sales Order Info' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Field order mirrors the Sales Invoice header for consistency:
+                  Code · Date · Division · Customer · Location · Term · Currency
+                  · Exchange Rate · LPO Date · Delivery Date · Salesman · LPO No. */}
               <div><label className={label}>Code</label><input className={ro} value={txnCode || 'SO'} readOnly /></div>
-              <div><label className={label}>Doc Date</label><input type="date" className={field} value={h.date} onChange={e => set({ date: e.target.value })} /></div>
+              <div><label className={label}>Date</label><input type="date" className={field} value={h.date} onChange={e => set({ date: e.target.value })} /></div>
               <div data-field="divnCode"><label className={label}>Division *</label><SearchableSelect value={h.divnCode} onChange={v => {
                 // Switching division invalidates every downstream pick — the eligible
                 // customer set changes, and with it the customer's own term / currency /
                 // salesman lists. Clear them so a stale selection can't be saved.
                 if (v !== h.divnCode) set({ divnCode: v, custCode: '', termCode: '', currCode: '', smCode: '' });
                 else set({ divnCode: v });
-              }} options={divisionOpts} placeholder="Select…" />{errMsg('divnCode')}</div>
-              <div data-field="locnCode"><label className={label}>Location *</label><SearchableSelect value={h.locnCode} onChange={v => set({ locnCode: v })} options={opts.location ?? []} placeholder="Select…" />{errMsg('locnCode')}</div>
+              }} options={divisionOpts} placeholder="Select…" disabled={savedInfo != null} />{errMsg('divnCode')}</div>
               <div data-field="custCode"><label className={label}>Customer *</label><SearchableSelect value={h.custCode} onChange={onCustomer}
                 options={eligibleCustCodes == null ? (opts.customer ?? []) : (opts.customer ?? []).filter(o => eligibleCustCodes.includes(o.value))}
-                placeholder={h.divnCode ? 'Select…' : 'Pick division first'} disabled={!h.divnCode}
+                placeholder={h.divnCode ? 'Select…' : 'Pick division first'} disabled={!h.divnCode || savedInfo != null}
                 emptyText={h.divnCode ? 'No customers attached to this division yet' : 'No options'}
                 emptyAction={h.divnCode ? { label: 'Attach a customer to this division', onClick: openAttach } : undefined} />{errMsg('custCode')}</div>
+              <div data-field="locnCode"><label className={label}>Location *</label><SearchableSelect value={h.locnCode} onChange={v => set({ locnCode: v })} options={opts.location ?? []} placeholder="Select…" disabled={savedInfo != null} />{errMsg('locnCode')}</div>
+              <div data-field="termCode"><label className={label}>Term *</label><SearchableSelect value={h.termCode} onChange={v => set({ termCode: v })} options={(() => {
+                const all = opts.term ?? [];
+                if (!h.custCode || custTermCodes == null) return all;
+                return all.filter(o => custTermCodes.includes(o.value));
+              })()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode || savedInfo != null}
+              emptyText={h.custCode ? 'No terms attached to this customer yet' : 'No options'}
+              emptyAction={h.custCode ? { label: 'Attach a term to this customer', onClick: openTermAttach } : undefined} />{errMsg('termCode')}</div>
               <div data-field="currCode"><label className={label}>Currency *</label><SearchableSelect value={h.currCode} onChange={v => {
                 set({ currCode: v });
                 // Auto-populate Exchange Rate from FM_EXCHANGE_RATE (sell rate).
@@ -737,27 +747,20 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
                 // next step (same rule as the invoice screen).
                 if (!h.custCode || custCurrCodes == null) return all;
                 return all.filter(o => custCurrCodes.includes(o.value));
-              })()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode}
+              })()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode || savedInfo != null}
               emptyText={h.custCode ? 'No currencies attached to this customer yet' : 'No options'}
               emptyAction={h.custCode ? { label: 'Attach a currency to this customer', onClick: openCurrAttach } : undefined} />{errMsg('currCode')}</div>
               <div><label className={label}>Exchange Rate</label><input type="number" className={field} value={asStr(h.exgeRate)} disabled readOnly /></div>
-              <div><label className={label}>LPO No.</label><input className={field} value={h.lpoNo} maxLength={20} onChange={e => set({ lpoNo: e.target.value })} /></div>
               <div><label className={label}>LPO Date</label><input type="date" className={field} value={h.lpoDt} onChange={e => set({ lpoDt: e.target.value })} /></div>
+              <div><label className={label}>Delivery Date</label><input type="date" className={field} value={h.delDt} onChange={e => set({ delDt: e.target.value })} /></div>
               <div data-field="smCode"><label className={label}>Salesman *</label><SearchableSelect value={h.smCode} onChange={v => set({ smCode: v })} options={(() => {
                 const all = opts.salesman ?? [];
                 if (!h.custCode || custSmCodes == null || custSmCodes.length === 0) return all;
                 return all.filter(o => custSmCodes.includes(o.value));
-              })()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode}
+              })()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode || savedInfo != null}
               emptyAction={h.custCode && h.divnCode && (custSmCodes == null || custSmCodes.length === 0)
                 ? { label: 'Attach a salesman to this customer', onClick: openSmAttach } : undefined} />{errMsg('smCode')}</div>
-              <div data-field="termCode"><label className={label}>Term Code *</label><SearchableSelect value={h.termCode} onChange={v => set({ termCode: v })} options={(() => {
-                const all = opts.term ?? [];
-                if (!h.custCode || custTermCodes == null) return all;
-                return all.filter(o => custTermCodes.includes(o.value));
-              })()} placeholder={h.custCode ? 'Select…' : 'Pick customer first'} disabled={!h.custCode}
-              emptyText={h.custCode ? 'No terms attached to this customer yet' : 'No options'}
-              emptyAction={h.custCode ? { label: 'Attach a term to this customer', onClick: openTermAttach } : undefined} />{errMsg('termCode')}</div>
-              <div><label className={label}>Delivery Date</label><input type="date" className={field} value={h.delDt} onChange={e => set({ delDt: e.target.value })} /></div>
+              <div><label className={label}>LPO No.</label><input className={field} value={h.lpoNo} maxLength={20} onChange={e => set({ lpoNo: e.target.value })} /></div>
             </div>
           )}
 
@@ -806,7 +809,10 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
             // Prefer the server-computed LC rate (GET_LC_AMT); fall back to the
             // header's own exchange rate when the lookup hasn't returned yet.
             const rate = lcRate ?? (num(h.exgeRate) || 1);
-            const tax = 0;
+            // Tax total = sum of each item's server-computed taxVal (mirrors
+            // the invoice screen's summary panel). Was hard-coded to 0 while
+            // the tax pipeline was deferred.
+            const tax = items.reduce((s, it) => s + num(it.taxVal), 0);
             const docCurr = h.currCode || BASE_CURR;
             const sameCurr = docCurr === BASE_CURR;
             return (
@@ -1186,18 +1192,14 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
   // Draft persistence — while the modal is open, mirror the grid to
   // localStorage keyed by txn code so an accidental close doesn't lose typed
   // lines. Same approach as the invoice items modal.
-  const draftKey = `so:draft-items:${txnCode || 'SO'}`;
-  const readDraft = (): SoItem[] | null => {
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as SoItem[];
-      return Array.isArray(parsed) && parsed.length ? parsed : null;
-    } catch { return null; }
-  };
-  const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
-
-  const [items, setItems] = useState<SoItem[]>(() => readDraft() ?? (initial.length ? initial : [emptyLine()]));
+  // No localStorage draft — the server is the sole source of truth. Stale
+  // drafts reappeared after direct DB deletes. Any legacy draft key from an
+  // earlier build is cleared on mount below.
+  const draftKey = `so:draft-items:${txnCode || 'SO'}:${sysId ?? 'new'}`;
+  const [items, setItems] = useState<SoItem[]>(() => initial.length ? initial : [emptyLine()]);
+  useEffect(() => {
+    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+  }, [draftKey]);
   const [confirmClose, setConfirmClose] = useState(false);
   const savedSnap = useRef<string>(JSON.stringify(initial));
   const meaningful = (list: SoItem[]) => list.filter(it =>
@@ -1210,16 +1212,8 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
     discPerc: num(it.discPerc), foc: !!it.foc, taxPerc: num(it.taxPerc),
   }));
 
-  // Mirror the grid to localStorage on every change (skip while showing the
-  // discard prompt so we don't rewrite the draft we're about to drop).
-  useEffect(() => {
-    if (confirmClose) return;
-    try {
-      const rows = meaningful(items);
-      if (rows.length) localStorage.setItem(draftKey, JSON.stringify(rows));
-      else clearDraft();
-    } catch { /* ignore quota errors */ }
-  }, [items, confirmClose]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // (Removed) The old localStorage draft mirror caused stale item lines to
+  // reappear after direct DB deletes. The server is the sole source of truth.
   const isDirty = () => JSON.stringify(canon(items)) !== JSON.stringify(canon(JSON.parse(savedSnap.current) as SoItem[]));
   const requestClose = () => { if (isDirty()) setConfirmClose(true); else onClose(); };
   const [showKeys, setShowKeys] = useState(false);
@@ -1234,26 +1228,40 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
 
   // Ask the server (TIDS_TAX_CALCULATE via /api/salesorders/{id}/tax-calc) for
   // this line's tax value whenever its item / qty / rate / discount changes,
-  // and store the returned value on the line. Skipped when the header hasn't
-  // been saved yet (no sysId to key the tax rules against) — the client-side
-  // formula in `lineTax()` covers that until save.
-  const scheduleTax = async (i: number, it: SoItem) => {
-    if (sysId == null || !it.itemCode?.trim() || num(it.qty) <= 0) return;
+  // and store the returned value on the line. Structured the same way as the
+  // invoice screen: refreshTax does the work, scheduleTax debounces so we
+  // don't fire on every keystroke while the user types the rate.
+  const refreshTax = async (i: number, it: SoItem) => {
+    if (sysId == null) { console.warn('[SO tax] skipped: no sysId — save the header first'); return; }
+    if (!it.itemCode?.trim() || num(it.qty) <= 0) { setLine(i, { taxVal: 0 }); return; }
     try {
       const r = await calcSoTax(sysId, {
         itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: num(it.discPerc),
       });
-      // Guard against a stale response overwriting a later edit.
+      // Log the round trip so a zero server response is distinguishable from a
+      // network / auth failure. Remove once the tax pipeline is verified.
+      console.info('[SO tax]', { sysId, itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: num(it.discPerc), server: r });
+      // Stale-response guard: only apply if the line still matches what we sent.
       setItems(p => p.map((row, ix) => (ix === i
         && row.itemCode === it.itemCode && num(row.qty) === num(it.qty)
         && num(row.rate) === num(it.rate) && num(row.discPerc) === num(it.discPerc))
         ? { ...row, taxVal: r.taxVal } : row));
-    } catch { /* keep the client-side tax on failure */ }
+    } catch (e) {
+      console.error('[SO tax] fetch failed', e);
+    }
   };
-  // Apply a line edit AND re-fetch its tax with the updated values.
+  const taxTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
+  const scheduleTax = (i: number, it: SoItem) => {
+    clearTimeout(taxTimers.current[i]);
+    taxTimers.current[i] = setTimeout(() => refreshTax(i, it), 350);
+  };
+  // Apply a line edit AND re-fetch its tax with the updated values. scheduleTax
+  // fires OUTSIDE the setItems updater — updaters must stay pure so React can
+  // safely re-invoke them (dev/StrictMode) without double-firing side effects.
   const setLineTaxed = (i: number, patch: Partial<SoItem>) => {
     setItems(p => {
       const next = p.map((it, ix) => ix === i ? { ...it, ...patch } : it);
+      // Schedule against the freshly-computed row; setState still uses `next`.
       scheduleTax(i, next[i]);
       return next;
     });
@@ -1261,16 +1269,19 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
 
   const lineGross = (it: SoItem) => num(it.qty) * num(it.rate);
   const lineDisc = (it: SoItem) => lineGross(it) * num(it.discPerc) / 100;
-  // Tax is computed client-side over the discounted net (mirroring how the
-  // ERP's TIDS_TAX_CALCULATE bases tax on the line's after-discount amount).
-  // Kept as a fallback for lines where the user just types Tax % — matches the
-  // invoice grid's live view even without a per-line server round trip.
-  const lineTax = (it: SoItem) => {
-    if (it.taxVal != null && it.taxVal !== 0) return num(it.taxVal);
-    return (lineGross(it) - lineDisc(it)) * num(it.taxPerc) / 100;
-  };
+  // Tax value comes from the server (TIDS_TAX_CALCULATE via /tax-calc) — same
+  // pattern the invoice item grid uses. No client-side Tax % input on the row:
+  // tax is a computed field the ERP owns, not something the user types.
+  const lineTax = (it: SoItem) => num(it.taxVal);
   const lineNet = (it: SoItem) => lineGross(it) - lineDisc(it);
   const lineValue = (it: SoItem) => lineNet(it) + lineTax(it);
+
+  // Inline VAT breakdown — mirrors the invoice grid's accordion. SO doesn't
+  // persist OT_SO_TAX component rows yet, so the breakdown is synthesized from
+  // the line's own values (taxable = net; effective % derived from taxVal/net).
+  // Clicking the Tax Val toggles the row.
+  const [taxOpen, setTaxOpen] = useState<number | null>(null);
+  const toggleTax = (i: number) => setTaxOpen(v => (v === i ? null : i));
 
   useEffect(() => {
     if (!focusNewRow.current) return;
@@ -1433,7 +1444,6 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
     }
     setErr('');
     savedSnap.current = JSON.stringify(rows);
-    clearDraft();
     onApply(rows);
   };
 
@@ -1504,7 +1514,6 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
                 <th className="px-2 py-2 text-center w-12">FOC</th>
                 <th className="px-2 py-2 text-right w-16">Disc %</th>
                 <th className="px-2 py-2 text-right w-24">Disc Val</th>
-                <th className="px-2 py-2 text-right w-16">Tax %</th>
                 <th className="px-2 py-2 text-right w-24">Tax Val</th>
                 <th className="px-2 py-2 text-right w-28">Value</th>
                 <th className="px-2 py-2 w-8"></th>
@@ -1512,9 +1521,10 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.length === 0 ? (
-                <tr><td colSpan={13} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
+                <tr><td colSpan={12} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
               ) : items.map((it, i) => (
-                <tr key={i}>
+                <Fragment key={i}>
+                <tr className={taxOpen === i ? 'bg-[#2a54c0]/5' : ''}>
                   <td className="px-2 py-1.5 text-slate-400">{i + 1}</td>
                   <td className="px-2 py-1.5">
                     <ItemPicker className={cell} value={it.itemCode} locn={locn}
@@ -1544,11 +1554,26 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
                   <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.taxPerc)} onChange={e => setLine(i, { taxPerc: num(e.target.value), taxVal: null })} /></td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineTax(it))}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">
+                    {lineTax(it) > 0
+                      ? <button type="button" onClick={() => toggleTax(i)} title="Toggle VAT breakdown"
+                          className={`inline-flex items-center gap-1 font-medium tabular-nums ${taxOpen === i ? 'text-[#e11d74]' : 'text-[#2a54c0] hover:text-[#e11d74]'}`}>
+                          <ChevronLeft size={12} className={`transition-transform ${taxOpen === i ? '-rotate-90' : 'rotate-0'}`} />
+                          {money(lineTax(it))}
+                        </button>
+                      : <span className="text-slate-500">{money(lineTax(it))}</span>}
+                  </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineValue(it))}</td>
                   <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>
                 </tr>
+                {taxOpen === i && (
+                  <tr>
+                    <td colSpan={12} className="p-0 border-b border-slate-100">
+                      <InlineSoTax taxable={lineNet(it)} taxVal={lineTax(it)} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -1586,6 +1611,39 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// Inline VAT breakdown strip — an accordion under a Sales Order item row.
+// Mirrors the Sales Invoice InlineTax visually. SO does not persist per-
+// component tax rows yet, so we render one derived row (effective % from
+// taxVal / taxable) rather than fetching from the server.
+function InlineSoTax({ taxable, taxVal }: { taxable: number; taxVal: number }) {
+  const perc = taxable > 0 ? (taxVal / taxable) * 100 : 0;
+  const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (
+    <div className="px-4 py-3">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div className="px-4 py-2.5">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2.5 text-[12px]">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#2a54c0]/10 text-[#2a54c0] font-bold text-[11px] tracking-wide shrink-0">
+                VAT
+              </span>
+              <span className="text-slate-600 tabular-nums whitespace-nowrap">
+                {perc.toFixed(2)}% <span className="text-slate-300">×</span> {money(taxable)}
+              </span>
+              <span className="flex-1 border-b border-dotted border-slate-200 mx-2" />
+              <span className="tabular-nums text-slate-800 font-medium">{money(taxVal)}</span>
+            </div>
+            <div className="flex items-center gap-2.5 text-[11px] text-slate-400 pt-1 border-t border-slate-100 mt-1">
+              <span className="flex-1">Per-component breakdown becomes available after the order is confirmed.</span>
+              <span className="tabular-nums font-semibold text-slate-700">Total {money(taxVal)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
