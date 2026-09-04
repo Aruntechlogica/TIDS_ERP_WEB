@@ -472,6 +472,10 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // SO sysId from refNoIndex). Independent of the main Items modal — pulling
   // just replaces the invoice's item grid; the user still opens Items to save.
   const [showItemPull, setShowItemPull] = useState(false);
+  // Bumped on every successful pull so the modal remounts and refetches
+  // `remainingQty` on next open — otherwise stale seed shows "wrong qty first
+  // time, correct after close+reopen".
+  const [pullNonce, setPullNonce] = useState(0);
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});   // per-field "… is required"
   const [record, setRecord] = useState<{ no?: number; aprStatus?: string; status?: number; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
   const [saving, setSaving] = useState(false);
@@ -1568,19 +1572,30 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 
       {showItemPull && h.refNo != null && refNoIndex[asStr(h.refNo)] != null && (
         <ItemPullModal
+          key={pullNonce}
           soSysId={refNoIndex[asStr(h.refNo)]!}
           soNo={num(h.refNo)}
           onClose={() => setShowItemPull(false)}
           onApply={async pulled => {
-            // APPEND the pulled lines to the existing grid (don't replace) so
-            // a second pull after saving the first doesn't drop the earlier
-            // items. Then persist immediately — the user asked "Pull items"
-            // to be a save action, not a stage-then-save.
-            const merged = [...items, ...pulled];
+            // Merge by soiSysId — if a line from this SO is already on the
+            // invoice, ADD to its qty instead of appending a duplicate row
+            // (backend SaveItems is full-replace; duplicate soiSysIds would
+            // reinsert two INVI rows and trip the remaining-qty guard on the
+            // next pull as "requested qty N exceeds remaining M"). Lines
+            // without soiSysId (manually added) are appended as-is.
+            const merged = [...items];
+            for (const p of pulled) {
+              const soi = p.soiSysId;
+              const idx = soi != null ? merged.findIndex(x => x.soiSysId === soi) : -1;
+              if (idx >= 0) merged[idx] = { ...merged[idx], qty: num(merged[idx].qty) + num(p.qty) };
+              else merged.push(p);
+            }
             setItems(merged);
             try {
               if (savedId != null) await saveItems(merged);
               setShowItemPull(false);
+              // Force a fresh fetch of remainingQty next time the modal opens.
+              setPullNonce(n => n + 1);
             } catch (e) {
               setErr((e as Error).message);
               // Roll back the client-side merge so the user can retry.
