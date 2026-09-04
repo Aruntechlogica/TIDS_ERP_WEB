@@ -357,8 +357,7 @@ export default function SalesInvoice() {
                                 background: 'linear-gradient(135deg,#0f766e 0%,#10b981 55%,#34d399 100%)',
                                 clipPath: 'polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%)',
                                 boxShadow: '0 1px 4px rgba(16,185,129,0.35)',
-                              }}
-                              title="INVH_STATUS = 2 · Posted">
+                              }}>
                               <Check size={9} strokeWidth={3.5} /> Posted
                             </span>
                           );
@@ -1290,37 +1289,41 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                 <span className="ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 uppercase tracking-wide bg-slate-100 border border-slate-200">
                   {title}-{record.no}
                 </span>
-                {/* POSTED — INVH_STATUS = 2. Ribbon-tag look: notched right
-                    edge, deep-teal gradient, a lock glyph, and a soft glow so
-                    it reads as "sealed to the ledger" without another rounded
-                    pill visually competing with the doc-no chip. */}
-                {record.status === 2 && (
-                  <span
-                    className="ml-2 relative select-none inline-flex items-center gap-1.5 pl-2.5 pr-4 py-1 text-[11px] font-bold uppercase tracking-[0.22em] text-white"
-                    style={{
-                      background: 'linear-gradient(135deg, #0f766e 0%, #10b981 55%, #34d399 100%)',
-                      clipPath: 'polygon(0 0, 100% 0, calc(100% - 8px) 50%, 100% 100%, 0 100%)',
-                      boxShadow: '0 2px 8px rgba(16,185,129,0.35), inset 0 -1px 0 rgba(0,0,0,0.12)',
-                      textShadow: '0 1px 0 rgba(0,0,0,0.15)',
-                    }}
-                    title="INVH_STATUS = 2 · Sealed to the ledger">
-                    <Check size={11} strokeWidth={3.5} />
-                    Posted
-                    <span
-                      aria-hidden
-                      className="absolute left-1 top-1/2 h-1 w-1 rounded-full bg-white/60"
-                      style={{ transform: 'translateY(-50%)' }}
-                    />
-                  </span>
-                )}
               </>
             ) : (
               <h1 className="text-sm font-semibold text-slate-800">{editId != null ? `Edit ${title}` : `Add New ${title} Details`}</h1>
             )}
           </div>
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5">
-            <span className="text-[11px] text-slate-400 uppercase tracking-wide">Net Amount</span>
-            <span className="text-base font-semibold text-slate-800 tabular-nums">{money(net)}</span>
+          <div className="flex items-center gap-2">
+            {/* POSTED — INVH_STATUS = 2. Compact "stamp" chip sitting to the
+                left of the Net Amount box: dashed emerald outline with a
+                subtle tint reads as an official mark without competing with
+                the amount readout. */}
+            {savedId != null && record.no != null && record.no > 0 && record.status === 2 && (
+              <span
+                className="relative inline-flex items-center gap-2 pl-3 pr-4 py-1.5 text-[13px] font-extrabold uppercase tracking-[0.28em] text-emerald-800 select-none"
+                style={{
+                  background:
+                    'repeating-linear-gradient(45deg, rgba(16,185,129,0.12) 0 6px, rgba(16,185,129,0.04) 6px 12px)',
+                  border: '2px double #059669',
+                  borderRadius: '2px',
+                  boxShadow:
+                    '0 0 0 2px #ecfdf5, 0 2px 6px rgba(5,150,105,0.25), inset 0 0 0 1px rgba(255,255,255,0.5)',
+                  textShadow: '0 1px 0 rgba(255,255,255,0.6)',
+                }}>
+                <span
+                  aria-hidden
+                  className="flex items-center justify-center h-5 w-5 rounded-full bg-emerald-600 text-white shadow-sm"
+                  style={{ boxShadow: '0 0 0 2px rgba(255,255,255,0.7)' }}>
+                  <Check size={12} strokeWidth={4} />
+                </span>
+                Posted
+              </span>
+            )}
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5">
+              <span className="text-[11px] text-slate-400 uppercase tracking-wide">Net Amount</span>
+              <span className="text-base font-semibold text-slate-800 tabular-nums">{money(net)}</span>
+            </div>
           </div>
         </div>
 
