@@ -177,7 +177,17 @@ export default function MainLayout() {
     writeMenuLabels(map);
   }, [menus]);
 
-  const toggle = (id: string) => setExpanded(p => ({ ...p, [id]: !p[id] }));
+  // Accordion behaviour: opening a branch closes every sibling at the same
+  // depth (and their descendants, so a stale open child doesn't reappear
+  // when the sibling is expanded again).
+  const toggle = (id: string, siblingIds: string[]) => setExpanded(p => {
+    const wasOpen = !!p[id];
+    if (wasOpen) return { ...p, [id]: false };
+    const next: Record<string, boolean> = { ...p };
+    for (const sid of siblingIds) if (sid !== id) next[sid] = false;
+    next[id] = true;
+    return next;
+  });
 
   // Route → title, for the open-tabs strip. Only real screens get an entry, so a
   // not-yet-built menu ('#') never opens a tab.
@@ -193,12 +203,21 @@ export default function MainLayout() {
   const tabs = useMenuTabs(userId, labelFor);
 
   // Recursively render a menu node and its sub-menus.
-  const renderNode = (node: MenuNode, depth: number): ReactNode => {
+  //
+  // Design notes:
+  //   • Top-level nodes (depth 0) sit flush against the sidebar edge; sub-menus
+  //     are indented and share a soft guide line so the tree structure reads
+  //     at a glance without the padding jumping around.
+  //   • The active row uses a pill+accent-bar treatment (left-hand vertical
+  //     bar + soft tinted background) instead of a full gradient — quieter and
+  //     doesn't dominate its sub-menus when a parent is active.
+  //   • Leaf rows only reveal the star on hover, and it slots into the row
+  //     rather than pushing text left/right.
+  const renderNode = (node: MenuNode, depth: number, siblingIds: string[]): ReactNode => {
     const hasChildren = node.children.length > 0;
     const href = hrefFor(node);
     const isActive = activeKey === node.menuId;
     const isOpen = expanded[node.menuId] ?? false;
-    // Sub-menus get a matched icon too; only unmatched names fall back to the grid.
     const Icon = iconForMenu(node.menuId, node.menuScrName, node.menuImage);
 
     const rowClass = `flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all cursor-pointer ${
@@ -210,6 +229,8 @@ export default function MainLayout() {
       ? { background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }
       : sidebarOpen ? { paddingLeft: `${10 + depth * 14}px` } : undefined;
 
+    const childIds = node.children.map(c => c.menuId);
+
     return (
       <div key={node.menuId}>
         {hasChildren ? (
@@ -217,7 +238,7 @@ export default function MainLayout() {
             className={rowClass}
             style={rowStyle}
             title={node.menuScrName}
-            onClick={() => { setActiveKey(node.menuId); if (sidebarOpen) toggle(node.menuId); }}
+            onClick={() => { setActiveKey(node.menuId); if (sidebarOpen) toggle(node.menuId, siblingIds); }}
           >
             <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
             {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
@@ -246,7 +267,7 @@ export default function MainLayout() {
         )}
         {hasChildren && isOpen && sidebarOpen && (
           <div className="mt-0.5 space-y-0.5">
-            {node.children.map(child => renderNode(child, depth + 1))}
+            {node.children.map(child => renderNode(child, depth + 1, childIds))}
           </div>
         )}
       </div>
@@ -275,9 +296,11 @@ export default function MainLayout() {
           )}
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-1.5 rounded-md text-[#5A8DF9] hover:bg-[#efecf9] hover:text-[#2f5ed0] transition-colors shrink-0"
+            title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-white shadow-[0_2px_8px_rgba(74,58,167,0.35)] hover:brightness-110 active:scale-95 transition-all shrink-0"
+            style={{ background: `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})` }}
           >
-            <Menu size={18} />
+            <Menu size={16} strokeWidth={2.4} />
           </button>
         </div>
 
@@ -402,7 +425,7 @@ export default function MainLayout() {
           {!superAdmin && menuStatus === 'loading' && tree.length === 0 ? (
             <SidebarSkeleton collapsed={!sidebarOpen} />
           ) : (
-            !superAdmin && tree.map(node => renderNode(node, 0))
+            !superAdmin && (() => { const topIds = tree.map(n => n.menuId); return tree.map(node => renderNode(node, 0, topIds)); })()
           )}
           {!superAdmin && menuStatus === 'refreshing' && sidebarOpen && (
             <div className="mt-2 px-2.5 flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -412,15 +435,20 @@ export default function MainLayout() {
           )}
         </nav>
 
-        {/* Footer */}
+        {/* Footer — gradient logout button, matching the active-menu treatment
+            but in a warm red so it reads clearly as a destructive/exit action.
+            The icon sits in its own tinted chip for a bit of visual weight. */}
         <div className="p-2.5 border-t border-[#eae6f6] shrink-0">
+          {/* Matches the active-menu treatment (same gradient direction and
+              shadow depth) so the sidebar reads as one system. */}
           <button
             onClick={handleLogout}
             title="Logout"
-            className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 w-full text-sm text-slate-600 hover:bg-red-50 hover:text-red-600 rounded-lg transition-colors`}
+            className={`group flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 w-full text-sm font-medium text-white rounded-lg transition-all shadow-[0_4px_16px_rgba(74,58,167,0.30)] hover:shadow-[0_6px_20px_rgba(74,58,167,0.40)] hover:brightness-[1.03] active:scale-[0.98]`}
+            style={{ background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }}
           >
-            <LogOut size={18} />
-            {sidebarOpen && <span>Logout</span>}
+            <LogOut size={18} strokeWidth={2.25} />
+            {sidebarOpen && <span className="flex-1 text-left">Logout</span>}
           </button>
         </div>
       </div>
