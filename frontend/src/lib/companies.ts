@@ -126,3 +126,16 @@ export const fetchAccountingYear = (compCode: string) =>
 export const fetchCompParameter = (compCode: string, code: string) =>
   api<{ compCode: string; code: string; value: string | null }>(
     `/api/companies/${encodeURIComponent(compCode)}/parameter/${encodeURIComponent(code)}`);
+
+/** Trailing-12-month revenue for the company (real invoice totals). */
+export interface CompanyRevenueData {
+  compCode: string;
+  months: { m: string; v: number }[];
+  thisYear: number;
+  lastYear: number;
+  yoyPct: number;
+  total: number;
+  orders: number;
+}
+export const fetchCompanyRevenue = (compCode: string) =>
+  api<CompanyRevenueData>(`/api/companies/${encodeURIComponent(compCode)}/revenue`);

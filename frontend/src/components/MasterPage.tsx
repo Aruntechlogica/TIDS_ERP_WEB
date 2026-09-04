@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
-  Plus, Search, Loader2, RefreshCw, Pencil, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
+  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
 } from 'lucide-react';
 import {
   listMaster, listMasterPage, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
@@ -193,24 +193,25 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
               <tbody className="divide-y divide-slate-100">
                 {visibleRows.map(r => {
                   const id = rowId(r, config.keyFields);
+                  const openEdit = () => navigate(`/m/${config.key}/${encodeURIComponent(id)}/edit`);
                   return (
-                    <tr key={id} className="hover:bg-slate-50/60 transition-colors">
+                    <tr
+                      key={id}
+                      onClick={openEdit}
+                      className="hover:bg-slate-50 cursor-pointer transition-colors"
+                    >
                       {config.columns.map(c => (
                         <td key={c.field} className={`px-4 py-3 ${c.secondary ? 'hidden md:table-cell' : ''}`}>
                           <Cell row={r} field={c.field} kind={c.kind} isKey={c.field === config.keyFields[0]} />
                         </td>
                       ))}
                       <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {/* Row click opens the edit page (like the invoice list);
+                            the delete affordance still needs its own button. */}
                         <button
-                          onClick={() => navigate(`/m/${config.key}/${encodeURIComponent(id)}/edit`)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 border border-slate-200 hover:border-[#6a96f7] hover:text-[#2a54c0] transition-all"
-                        >
-                          <Pencil size={13} /> Edit
-                        </button>
-                        <button
-                          onClick={() => setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` })}
+                          onClick={e => { e.stopPropagation(); setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` }); }}
                           title="Delete this record"
-                          className="ml-2 inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
+                          className="inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
                         >
                           <Trash2 size={14} />
                         </button>

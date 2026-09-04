@@ -5,15 +5,16 @@ import { useMemo, useState, useEffect } from 'react';
 import { TrendingUp, TrendingDown, ArrowUpRight, CalendarDays } from 'lucide-react';
 import { AreaChart, Area, ResponsiveContainer, XAxis, Tooltip as RTooltip } from 'recharts';
 import type { MasterExtraProps } from '../../lib/masters/registry';
-import { fetchAccountingYear } from '../../lib/companies';
+import { fetchAccountingYear, fetchCompanyRevenue, type CompanyRevenueData } from '../../lib/companies';
 
 const ACCENT = '#2a54c0';
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 
 /**
- * Sample figures for now (deterministic per company code) — swap for a real
- * finance endpoint (e.g. GET /api/master/company/{code}/revenue) later; the
- * panel's markup stays as-is.
+ * Real revenue panel — pulls trailing 12-month invoice totals for the company
+ * from GET /api/companies/{code}/revenue. Falls back to a deterministic sample
+ * only while the request is in flight or when the endpoint fails (offline /
+ * pre-migration DB) so the panel is never blank.
  */
 export default function CompanyRevenue({ row, config }: MasterExtraProps) {
   const compCode = asStr(row[config.keyFields[0]]);
@@ -35,7 +36,23 @@ export default function CompanyRevenue({ row, config }: MasterExtraProps) {
     return () => { live = false; };
   }, [compCode]);
 
-  const data = useMemo(() => buildRevenue(compCode), [compCode]);
+  // Real revenue rollup from OT_INVOICE_HEAD. `live` gates the sample fallback
+  // (which stays as the loading skeleton) once the real numbers arrive.
+  const [live, setLive] = useState<CompanyRevenueData | null>(null);
+  const [liveErr, setLiveErr] = useState(false);
+  useEffect(() => {
+    if (!compCode) { setLive(null); setLiveErr(false); return; }
+    let alive = true;
+    setLive(null); setLiveErr(false);
+    fetchCompanyRevenue(compCode)
+      .then(r => { if (alive) setLive(r); })
+      .catch(e => { if (alive) { setLiveErr(true); console.warn('company revenue:', e); } });
+    return () => { alive = false; };
+  }, [compCode]);
+
+  const sample = useMemo(() => buildRevenue(compCode), [compCode]);
+  const data = live ?? sample;
+  const isSample = !live;
   const fmt = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(0)}K` : `${n}`;
   const up = data.yoyPct >= 0;
 
@@ -46,7 +63,19 @@ export default function CompanyRevenue({ row, config }: MasterExtraProps) {
           <h3 className="text-sm font-semibold text-slate-800">Revenue</h3>
           <p className="text-xs text-slate-400 truncate">{name || compCode}</p>
         </div>
-        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-600 border border-amber-100">Sample</span>
+        {isSample ? (
+          <span
+            title={liveErr ? 'Live figures unavailable — showing sample data.' : 'Loading real figures…'}
+            className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+              liveErr
+                ? 'bg-amber-50 text-amber-600 border-amber-100'
+                : 'bg-slate-50 text-slate-400 border-slate-200'
+            }`}>
+            {liveErr ? 'Sample' : 'Loading…'}
+          </span>
+        ) : (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-600 border border-emerald-100">Live · 12 mo</span>
+        )}
       </div>
 
       {acntYear && (
