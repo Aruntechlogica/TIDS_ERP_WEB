@@ -444,11 +444,22 @@ export default function MainLayout() {
           <button
             onClick={handleLogout}
             title="Logout"
-            className={`group flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 w-full text-sm font-medium text-white rounded-lg transition-all shadow-[0_4px_16px_rgba(74,58,167,0.30)] hover:shadow-[0_6px_20px_rgba(74,58,167,0.40)] hover:brightness-[1.03] active:scale-[0.98]`}
-            style={{ background: `linear-gradient(to left, ${ACCENT_LIGHT}, ${ACCENT})` }}
+            className={`group relative flex items-center ${sidebarOpen ? 'gap-3 px-3' : 'justify-center px-0'} py-2 w-full overflow-hidden rounded-lg border border-[#dbe4f6] bg-gradient-to-r from-[#eef3fc] via-white to-[#eef3fc] transition-all hover:border-[#6a96f7] hover:shadow-[0_4px_14px_rgba(42,84,192,0.15)] active:scale-[0.98]`}
           >
-            <LogOut size={18} strokeWidth={2.25} />
-            {sidebarOpen && <span className="flex-1 text-left">Logout</span>}
+            <span
+              className="flex items-center justify-center h-7 w-7 rounded-md text-white shadow-sm transition-transform group-hover:translate-x-0.5"
+              style={{ background: `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})` }}
+            >
+              <LogOut size={15} strokeWidth={2.5} />
+            </span>
+            {sidebarOpen && (
+              <span
+                className="flex-1 text-left text-[11px] font-bold uppercase tracking-[0.2em]"
+                style={{ color: ACCENT }}
+              >
+                Logout
+              </span>
+            )}
           </button>
         </div>
       </div>
