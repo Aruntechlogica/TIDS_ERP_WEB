@@ -55,12 +55,23 @@ export default function Dashboard() {
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
-    fetchDashboard()
-      .then(d => { if (alive) { setData(d); setErr(''); } })
-      .catch(e => { if (alive) setErr((e as Error).message); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    // CompanySwitcher fires 'erp-company-changed' after re-issuing the token.
+    // Re-fetch so every card, chart and KPI reflects the newly-selected company
+    // without the user having to reload the page.
+    const load = () => {
+      setLoading(true);
+      fetchDashboard()
+        .then(d => { if (alive) { setData(d); setErr(''); } })
+        .catch(e => { if (alive) setErr((e as Error).message); })
+        .finally(() => { if (alive) setLoading(false); });
+    };
+    load();
+    const onCompChange = () => load();
+    window.addEventListener('erp-company-changed', onCompChange);
+    return () => {
+      alive = false;
+      window.removeEventListener('erp-company-changed', onCompChange);
+    };
   }, []);
 
   if (loading) {

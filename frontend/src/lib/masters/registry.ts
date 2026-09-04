@@ -301,6 +301,7 @@ export const MASTERS: Record<string, MasterConfig> = {
     ],
     searchKeys: ['suppCode', 'suppName', 'suppShortName', 'suppPhone', 'suppVatNo'],
     renderExtra: lazy(() => import('../../components/masters/SupplierChildren')),
+    extraOnCreate: true,
   },
 
   // ── Item Group (OM_ITEM_GROUP) — with Sub Group + Division child grids. ──
@@ -429,6 +430,7 @@ export const MASTERS: Record<string, MasterConfig> = {
     ],
     searchKeys: ['itemCode', 'itemName', 'itemShortName', 'itemBrand'],
     renderExtra: lazy(() => import('../../components/masters/ItemChildren')),
+    extraOnCreate: true,
   },
 
   // ── Customer Group (OM_CUST_GROUP) ──

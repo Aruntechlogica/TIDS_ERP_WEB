@@ -5,7 +5,7 @@
 // (OM_SALESMAN_COMP) and "salesmancompdivn" (OM_SALESMAN_COMP_DIVN) — so this
 // panel reuses the generic endpoints rather than needing bespoke ones.
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Plus, Trash2, Loader2, X, ChevronRight, Building2, RotateCcw } from 'lucide-react';
+import { Plus, Trash2, Loader2, X, ChevronRight, Building2, RotateCcw, Layers } from 'lucide-react';
 import {
   listMaster, createMaster, updateMaster, deleteMaster, rowId, type MasterRow,
 } from '../../lib/master';
@@ -34,6 +34,8 @@ export default function SalesmanScope({ row, config, isNew }: MasterExtraProps) 
   const [addDivnFor, setAddDivnFor] = useState<string | null>(null);
   const [addDivn, setAddDivn] = useState('');
   const [busy, setBusy] = useState(false);
+  // Same rail + centred-modal pattern used by the customer and division masters.
+  const [modalOpen, setModalOpen] = useState(false);
 
   // The generic list endpoints return every row, so the salesman filter is applied
   // here. Fine at master-data volumes; a server-side filter is the next step if
@@ -54,7 +56,7 @@ export default function SalesmanScope({ row, config, isNew }: MasterExtraProps) 
     finally { setLoading(false); }
   }, [isNew, smCode]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (modalOpen) load(); }, [modalOpen, load]);
 
   const compName = useCallback(
     (code: string) => asStr(allComps.find(c => asStr(c.compCode) === code)?.compName) || code,
@@ -151,14 +153,8 @@ export default function SalesmanScope({ row, config, isNew }: MasterExtraProps) 
   };
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="mb-3">
-        <h3 className="text-sm font-semibold text-slate-800">Companies &amp; Divisions</h3>
-        <p className="text-xs text-slate-400">{comps.length} compan{comps.length === 1 ? 'y' : 'ies'} assigned</p>
-      </div>
-
-      {/* Assignments are dropdown-driven, so there are no fields to annotate —
-          failures surface as a toast rather than a banner in the panel. */}
+    // Panel background matches the form (repaints over the wrapper's slate-50 tint).
+    <div className="-m-5 bg-white px-3 pt-3 flex flex-col min-h-full">
       {err && (
         <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-red-600 text-white text-sm max-w-sm">
           <span className="flex-1">{err}</span>
@@ -166,7 +162,54 @@ export default function SalesmanScope({ row, config, isNew }: MasterExtraProps) 
         </div>
       )}
 
-      {/* Assign a company */}
+      {/* Rail — single pill mirrors CustomerCompanies / DivisionDepartments. */}
+      <nav className="flex flex-col gap-2 w-full">
+        <button
+          type="button"
+          onClick={() => setModalOpen(true)}
+          className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-all border ${
+            modalOpen ? 'text-white shadow-md border-transparent' : 'text-slate-700 bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'
+          }`}
+          style={modalOpen ? { background: `linear-gradient(135deg, #2a54c0, #2a54c0cc)` } : undefined}
+        >
+          <span className="h-7 w-7 shrink-0 rounded-md flex items-center justify-center"
+            style={modalOpen ? { background: 'rgba(255,255,255,0.22)', color: 'white' } : { background: '#eef3ff', color: '#2a54c0' }}>
+            <Building2 size={14} />
+          </span>
+          <span className="truncate">Companies &amp; Divisions</span>
+          {comps.length > 0 && (
+            <span className={`ml-auto shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${modalOpen ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              {comps.length}
+            </span>
+          )}
+        </button>
+      </nav>
+
+      {!modalOpen ? null : (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-6" onClick={() => setModalOpen(false)}>
+        <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px]" />
+        <aside onClick={e => e.stopPropagation()}
+          className="relative w-[560px] max-w-[92vw] h-[min(560px,85vh)] bg-white shadow-2xl rounded-2xl flex flex-col overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+            <div className="h-9 w-9 rounded-lg flex items-center justify-center text-white shadow-sm shrink-0" style={{ background: GRADIENT }}>
+              <Layers size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Salesman</p>
+              <h4 className="text-sm font-semibold text-slate-800 truncate">Companies &amp; Divisions</h4>
+            </div>
+            <button type="button" onClick={() => setModalOpen(false)}
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col px-5 py-4 overflow-hidden">
+            <div className="mb-3">
+              <p className="text-xs text-slate-400">{comps.length} compan{comps.length === 1 ? 'y' : 'ies'} assigned</p>
+            </div>
+
+            {/* Assign a company */}
       <div className="flex items-end gap-2 mb-3">
         <div className="flex-1 min-w-0">
           <SearchableSelect
@@ -279,6 +322,10 @@ export default function SalesmanScope({ row, config, isNew }: MasterExtraProps) 
           </div>
         )}
       </div>
+          </div>
+        </aside>
+      </div>
+      )}
     </div>
   );
 }

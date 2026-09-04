@@ -2,7 +2,8 @@
 // and Suppliers (OM_SUPP_ITEM). Mounted via MasterConfig.renderExtra; each grid
 // reuses its generic child-master endpoints, filtered to the current item.
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Loader2, Check, X, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, Loader2, Check, X, AlertTriangle, Layers, Ruler, Barcode as BarcodeIcon, Truck } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import {
   listMaster, createMaster, deleteMaster, rowId, ApiError, type MasterRow,
 } from '../../lib/master';
@@ -18,12 +19,19 @@ const asNum = (v: unknown) => (v == null || v === '' ? 0 : Number(v));
 const today = () => new Date().toISOString().slice(0, 10);
 
 type Tab = 'uom' | 'barcode' | 'suppliers';
+// Rail meta — same look as CustomerCompanies / DivisionDepartments / SupplierChildren.
+const NAV_META: Record<Tab, { label: string; icon: LucideIcon; accent: string; tint: string }> = {
+  uom:       { label: 'UOM',       icon: Ruler,       accent: '#2a54c0', tint: '#eef3ff' },
+  barcode:   { label: 'Barcode',   icon: BarcodeIcon, accent: '#7c3aed', tint: '#f1ebff' },
+  suppliers: { label: 'Suppliers', icon: Truck,       accent: '#0ea5a4', tint: '#e6fbfa' },
+};
 
 export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
   const itemCode = asStr(row[config.keyFields[0]]);
   const blocked = isNew || !itemCode;
 
   const [tab, setTab] = useState<Tab>('uom');
+  const [modalTab, setModalTab] = useState<Tab | null>(null);
   const [uoms, setUoms] = useState<MasterRow[]>([]);
   const [barcodes, setBarcodes] = useState<MasterRow[]>([]);
   const [suppItems, setSuppItems] = useState<MasterRow[]>([]);
@@ -53,7 +61,7 @@ export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
     finally { setLoading(false); }
   }, [blocked, itemCode]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (modalTab) load(); }, [modalTab, load]);
 
   const uomName = (c: string) => asStr(uomList.find(r => asStr(r.uomCode) === c)?.uomName) || c;
   const suppName = (c: string) => asStr(suppList.find(r => asStr(r.suppCode) === c)?.suppName) || c;
@@ -118,8 +126,11 @@ export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
   };
   const adding = tab === 'uom' ? uomDraft != null : tab === 'barcode' ? bcDraft != null : siDraft != null;
 
+  const rowCount = tab === 'uom' ? uoms.length : tab === 'barcode' ? barcodes.length : suppItems.length;
+
   return (
-    <div className="flex flex-col h-full">
+    // Same shell as the other masters (rail + centred modal).
+    <div className="-m-5 bg-white px-3 pt-3 flex flex-col min-h-full">
       {err && (
         <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-red-600 text-white text-sm max-w-sm">
           <span className="flex-1">{err}</span>
@@ -127,21 +138,68 @@ export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
         </div>
       )}
 
-      <div className="flex items-center gap-2 mb-3">
-        {(['uom', 'barcode', 'suppliers'] as Tab[]).map(t => (
-          <button key={t} type="button" onClick={() => setTab(t)}
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold ${tab === t ? 'text-white shadow-sm' : 'text-slate-500 bg-slate-100 hover:bg-slate-200'}`}
-            style={tab === t ? { background: GRADIENT } : undefined}>
-            {t === 'uom' ? 'UOM' : t === 'barcode' ? 'Barcode' : 'Suppliers'}
-          </button>
-        ))}
-        <button type="button" onClick={startAdd} disabled={adding || blocked}
-          className="ml-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm disabled:opacity-50" style={{ background: GRADIENT }}>
-          <Plus size={13} /> Add
-        </button>
-      </div>
+      {/* Rail — one pill per child grid. */}
+      <nav className="flex flex-col gap-2 w-full">
+        {(['uom', 'barcode', 'suppliers'] as Tab[]).map(t => {
+          const active = modalTab === t;
+          const meta = NAV_META[t];
+          const Icon = meta.icon;
+          const count = t === 'uom' ? uoms.length : t === 'barcode' ? barcodes.length : suppItems.length;
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() => { setTab(t); setModalTab(t); }}
+              className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-all border ${
+                active ? 'text-white shadow-md border-transparent' : 'text-slate-700 bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'
+              }`}
+              style={active ? { background: `linear-gradient(135deg, ${meta.accent}, ${meta.accent}cc)` } : undefined}
+            >
+              <span className="h-7 w-7 shrink-0 rounded-md flex items-center justify-center"
+                style={active ? { background: 'rgba(255,255,255,0.22)', color: 'white' } : { background: meta.tint, color: meta.accent }}>
+                <Icon size={14} />
+              </span>
+              <span className="truncate">{meta.label}</span>
+              {count > 0 && (
+                <span className={`ml-auto shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
-      <div className="flex-1 overflow-auto rounded-xl border border-slate-200/70">
+      {!modalTab ? null : (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-6" onClick={() => setModalTab(null)}>
+        <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px]" />
+        <aside onClick={e => e.stopPropagation()}
+          className="relative w-[640px] max-w-[92vw] h-[min(600px,85vh)] bg-white shadow-2xl rounded-2xl flex flex-col overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+            <div className="h-9 w-9 rounded-lg flex items-center justify-center text-white shadow-sm shrink-0" style={{ background: GRADIENT }}>
+              <Layers size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Item</p>
+              <h4 className="text-sm font-semibold text-slate-800 truncate">{NAV_META[tab].label}</h4>
+            </div>
+            <button type="button" onClick={() => setModalTab(null)}
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col px-5 py-4 overflow-hidden">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-xs text-slate-400">{rowCount} row{rowCount === 1 ? '' : 's'}</p>
+              <button type="button" onClick={startAdd} disabled={adding || blocked}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm disabled:opacity-50"
+                style={{ background: GRADIENT }}>
+                <Plus size={13} /> Add
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto rounded-xl border border-slate-200/70">
         {blocked ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-2 py-10">
             <AlertTriangle size={22} className="text-amber-400" />
@@ -241,6 +299,10 @@ export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
           </div>
         )}
       </div>
+          </div>
+        </aside>
+      </div>
+      )}
     </div>
   );
 }

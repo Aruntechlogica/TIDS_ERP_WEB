@@ -783,6 +783,11 @@ ORDER BY SOH.SOH_DT DESC";
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? txnCode, CancellationToken ct)
     {
+        // Client aborts (React StrictMode double-mount, a fast re-navigation, tab
+        // close) cascade into an ORA-01013 as EF asks Oracle to cancel — that
+        // isn't a server error, it's the request going away. Swallow it here so
+        // it doesn't surface as a 500 and doesn't break into the debugger.
+        try {
         var comp = _currentUser.CompCode;
         var q = _db.OtInvoiceHeads.AsQueryable();
         if (comp != null) q = q.Where(h => h.InvhCompCode == comp);
@@ -854,6 +859,9 @@ ORDER BY SOH.SOH_DT DESC";
             };
         }).ToList();
         return Ok(result);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return new EmptyResult(); }
+        catch (Oracle.ManagedDataAccess.Client.OracleException ex) when (ex.Number == 1013) { return new EmptyResult(); }
     }
 
     // ── Single (header + lines + tax) ───────────────────────────────────

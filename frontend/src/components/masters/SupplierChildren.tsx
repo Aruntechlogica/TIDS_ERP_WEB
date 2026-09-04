@@ -3,7 +3,8 @@
 // reuses the generic master endpoints for its registered child ("supplierterm" /
 // "supplierbank"), filtered to the current supplier.
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Loader2, Check, X, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, Loader2, Check, X, AlertTriangle, Layers, Wallet, Landmark } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import {
   listMaster, createMaster, deleteMaster, rowId, ApiError, type MasterRow,
 } from '../../lib/master';
@@ -17,12 +18,19 @@ const GRADIENT = `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})`;
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 
 type Tab = 'terms' | 'banks';
+// Rail meta — same design as the customer / division / salesman masters.
+const NAV_META: Record<Tab, { label: string; icon: LucideIcon; accent: string; tint: string }> = {
+  terms: { label: 'Payment Terms', icon: Wallet,   accent: '#2a54c0', tint: '#eef3ff' },
+  banks: { label: 'Banks',         icon: Landmark, accent: '#0ea5a4', tint: '#e6fbfa' },
+};
 
 export default function SupplierChildren({ row, config, isNew }: MasterExtraProps) {
   const suppCode = asStr(row[config.keyFields[0]]);
   const blocked = isNew || !suppCode;
 
   const [tab, setTab] = useState<Tab>('terms');
+  // null = no modal open; the rail sets the tab and opens simultaneously.
+  const [modalTab, setModalTab] = useState<Tab | null>(null);
   const [terms, setTerms] = useState<MasterRow[]>([]);      // this supplier's OM_SUPP_TERM rows
   const [banks, setBanks] = useState<MasterRow[]>([]);      // this supplier's OM_SUPP_BANK rows
   const [termList, setTermList] = useState<MasterRow[]>([]); // all OM_TERM, for the dropdown
@@ -48,7 +56,7 @@ export default function SupplierChildren({ row, config, isNew }: MasterExtraProp
     finally { setLoading(false); }
   }, [blocked, suppCode]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (modalTab) load(); }, [modalTab, load]);
 
   const termName = (code: string) =>
     asStr(termList.find(r => asStr(r.termCode) === code)?.termName) || code;
@@ -111,8 +119,11 @@ export default function SupplierChildren({ row, config, isNew }: MasterExtraProp
   };
   const adding = tab === 'terms' ? termDraft != null : bankDraft != null;
 
+  const rowCount = tab === 'terms' ? terms.length : banks.length;
+
   return (
-    <div className="flex flex-col h-full">
+    // Same shell used by CustomerCompanies / DivisionDepartments / SalesmanScope.
+    <div className="-m-5 bg-white px-3 pt-3 flex flex-col min-h-full">
       {err && (
         <div className="fixed bottom-6 right-6 z-[100] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-red-600 text-white text-sm max-w-sm">
           <span className="flex-1">{err}</span>
@@ -120,31 +131,68 @@ export default function SupplierChildren({ row, config, isNew }: MasterExtraProp
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="flex items-center gap-2 mb-3">
-        {(['terms', 'banks'] as Tab[]).map(t => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold ${tab === t ? 'text-white shadow-sm' : 'text-slate-500 bg-slate-100 hover:bg-slate-200'}`}
-            style={tab === t ? { background: GRADIENT } : undefined}
-          >
-            {t === 'terms' ? 'Payment Terms' : 'Banks'}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={startAdd}
-          disabled={adding || blocked}
-          className="ml-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm disabled:opacity-50"
-          style={{ background: GRADIENT }}
-        >
-          <Plus size={13} /> Add
-        </button>
-      </div>
+      {/* Rail — one pill per child grid. Clicking opens the centred modal. */}
+      <nav className="flex flex-col gap-2 w-full">
+        {(['terms', 'banks'] as Tab[]).map(t => {
+          const active = modalTab === t;
+          const meta = NAV_META[t];
+          const Icon = meta.icon;
+          const count = t === 'terms' ? terms.length : banks.length;
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() => { setTab(t); setModalTab(t); }}
+              className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-all border ${
+                active ? 'text-white shadow-md border-transparent' : 'text-slate-700 bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm'
+              }`}
+              style={active ? { background: `linear-gradient(135deg, ${meta.accent}, ${meta.accent}cc)` } : undefined}
+            >
+              <span className="h-7 w-7 shrink-0 rounded-md flex items-center justify-center"
+                style={active ? { background: 'rgba(255,255,255,0.22)', color: 'white' } : { background: meta.tint, color: meta.accent }}>
+                <Icon size={14} />
+              </span>
+              <span className="truncate">{meta.label}</span>
+              {count > 0 && (
+                <span className={`ml-auto shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
-      <div className="flex-1 overflow-auto rounded-xl border border-slate-200/70">
+      {!modalTab ? null : (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-6" onClick={() => setModalTab(null)}>
+        <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px]" />
+        <aside onClick={e => e.stopPropagation()}
+          className="relative w-[620px] max-w-[92vw] h-[min(560px,85vh)] bg-white shadow-2xl rounded-2xl flex flex-col overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+            <div className="h-9 w-9 rounded-lg flex items-center justify-center text-white shadow-sm shrink-0" style={{ background: GRADIENT }}>
+              <Layers size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Supplier</p>
+              <h4 className="text-sm font-semibold text-slate-800 truncate">{NAV_META[tab].label}</h4>
+            </div>
+            <button type="button" onClick={() => setModalTab(null)}
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col px-5 py-4 overflow-hidden">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-xs text-slate-400">{rowCount} row{rowCount === 1 ? '' : 's'}</p>
+              <button type="button" onClick={startAdd} disabled={adding || blocked}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm disabled:opacity-50"
+                style={{ background: GRADIENT }}>
+                <Plus size={13} /> Add
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto rounded-xl border border-slate-200/70">
         {blocked ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-2 py-10">
             <AlertTriangle size={22} className="text-amber-400" />
@@ -275,6 +323,10 @@ export default function SupplierChildren({ row, config, isNew }: MasterExtraProp
           </table>
         )}
       </div>
+          </div>
+        </aside>
+      </div>
+      )}
     </div>
   );
 }
