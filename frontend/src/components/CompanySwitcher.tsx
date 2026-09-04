@@ -6,6 +6,7 @@ import {
 import {
   fetchMyCompanies, selectCompany, getActiveCompCode, companyColor, type Company,
 } from '../lib/companies';
+import { describeDirty } from '../lib/dirtyTracker';
 
 interface Props {
   /** Called after the company (and its token) changed, so the shell can reload. */
@@ -67,6 +68,15 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
 
   const choose = async (c: Company) => {
     if (c.compCode === active) { setOpen(false); return; }
+    // Any open tab has unsaved edits → confirm before we drop them.
+    const dirty = describeDirty();
+    if (dirty) {
+      const ok = window.confirm(
+        `You have unsaved changes in:\n• ${dirty}\n\n` +
+        `Switching to ${c.name} will close every open tab and discard these changes.\nContinue?`,
+      );
+      if (!ok) return;
+    }
     setSwitching(c.compCode); setErr('');
     try {
       await selectCompany(c.compCode);   // re-issues the company-scoped token
@@ -74,7 +84,7 @@ export default function CompanySwitcher({ onSwitched, collapsed = false }: Props
       apply(c);
       setMustChoose(false);
       setOpen(false);
-      onSwitched(c);                     // shell reloads company-scoped menus
+      onSwitched(c);                     // shell reloads company-scoped menus + closes tabs
     } catch (e) { setErr((e as Error).message); }
     finally { setSwitching(null); }
   };

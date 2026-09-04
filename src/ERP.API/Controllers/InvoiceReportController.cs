@@ -72,6 +72,17 @@ public class InvoiceReportController : ControllerBase
 
         using var ms = new MemoryStream();
         report.Export(new PDFExport(), ms);
+
+        // Bump INVH_PRINT_STATUS on each successful print: null/0 → 1, 1 → 2,
+        // 2 → stays 2. Capped so downstream triggers (stock-confirm on 1)
+        // don't re-fire on reprints.
+        await _sql.ExecuteAsync(
+            @"UPDATE OT_INVOICE_HEAD
+                 SET INVH_PRINT_STATUS = LEAST(NVL(INVH_PRINT_STATUS, 0) + 1, 2),
+                     INVH_UPD_DT = SYSDATE
+               WHERE INVH_SYS_ID = :SysId",
+            new { SysId = sysId }, ct);
+
         return File(ms.ToArray(), "application/pdf", $"{head.InvhTxnCode}-{head.InvhNo}.pdf");
     }
 

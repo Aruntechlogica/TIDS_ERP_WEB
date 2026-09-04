@@ -436,7 +436,7 @@ export default function MainLayout() {
 
           {/* Active company — switching re-issues the token and reloads menus. */}
           <div className="min-w-0">
-            <CompanySwitcher onSwitched={loadMenus} />
+            <CompanySwitcher onSwitched={() => { tabs.closeAll(); loadMenus(); }} />
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 justify-self-end">

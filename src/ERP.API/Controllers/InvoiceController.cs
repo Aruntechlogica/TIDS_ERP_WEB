@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
+using System.Data;
+using Dapper;
 using ERP.Application.Common.Interfaces;
 using ERP.Domain.Entities;
 using ERP.Persistence;
@@ -127,31 +130,39 @@ public class InvoiceController : ControllerBase
     //    to the caller's company; returns 0 with source="none" when nothing matches. ──
     [HttpGet("credit-limit")]
     public async Task<IActionResult> CreditLimit(
-        [FromQuery] string custCode, [FromQuery] string? divnCode, CancellationToken ct)
+        [FromQuery] string custCode, [FromQuery] string? divnCode,
+        [FromQuery] string? txnCode, [FromQuery] DateTime? asofDt,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(custCode)) return BadRequest("custCode is required.");
-        var comp = _currentUser.CompCode;
+        var comp = _currentUser.CompCode ?? "";
 
-        if (!string.IsNullOrWhiteSpace(divnCode))
+        var p = new DynamicParameters();
+        p.Add("P_COMP_CODE", comp);
+        p.Add("P_ASOF_DT", asofDt ?? DateTime.Today, DbType.Date);
+        p.Add("P_SUB_ACNT_CODE", custCode);
+        p.Add("P_TXN_CODE", txnCode ?? "");
+        p.Add("P_DIV_CODE", divnCode ?? "");
+        p.Add("P_CREDIT_LIMIT", 0m, DbType.Decimal, ParameterDirection.Output);
+
+        var conn = _db.Database.GetDbConnection();
+        var weOpened = conn.State != ConnectionState.Open;
+        if (weOpened) await _db.Database.OpenConnectionAsync(ct);
+        try
         {
-            const string divSql = @"SELECT CCDO_CREDIT_LIMIT FROM OM_CUST_COMP_DIVN
-                                     WHERE CCDO_CUST_CODE = :CustCode AND CCDO_DIVN_CODE = :DivnCode
-                                       AND (:CompCode IS NULL OR CCDO_COMP_CODE = :CompCode)";
-            var divVal = await _sql.QueryFirstOrDefaultAsync<decimal?>(divSql,
-                new { CustCode = custCode, DivnCode = divnCode, CompCode = comp }, ct);
-            if (divVal != null)
-                return Ok(new { creditLimit = divVal.Value, source = "division" });
+            var tx = _db.Database.CurrentTransaction?.GetDbTransaction();
+            await conn.ExecuteAsync(new CommandDefinition(
+                @"BEGIN PROC_GLMINUSCUR_VAL(:P_COMP_CODE, :P_ASOF_DT, :P_SUB_ACNT_CODE,
+                                            :P_TXN_CODE, :P_DIV_CODE, :P_CREDIT_LIMIT); END;",
+                p, transaction: tx, cancellationToken: ct));
         }
-
-        const string coSql = @"SELECT CCO_CREDIT_LIMIT FROM OM_CUST_COMP
-                                WHERE CCO_CUST_CODE = :CustCode
-                                  AND (:CompCode IS NULL OR CCO_COMP_CODE = :CompCode)";
-        var coVal = await _sql.QueryFirstOrDefaultAsync<decimal?>(coSql,
-            new { CustCode = custCode, CompCode = comp }, ct);
-        if (coVal != null)
-            return Ok(new { creditLimit = coVal.Value, source = "company" });
-
-        return Ok(new { creditLimit = 0m, source = "none" });
+        finally
+        {
+            if (weOpened) await _db.Database.CloseConnectionAsync();
+        }
+        var limit = p.Get<decimal?>("P_CREDIT_LIMIT") ?? 0m;
+        var source = !string.IsNullOrWhiteSpace(divnCode) ? "division" : "company";
+        return Ok(new { creditLimit = limit, source });
     }
 
     // ── Divisions attached to (customer, company) in OM_CUST_COMP_DIVN. Used by
@@ -795,9 +806,54 @@ ORDER BY SOH.SOH_DT DESC";
                 totTax = h.InvhTotTax,
                 totIncTax = h.InvhTotIncTax,
                 aprStatus = h.InvhAprStatus,
+                status = h.InvhStatus,
             })
             .ToListAsync(ct);
-        return Ok(rows);
+
+        // Header InvhTotTax can be stale (older invoices saved before the tax
+        // pipeline was wired up). Recompute totTax the same way the item popup
+        // does: per line, take max(sum(OT_INVOICE_TAX for that line),
+        // INVI_FC_TAX_VAL), then sum those across the invoice.
+        var ids = rows.Select(r => r.sysId).ToList();
+        var lineRows = await _db.OtInvoiceItems
+            .Where(i => ids.Contains(i.InviInvhSysId))
+            .Select(i => new { i.InviInvhSysId, i.InviSysId, i.InviFcTaxVal })
+            .ToListAsync(ct);
+        var taxLineRows = await _db.OtInvoiceTaxes
+            .Where(t => ids.Contains(t.InvxInvhSysId) && t.InvxInviSysId != null)
+            .Select(t => new { InviSysId = t.InvxInviSysId!.Value, t.InvxTaxVal, t.InvxLcVal })
+            .ToListAsync(ct);
+        // Some invoices store the tax value in INVX_LC_VAL (local currency)
+        // and leave INVX_TAX_VAL = 0; take whichever column is populated.
+        var taxByLine = taxLineRows
+            .GroupBy(x => x.InviSysId)
+            .ToDictionary(g => g.Key, g => g.Sum(x =>
+                x.InvxTaxVal > x.InvxLcVal ? x.InvxTaxVal : x.InvxLcVal));
+        var taxByHead = lineRows
+            .GroupBy(l => l.InviInvhSysId)
+            .ToDictionary(g => g.Key, g => g.Sum(l =>
+            {
+                var breakdown = taxByLine.TryGetValue(l.InviSysId, out var b) ? b : 0m;
+                var line = l.InviFcTaxVal ?? 0m;
+                return breakdown > line ? breakdown : line;
+            }));
+
+        var result = rows.Select(r =>
+        {
+            var t = taxByHead.TryGetValue(r.sysId, out var v) ? v : r.totTax;
+            var net = r.docTotal;
+            return new
+            {
+                r.sysId, r.no, r.txnCode, r.date, r.custCode, r.custName,
+                r.divnCode, r.locnCode, r.currCode,
+                docTotal = net,
+                totTax = t,
+                totIncTax = net + t,
+                r.aprStatus,
+                r.status,
+            };
+        }).ToList();
+        return Ok(result);
     }
 
     // ── Single (header + lines + tax) ───────────────────────────────────
@@ -826,17 +882,20 @@ ORDER BY SOH.SOH_DT DESC";
             .Select(t => new
             {
                 sysId = t.InvxSysId, inviSysId = t.InvxInviSysId, taxCode = t.InvxTaxCode,
-                taxPerc = t.InvxTaxPerc, taxVal = t.InvxTaxVal, taxableAmt = t.InvxTaxableAmt,
+                taxPerc = t.InvxTaxPerc, taxVal = t.InvxTaxVal, lcVal = t.InvxLcVal,
+                taxableAmt = t.InvxTaxableAmt,
             })
             .ToListAsync(ct);
 
-        // Per-line tax = sum of OT_INVOICE_TAX rows for that line; the header line
-        // column (INVI_FC_TAX_VAL) can be stale/zero on rows created before the
-        // save wired it up, so the tax rows are the source of truth for display.
+        // Per-line tax = sum of OT_INVOICE_TAX rows for that line. Some invoices
+        // store the value in INVX_LC_VAL (local currency) and leave INVX_TAX_VAL
+        // at 0, so take whichever column is populated. The header line column
+        // INVI_FC_TAX_VAL is only used when the breakdown is missing entirely.
         var taxByLine = tax
             .Where(t => t.inviSysId != null)
             .GroupBy(t => t.inviSysId!.Value)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.taxVal));
+            .ToDictionary(g => g.Key, g => g.Sum(x =>
+                x.taxVal > x.lcVal ? x.taxVal : x.lcVal));
 
         var items = itemRows.Select(i =>
         {
@@ -854,7 +913,11 @@ ORDER BY SOH.SOH_DT DESC";
             };
         }).ToList();
 
-        return Ok(new { header = ToHeaderDto(h), items, tax });
+        var printStatus = await _sql.ExecuteScalarAsync<decimal?>(
+            "SELECT INVH_PRINT_STATUS FROM OT_INVOICE_HEAD WHERE INVH_SYS_ID = :SysId",
+            new { SysId = sysId }, ct);
+
+        return Ok(new { header = ToHeaderDto(h, (int?)printStatus), items, tax });
     }
 
     // ── Create (header + lines + tax in one transaction) ────────────────
@@ -1320,11 +1383,12 @@ ORDER BY SOH.SOH_DT DESC";
         // which was hanging SaveItems.
         var taxRows = await _db.OtInvoiceTaxes
             .Where(t => t.InvxInvhSysId == sysId && t.InvxInviSysId != null)
-            .Select(t => new { InviSysId = t.InvxInviSysId!.Value, Val = t.InvxTaxVal })
+            .Select(t => new { InviSysId = t.InvxInviSysId!.Value, t.InvxTaxVal, t.InvxLcVal })
             .ToListAsync(ct);
         var taxLookup = taxRows
             .GroupBy(x => x.InviSysId)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.Val));
+            .ToDictionary(g => g.Key, g => g.Sum(x =>
+                x.InvxTaxVal > x.InvxLcVal ? x.InvxTaxVal : x.InvxLcVal));
 
         return rows.Select(i =>
         {
@@ -1869,9 +1933,10 @@ ORDER BY SOH.SOH_DT DESC";
         return null;
     }
 
-    private static object ToHeaderDto(OtInvoiceHead h) => new
+    private static object ToHeaderDto(OtInvoiceHead h, int? printStatus = null) => new
     {
         sysId = h.InvhSysId, no = h.InvhNo, txnCode = h.InvhTxnCode, date = h.InvhDt,
+        printStatus,
         refFrom = h.InvhRefFrom, refTxnCode = h.InvhRefTxnCode, refNo = h.InvhRefNo,
         custCode = h.InvhCustCode, custName = h.InvhCustName, custPhone = h.InvhCustPhone,
         locnCode = h.InvhLocnCode, delLocnCode = h.InvhDelLocnCode,

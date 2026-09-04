@@ -109,6 +109,33 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference();
 }
 
+// Swallow client-aborted requests globally. When the browser cancels
+// (page refresh, navigation, unmount) ASP.NET propagates a
+// CancellationToken; any in-flight DB read then throws
+// OperationCanceledException (Oracle wraps it as ORA-01013).
+// That's a benign cancellation, not a server error — 499 (client
+// closed request) is written and the exception is not rethrown.
+// NOTE: no `when` filter — a filter defers the catch, so VS's
+// "break on user-unhandled" still stops on the throw before it
+// decides the exception is caught. An unconditional catch is
+// treated as user-handled and skipped.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (OperationCanceledException)
+    {
+        if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 499;
+    }
+    catch (Exception ex) when (ex.GetType().FullName == "Oracle.ManagedDataAccess.Client.OracleException"
+                               && ex.Message.Contains("ORA-01013"))
+    {
+        // Oracle sometimes surfaces the cancel as OracleException instead of
+        // OperationCanceledException. Match by name so ERP.API doesn't need a
+        // direct dependency on Oracle.ManagedDataAccess.
+        if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 499;
+    }
+});
+
 app.UseCors("CorsPolicy");
 app.UseSession();              // must precede auth — WebAuthn challenges live here
 app.UseAuthentication();

@@ -73,6 +73,12 @@ public class DapperSqlQuery : ISqlQuery
     /// Opens the EF connection through EF's own API, runs the query, and only
     /// closes it again if we were the ones who opened it — otherwise we'd close
     /// a connection EF is still using.
+    ///
+    /// If the caller's CancellationToken fires (browser refresh / navigation),
+    /// Oracle raises ORA-01013 either as OperationCanceledException or as a
+    /// bare OracleException. Both are normalised to OperationCanceledException
+    /// here so upstream code sees a single cancellation shape and Visual
+    /// Studio's "break on user-unhandled" doesn't stop for the Oracle throw.
     /// </summary>
     private async Task<TResult> RunAsync<TResult>(
         Func<IDbConnection, IDbTransaction?, Task<TResult>> run, CancellationToken ct)
@@ -89,9 +95,18 @@ public class DapperSqlQuery : ISqlQuery
             var tx = _context.Database.CurrentTransaction?.GetDbTransaction();
             return await run(conn, tx);
         }
+        catch (Exception ex) when (
+            ct.IsCancellationRequested &&
+            (ex is OperationCanceledException ||
+             (ex.GetType().FullName == "Oracle.ManagedDataAccess.Client.OracleException"
+              && ex.Message.Contains("ORA-01013"))))
+        {
+            throw new OperationCanceledException("Request cancelled by client.", ex, ct);
+        }
         finally
         {
-            if (weOpened) await _context.Database.CloseConnectionAsync();
+            try { if (weOpened) await _context.Database.CloseConnectionAsync(); }
+            catch { /* connection may already be closed on cancel */ }
         }
     }
 }

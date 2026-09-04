@@ -24,6 +24,7 @@ export interface InvListRow {
   custCode: string; custName: string | null; divnCode: string; locnCode: string;
   currCode: string; docTotal: number | null; totTax: number | null;
   totIncTax: number | null; aprStatus: string;
+  status?: number | null;             // INVH_STATUS — 1 = Confirmed, 2 = Posted
 }
 
 export interface InvItem {
@@ -90,7 +91,7 @@ export interface InvHeader {
 export interface InvHeaderRead extends InvHeader {
   sysId: number; no: number;
   docTotal?: number | null; totTax?: number | null; totIncTax?: number | null;
-  aprStatus?: string; status?: number; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null;
+  aprStatus?: string; status?: number; printStatus?: number | null; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null;
 }
 
 /** Confirm an invoice — runs PROC_TIDS_OPR_CONFIRM (posts stock, sets INVH_STATUS=2). */
@@ -131,9 +132,13 @@ export const fetchSubCurrency = (subAcnt: string) =>
 
 /** Effective credit limit for a customer — division-level when supplied,
  *  otherwise the (customer, company) row on OM_CUST_COMP. */
-export const fetchCreditLimit = (custCode: string, divnCode?: string) => {
+export const fetchCreditLimit = (
+  custCode: string, divnCode?: string, txnCode?: string, asofDt?: string,
+) => {
   const qs = new URLSearchParams({ custCode });
   if (divnCode) qs.set('divnCode', divnCode);
+  if (txnCode) qs.set('txnCode', txnCode);
+  if (asofDt) qs.set('asofDt', asofDt);
   return api<{ creditLimit: number; source: 'division' | 'company' | 'none' }>(
     `/api/invoices/credit-limit?${qs.toString()}`);
 };

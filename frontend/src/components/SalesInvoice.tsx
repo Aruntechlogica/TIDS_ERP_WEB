@@ -26,6 +26,7 @@ import {
 import { listMaster, createMaster, type MasterRow } from '../lib/master';
 import { getActiveCompCode, fetchCompParameter } from '../lib/companies';
 import { useTxnCode } from '../lib/useTxnCode';
+import { registerDirty, clearDirty } from '../lib/dirtyTracker';
 import SearchableSelect from './SearchableSelect';
 import ItemPicker from './ItemPicker';
 
@@ -142,8 +143,22 @@ export default function SalesInvoice() {
   // rather than a hard-coded map that drifts from the database.
   const title = menuLabel || name || (code ? `Invoice (${code})` : 'Sales Invoice');
 
-  const [mode, setMode] = useState<'list' | 'form'>('list');
-  const [editId, setEditId] = useState<number | null>(null);
+  // Persist edit target in the URL (?edit=<id> or ?new=1) so a browser
+  // refresh keeps the user on the same document instead of dropping back
+  // to the list.
+  const initialSearch = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+  const initialEditId = (() => { const v = initialSearch.get('edit'); return v ? Number(v) : null; })();
+  const initialIsNew = initialSearch.get('new') === '1';
+  const [mode, setMode] = useState<'list' | 'form'>(initialEditId != null || initialIsNew ? 'form' : 'list');
+  const [editId, setEditId] = useState<number | null>(initialEditId);
+  const syncUrl = (next: { edit?: number | null; newForm?: boolean }) => {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('edit');
+    u.searchParams.delete('new');
+    if (next.edit != null) u.searchParams.set('edit', String(next.edit));
+    else if (next.newForm) u.searchParams.set('new', '1');
+    window.history.replaceState({}, '', u.toString());
+  };
   const [rows, setRows] = useState<InvListRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
@@ -191,7 +206,13 @@ export default function SalesInvoice() {
     catch (e) { flash('err', (e as Error).message); }
     finally { setLoading(false); }
   }, [code]);
-  useEffect(() => { setMode('list'); load(); }, [load]);
+  useEffect(() => {
+    // Don't yank the user off the form on refresh — respect the URL state
+    // (?edit=<id> or ?new=1) restored by useState initialisers above.
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.get('edit') && sp.get('new') !== '1') setMode('list');
+    load();
+  }, [load]);
 
   // Rows after the search box and date filter are applied — this is what the
   // table renders and what Export/PDF act on, so the output matches the screen.
@@ -208,7 +229,7 @@ export default function SalesInvoice() {
   const listRow = (r: InvListRow) => [
     r.no || `#${r.sysId}`, asStr(r.date).slice(0, 10), r.custName || r.custCode, r.divnCode,
     money(num(r.docTotal)), money(num(r.totTax)), money(num(r.totIncTax)),
-    r.aprStatus === 'A' ? 'Approved' : 'Draft',
+    r.status === 2 ? 'Posted' : r.status === 1 ? 'Confirmed' : r.aprStatus === 'A' ? 'Approved' : 'Draft',
   ];
 
   const exportListCsv = () => {
@@ -244,8 +265,9 @@ export default function SalesInvoice() {
       <InvoiceForm
         code={code} title={title} editId={editId}
         opts={opts} custRows={custRows} cityRows={cityRows} areaRows={areaRows}
-        onBack={() => setMode('list')}
-        onSaved={(m, o) => { flash('ok', m); if (!o?.stay) { setMode('list'); load(); } }}
+        onBack={() => { setMode('list'); setEditId(null); syncUrl({}); }}
+        onIdChange={(id) => { setEditId(id); syncUrl({ edit: id }); }}
+        onSaved={(m, o) => { flash('ok', m); if (!o?.stay) { setMode('list'); setEditId(null); syncUrl({}); load(); } }}
       />
     );
   }
@@ -276,7 +298,7 @@ export default function SalesInvoice() {
             <button onClick={exportListCsv} disabled={!visibleRows.length} title="Export to Excel (CSV)" className="h-9 w-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
             <button onClick={exportListPdf} disabled={!visibleRows.length} title="Export PDF" className="h-9 w-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-rose-600 hover:border-rose-400 hover:shadow-sm disabled:opacity-40"><FileText size={15} /></button>
             <button onClick={load} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-            <button onClick={() => { setEditId(null); setMode('form'); }} disabled={!code} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: GRADIENT }}>
+            <button onClick={() => { setEditId(null); setMode('form'); syncUrl({ newForm: true }); }} disabled={!code} className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: GRADIENT }}>
               <Plus size={16} /> {code ? title : 'Invoice'}
             </button>
           </div>
@@ -315,7 +337,7 @@ export default function SalesInvoice() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleRows.map(r => (
-                  <tr key={r.sysId} onClick={() => { setEditId(r.sysId); setMode('form'); }} className="hover:bg-slate-50 cursor-pointer">
+                  <tr key={r.sysId} onClick={() => { setEditId(r.sysId); setMode('form'); syncUrl({ edit: r.sysId }); }} className="hover:bg-slate-50 cursor-pointer">
                     <td className="px-4 py-3 font-mono text-slate-700">{r.no || `#${r.sysId}`}</td>
                     <td className="px-4 py-3 text-slate-600">{asStr(r.date).slice(0, 10)}</td>
                     <td className="px-4 py-3 text-slate-700">{r.custName || r.custCode}</td>
@@ -324,9 +346,38 @@ export default function SalesInvoice() {
                     <td className="px-4 py-3 text-right tabular-nums text-slate-500 hidden md:table-cell">{money(num(r.totTax))}</td>
                     <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-800">{money(num(r.totIncTax))}</td>
                     <td className="px-4 py-3 text-center">
-                      <span className={`px-2 py-0.5 rounded-full text-xs ${r.aprStatus === 'A' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-amber-50 text-amber-600 border border-amber-100'}`}>
-                        {r.aprStatus === 'A' ? 'Approved' : 'Draft'}
-                      </span>
+                      {(() => {
+                        // INVH_STATUS priority: 2 = Posted (sealed ribbon),
+                        // 1 = Confirmed (blue pill with check), else Draft/Approved.
+                        if (r.status === 2) {
+                          return (
+                            <span
+                              className="relative inline-flex items-center gap-1 pl-2 pr-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-white"
+                              style={{
+                                background: 'linear-gradient(135deg,#0f766e 0%,#10b981 55%,#34d399 100%)',
+                                clipPath: 'polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%)',
+                                boxShadow: '0 1px 4px rgba(16,185,129,0.35)',
+                              }}
+                              title="INVH_STATUS = 2 · Posted">
+                              <Check size={9} strokeWidth={3.5} /> Posted
+                            </span>
+                          );
+                        }
+                        if (r.status === 1) {
+                          return (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-[#1d4ed8] bg-[#dbeafe] border border-[#93c5fd]"
+                              title="INVH_STATUS = 1 · Confirmed">
+                              <Check size={10} strokeWidth={3} /> Confirmed
+                            </span>
+                          );
+                        }
+                        return (
+                          <span className={`px-2 py-0.5 rounded-full text-xs ${r.aprStatus === 'A' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-amber-50 text-amber-600 border border-amber-100'}`}>
+                            {r.aprStatus === 'A' ? 'Approved' : 'Draft'}
+                          </span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -454,10 +505,11 @@ function PrettyDateInput({ value, onChange, className }:
   );
 }
 
-function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, onBack, onSaved }:
+function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, onBack, onSaved, onIdChange }:
   { code: string; title: string; editId: number | null;
     opts: Record<string, Opt[]>; custRows: MasterRow[]; cityRows: MasterRow[]; areaRows: MasterRow[];
-    onBack: () => void; onSaved: (msg: string, opts?: { stay?: boolean }) => void }) {
+    onBack: () => void; onSaved: (msg: string, opts?: { stay?: boolean }) => void;
+    onIdChange?: (id: number) => void }) {
   const [h, setH] = useState<InvHeader>(() => ({ ...emptyHeader(), txnCode: code }));
   const [items, setItems] = useState<InvItem[]>([]);
   // LC (base-currency) conversion factor from the DB function GET_LC_AMT. Fetched
@@ -477,7 +529,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // time, correct after close+reopen".
   const [pullNonce, setPullNonce] = useState(0);
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});   // per-field "… is required"
-  const [record, setRecord] = useState<{ no?: number; aprStatus?: string; status?: number; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
+  const [record, setRecord] = useState<{ no?: number; aprStatus?: string; status?: number; printStatus?: number | null; crUid?: string; crDt?: string; updUid?: string | null; updDt?: string | null }>({});
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
@@ -658,11 +710,11 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   useEffect(() => {
     if (!h.custCode) { setCreditInfo(null); return; }
     let live = true;
-    fetchCreditLimit(h.custCode, h.divnCode || undefined)
+    fetchCreditLimit(h.custCode, h.divnCode || undefined, code || undefined, h.date || undefined)
       .then(r => { if (live) setCreditInfo({ limit: r.creditLimit, source: r.source }); })
       .catch(() => { if (live) setCreditInfo(null); });
     return () => { live = false; };
-  }, [h.custCode, h.divnCode]);
+  }, [h.custCode, h.divnCode, code, h.date]);
 
   // Eligible customers for the selected division (OM_CUSTOMER ⋈ OM_CUST_COMP_DIVN
   // filtered by comp + div + pay-type='CR'). Null until a division is picked;
@@ -978,7 +1030,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
   // and by Cancel (discard unsaved edits).
   const loadInvoice = async (id: number) => {
     const { header, items } = await fetchInvoice(id);
-    const { sysId, no, docTotal, totTax, totIncTax, aprStatus, status, crUid, crDt, updUid, updDt, ...rest } = header;
+    const { sysId, no, docTotal, totTax, totIncTax, aprStatus, status, printStatus, crUid, crDt, updUid, updDt, ...rest } = header;
     void sysId; void docTotal; void totTax; void totIncTax;
     // Server returns full ISO timestamps ("2025-01-15T00:00:00"); <input type="date">
     // needs "YYYY-MM-DD" or it renders empty. Trim every date-ish field before setting.
@@ -989,7 +1041,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
       lpoDt: asStr(rest.lpoDt).slice(0, 10),
       delDt: asStr(rest.delDt).slice(0, 10),
     });
-    setRecord({ no, aprStatus, status, crUid, crDt: asStr(crDt), updUid, updDt: updDt ? asStr(updDt) : null });
+    setRecord({ no, aprStatus, status, printStatus: printStatus ?? null, crUid, crDt: asStr(crDt), updUid, updDt: updDt ? asStr(updDt) : null });
     // Line Tax Val is the tax-function value stored on the line (OT_INVOICE_ITEM.
     // INVI_FC_TAX_VAL, written by BuildLinesAsync from TIDS_TAX_CALCULATE). The toggle
     // breakdown separately reads OT_INVOICE_TAX for its per-component rows.
@@ -1010,6 +1062,19 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     loadInvoice(editId).catch(e => setErr((e as Error).message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId, code]);
+
+  // Register the tab with the dirty tracker when a fresh invoice has been
+  // typed into but not yet saved, or when the Items modal is open with
+  // edits in flight. Company Switcher / sign-out consult this to prompt
+  // before dropping the tab's state.
+  useEffect(() => {
+    const id = `invoice-form-${savedId ?? 'new'}`;
+    const label = `${title}${record.no ? ` #${record.no}` : ' (new — not saved)'}`;
+    const isDirty = (savedId == null && (!!h.custCode || items.length > 0)) || showItems;
+    if (isDirty) registerDirty(id, label);
+    else clearDirty(id);
+    return () => clearDirty(id);
+  }, [savedId, title, record.no, h.custCode, items.length, showItems]);
 
   // NOTE: no document-number preview. With many users creating invoices at once,
   // a previewed number is unreliable — whoever saves first takes it. The number is
@@ -1127,6 +1192,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
       if (savedId == null) {
         const r = await createInvoice({ ...h, txnCode: code });
         setSavedId(r.sysId);
+        onIdChange?.(r.sysId);
         setRecord(p => ({ ...p, no: r.no }));
         setSaving(false);
         setShowItems(true);                 // step two: collect the item grid
@@ -1163,16 +1229,21 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     try { await loadInvoice(savedId); } catch (e) { setErr((e as Error).message); }
   };
 
-  // Print: save the latest header first, then open the PDF (so the print reflects edits).
+  // Print: save the latest header first (skipped when the doc is confirmed —
+  // it is locked from edits), open the PDF, then reload so the button reflects
+  // the bumped INVH_PRINT_STATUS.
   const updateThenPrint = async () => {
     if (savedId == null) return;
     setErr('');
-    if (!checkHeader()) return;
     setSaving(true);
     try {
-      await updateInvoice(savedId, { ...h, txnCode: code });
+      if (!confirmed) {
+        if (!checkHeader()) { setSaving(false); return; }
+        await updateInvoice(savedId, { ...h, txnCode: code });
+      }
       setSaving(false);
       await openInvoicePdf(savedId);
+      try { await loadInvoice(savedId); } catch { /* ignore refresh errors */ }
     } catch (e) { setErr((e as Error).message); setSaving(false); }
   };
 
@@ -1219,6 +1290,29 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                 <span className="ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 uppercase tracking-wide bg-slate-100 border border-slate-200">
                   {title}-{record.no}
                 </span>
+                {/* POSTED — INVH_STATUS = 2. Ribbon-tag look: notched right
+                    edge, deep-teal gradient, a lock glyph, and a soft glow so
+                    it reads as "sealed to the ledger" without another rounded
+                    pill visually competing with the doc-no chip. */}
+                {record.status === 2 && (
+                  <span
+                    className="ml-2 relative select-none inline-flex items-center gap-1.5 pl-2.5 pr-4 py-1 text-[11px] font-bold uppercase tracking-[0.22em] text-white"
+                    style={{
+                      background: 'linear-gradient(135deg, #0f766e 0%, #10b981 55%, #34d399 100%)',
+                      clipPath: 'polygon(0 0, 100% 0, calc(100% - 8px) 50%, 100% 100%, 0 100%)',
+                      boxShadow: '0 2px 8px rgba(16,185,129,0.35), inset 0 -1px 0 rgba(0,0,0,0.12)',
+                      textShadow: '0 1px 0 rgba(0,0,0,0.15)',
+                    }}
+                    title="INVH_STATUS = 2 · Sealed to the ledger">
+                    <Check size={11} strokeWidth={3.5} />
+                    Posted
+                    <span
+                      aria-hidden
+                      className="absolute left-1 top-1/2 h-1 w-1 rounded-full bg-white/60"
+                      style={{ transform: 'translateY(-50%)' }}
+                    />
+                  </span>
+                )}
               </>
             ) : (
               <h1 className="text-sm font-semibold text-slate-800">{editId != null ? `Edit ${title}` : `Add New ${title} Details`}</h1>
@@ -1254,6 +1348,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
             </div>
 
             <div className="flex-1 min-h-0 overflow-auto px-6 pt-6 pb-6 flex flex-col">
+              <fieldset disabled={confirmed} style={{ display: 'contents' }}>
               {tab === 'Invoice Info' && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div><label className={label}>Code</label><input className={ro} value={code} readOnly /></div>
@@ -1391,14 +1486,14 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 
               {tab === 'Customer Info' && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className="md:col-span-2"><label className={label}>Customer Name</label><input className={field} value={asStr(h.custName)} maxLength={60} onChange={e => set({ custName: e.target.value })} /></div>
+                  <div className="md:col-span-2"><label className={label}>Customer Name</label><input className={ro} value={asStr(h.custName)} readOnly /></div>
                   <div><label className={label}>Phone</label><input className={field} value={asStr(h.custPhone)} maxLength={15} onChange={e => set({ custPhone: e.target.value })} /></div>
                   <div><label className={label}>Address 1</label><input className={field} value={asStr(h.custAdd1)} maxLength={30} onChange={e => set({ custAdd1: e.target.value })} /></div>
                   <div><label className={label}>Address 2</label><input className={field} value={asStr(h.custAdd2)} maxLength={30} onChange={e => set({ custAdd2: e.target.value })} /></div>
                   <div><label className={label}>Address 3</label><input className={field} value={asStr(h.custAdd3)} maxLength={30} onChange={e => set({ custAdd3: e.target.value })} /></div>
-                  <div><label className={label}>Country</label><SearchableSelect value={asStr(h.custCouCode)} onChange={v => set({ custCouCode: v, custCitCode: '', custAreCode: '' })} options={opts.country ?? []} placeholder="Select…" /></div>
-                  <div><label className={label}>City</label><SearchableSelect value={asStr(h.custCitCode)} onChange={v => set({ custCitCode: v, custAreCode: '' })} options={cityOptsFor(asStr(h.custCouCode))} placeholder={h.custCouCode ? 'Select…' : 'Pick country first'} /></div>
-                  <div><label className={label}>Area</label><SearchableSelect value={asStr(h.custAreCode)} onChange={v => set({ custAreCode: v })} options={areaOptsFor(asStr(h.custCouCode), asStr(h.custCitCode))} placeholder={h.custCitCode ? 'Select…' : 'Pick city first'} /></div>
+                  <div><label className={label}>Country</label><SearchableSelect value={asStr(h.custCouCode)} onChange={v => set({ custCouCode: v, custCitCode: '', custAreCode: '' })} options={opts.country ?? []} placeholder="Select…" disabled /></div>
+                  <div><label className={label}>City</label><SearchableSelect value={asStr(h.custCitCode)} onChange={v => set({ custCitCode: v, custAreCode: '' })} options={cityOptsFor(asStr(h.custCouCode))} placeholder={h.custCouCode ? 'Select…' : 'Pick country first'} disabled /></div>
+                  <div><label className={label}>Area</label><SearchableSelect value={asStr(h.custAreCode)} onChange={v => set({ custAreCode: v })} options={areaOptsFor(asStr(h.custCouCode), asStr(h.custCitCode))} placeholder={h.custCitCode ? 'Select…' : 'Pick city first'} disabled /></div>
                 </div>
               )}
 
@@ -1424,6 +1519,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                   <div className="md:col-span-3"><label className={label}>Remark</label><textarea className={field} rows={3} value={asStr(h.remark)} maxLength={200} onChange={e => set({ remark: e.target.value })} /></div>
                 </div>
               )}
+              </fieldset>
 
             </div>
 
@@ -1452,30 +1548,19 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
             </div>
 
             {(() => {
-              // Prefer the live per-company/division lookup (OM_CUST_COMP[_DIVN]);
-              // fall back to the customer-master field only if the lookup found
-              // nothing and the master carries a value.
-              const effective =
-                creditInfo && creditInfo.source !== 'none' ? creditInfo.limit :
-                creditLimit != null ? creditLimit : null;
-              const src = creditInfo?.source ?? (creditLimit != null ? 'company' : 'none');
-              const srcLabel =
-                src === 'division' ? 'Per division limit' :
-                src === 'company' ? 'Per company limit' : null;
+              if (!h.custCode) return null;
               return (
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Credit Limit</p>
-                    {srcLabel && (
-                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[#6a96f7]/10 text-[#2a54c0]">{srcLabel}</span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-lg font-semibold text-slate-800 tabular-nums">
-                    {effective == null ? '—' : money(effective)}
-                  </p>
-                  {custRow && <p className="mt-0.5 text-xs text-slate-400 truncate">{asStr(custRow.custName)}</p>}
-                  {effective == null && h.custCode && (
-                    <p className="mt-1 text-[11px] text-amber-500">No credit limit set for this customer / company.</p>
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Credit Limit</p>
+                  {creditInfo == null ? (
+                    <p className="mt-1 text-sm text-slate-400 italic">Calculating…</p>
+                  ) : (
+                    <>
+                      <p className="mt-1 text-lg font-semibold text-slate-800 tabular-nums">
+                        {money(creditInfo.limit)}
+                      </p>
+                      {custRow && <p className="mt-0.5 text-xs text-slate-400 truncate">{asStr(custRow.custName)}</p>}
+                    </>
                   )}
                 </div>
               );
@@ -1500,7 +1585,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
               its items into the invoice's grid (user picks which lines + qty). */}
           {(() => {
             const soSysId = h.refNo != null ? refNoIndex[asStr(h.refNo)] ?? null : null;
-            if (soSysId == null) return null;
+            if (soSysId == null || confirmed) return null;
             return (
               <button
                 onClick={() => setShowItemPull(true)}
@@ -1512,13 +1597,15 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
             );
           })()}
 
-          {/* Update / Save (green) */}
-          <button onClick={saveHeader} disabled={saving}
-            className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm text-white flex items-center gap-1.5 shadow-sm hover:brightness-95 disabled:opacity-60"
-            style={{ background: '#22a355' }}>
-            {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-            {savedId == null ? 'Save' : 'Update'}
-          </button>
+          {/* Update / Save (green) — hidden after confirm since the doc is locked */}
+          {!confirmed && (
+            <button onClick={saveHeader} disabled={saving}
+              className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm text-white flex items-center gap-1.5 shadow-sm hover:brightness-95 disabled:opacity-60"
+              style={{ background: '#22a355' }}>
+              {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+              {savedId == null ? 'Save' : 'Update'}
+            </button>
+          )}
 
           {savedId != null && (
             <>
@@ -1532,21 +1619,25 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
                 <Check size={15} /> {confirmed ? 'Confirmed' : 'Confirm'}
               </button>
 
-              {/* Print (blue) */}
+              {/* Print (blue) — reads "Printed" once INVH_PRINT_STATUS ≥ 1 */}
               <button onClick={updateThenPrint} disabled={saving}
-                title="Update then print (PDF)"
+                title={(record.printStatus ?? 0) > 0 ? 'Reprint (PDF)' : 'Print (PDF)'}
                 className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-60"
                 style={{ background: '#dbeafe', color: '#1d4ed8' }}>
-                <Printer size={15} /> Print
+                <Printer size={15} /> {(record.printStatus ?? 0) > 0 ? 'Printed' : 'Print'}
               </button>
 
-              {/* Cancel — discard unsaved edits (yellow) */}
-              <button onClick={cancelEdits} disabled={saving}
-                title="Discard unsaved changes"
-                className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-60"
-                style={{ background: '#fef3c7', color: '#b45309' }}>
-                Cancel
-              </button>
+              {/* Cancel — discard unsaved edits (yellow). Hidden once the
+                  invoice is confirmed since the header is locked from edits
+                  and there's nothing left to discard. */}
+              {!confirmed && (
+                <button onClick={cancelEdits} disabled={saving}
+                  title="Discard unsaved changes"
+                  className="px-4 py-2 rounded-lg text-sm font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-60"
+                  style={{ background: '#fef3c7', color: '#b45309' }}>
+                  Cancel
+                </button>
+              )}
             </>
           )}
 
@@ -1565,6 +1656,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
           sysId={savedId}
           initial={items}
           locn={asStr(h.locnCode)}
+          readOnly={confirmed}
           onClose={() => setShowItems(false)}
           onSave={saveItems}
         />
@@ -1901,8 +1993,8 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 
 // Large modal collecting the item grid — the second step of adding an invoice,
 // and the item editor when editing.
-function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
-  { title: string; sysId: number; initial: InvItem[]; locn: string; onClose: () => void;
+function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, onSave }:
+  { title: string; sysId: number; initial: InvItem[]; locn: string; readOnly?: boolean; onClose: () => void;
     onSave: (lines: InvItem[]) => Promise<{ items?: (InvItem & { sysId: number })[] } | undefined> }) {
   // Start with one blank line so the grid opens ready to type, rather than empty.
   const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxVal: 0 });
@@ -2182,6 +2274,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
   // change so the handlers always see the current lines.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (readOnly) return;
       // Ctrl/Cmd + S → save (guard the browser's own Save dialog).
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); if (!saving) save(); return; }
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -2228,10 +2321,10 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
         </div>
 
         <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
-          <button onClick={addLine} title="Add item line" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm"><Plus size={16} /></button>
+          {!readOnly && <button onClick={addLine} title="Add item line" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#6a96f7] hover:shadow-sm"><Plus size={16} /></button>}
           <button onClick={exportCsv} disabled={!items.length} title="Export to Excel (CSV)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40"><Download size={15} /></button>
-          <button onClick={downloadTemplate} title="Download import template" className="h-8 px-2.5 flex items-center gap-1 rounded-full border border-slate-200 bg-white text-slate-500 text-xs hover:border-slate-300 hover:shadow-sm"><FileText size={13} /> Template</button>
-          <button onClick={() => fileRef.current?.click()} title="Import from CSV (fill the template first)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#a855f7] hover:shadow-sm"><Upload size={15} /></button>
+          {!readOnly && <button onClick={downloadTemplate} title="Download import template" className="h-8 px-2.5 flex items-center gap-1 rounded-full border border-slate-200 bg-white text-slate-500 text-xs hover:border-slate-300 hover:shadow-sm"><FileText size={13} /> Template</button>}
+          {!readOnly && <button onClick={() => fileRef.current?.click()} title="Import from CSV (fill the template first)" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-[#2a54c0] hover:border-[#a855f7] hover:shadow-sm"><Upload size={15} /></button>}
           <button onClick={printGrid} disabled={!items.length} title="Print items" className="h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:shadow-sm disabled:opacity-40"><Printer size={15} /></button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ''; }} />
@@ -2278,7 +2371,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
           {savedMsg && <span className="text-xs text-emerald-600 flex items-center gap-1"><Check size={12} /> {savedMsg}</span>}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div className={`flex-1 min-h-0 overflow-auto ${readOnly ? '[&_input]:pointer-events-none [&_input]:bg-slate-50 [&_input]:text-slate-500' : ''}`}>
           <table ref={gridRef} onKeyDown={onGridKey} className="w-full text-sm">
             <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
               <tr>
@@ -2339,7 +2432,7 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
                       : <span className="text-slate-500">{money(lineTax(it))}</span>}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
-                  <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>
+                  <td className="px-2 py-1.5 text-center">{!readOnly && <button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button>}</td>
                 </tr>
                 {taxOpen?.i === i && (
                   <tr>
@@ -2364,9 +2457,11 @@ function ItemsModal({ title, sysId, initial, locn, onClose, onSave }:
           <div className="flex items-center gap-3">
             {err && <span className="text-sm text-red-600">{err}</span>}
             <button onClick={requestClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Close</button>
-            <button onClick={save} disabled={saving} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
-              {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save Items
-            </button>
+            {!readOnly && (
+              <button onClick={save} disabled={saving} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
+                {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save Items
+              </button>
+            )}
           </div>
         </div>
       </div>
