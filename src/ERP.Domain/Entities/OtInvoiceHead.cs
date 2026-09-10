@@ -39,6 +39,7 @@ public class OtInvoiceHead
     public string InvhDntofollowFlag { get; set; } = "N";  // INVH_DNTOFOLLOW_FLAG — NOT NULL
     public string InvhAprStatus { get; set; } = "N";       // INVH_APR_STATUS — NOT NULL
     public int? InvhStatus { get; set; }                  // INVH_STATUS — NULL = unconfirmed/editable, 2 = CONFIRMED (via PROC_TIDS_OPR_CONFIRM). Any non-null value locks edits (item trigger OT_INVOICE_ITEM_TRG03)
+    public int? InvhPrintStatus { get; set; }             // INVH_PRINT_STATUS — NULL = never printed; non-null locks edits when the txn's MODPRNYN = 'N'.
     public string InvhCinFlag { get; set; } = "N";         // INVH_CIN_FLAG — NOT NULL
     public string? InvhLpoNo { get; set; }                 // INVH_LPO_NO
     public DateTime? InvhLpoDt { get; set; }               // INVH_LPO_DT

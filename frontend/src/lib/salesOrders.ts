@@ -26,7 +26,7 @@ export interface SoListRow {
 export interface SoItem {
   itemCode: string; uomCode: string; qty: number | null;
   qtyLs?: number | null; rate: number | null; foc?: boolean; desc?: string;
-  discPerc?: number | null;
+  discPerc?: number | null; discVal?: number | null;
   // Tax fields — mirror the invoice line shape so the UI can carry the same
   // columns. Currently the SO backend ignores these on create; keeping them on
   // the client makes the item grid feel identical to the invoice's.
@@ -59,12 +59,17 @@ export const updateSalesOrder = (sysId: number, o: Omit<SoCreate, 'items'> & { i
   });
 /** Replace all lines on an existing SO — mirrors the invoice's items-save flow.
  *  The header totals are recomputed server-side from the new lines. */
+export interface SoItemsSaveResponse {
+  sysId: number;
+  docTotal: number;
+  items?: (SoItem & { sysId?: number })[];
+}
 export const saveSalesOrderItems = (sysId: number, items: SoItem[]) =>
-  api<{ sysId: number; docTotal: number }>(`/api/salesorders/${sysId}/items`, {
+  api<SoItemsSaveResponse>(`/api/salesorders/${sysId}/items`, {
     method: 'POST', body: JSON.stringify(items),
   });
 /** Live per-line tax value from the ERP tax function, for the item grid. */
-export const calcSoTax = (sysId: number, line: { itemCode: string; qty: number; rate: number; discPerc?: number }) =>
+export const calcSoTax = (sysId: number, line: { itemCode: string; uomCode?: string; qty: number; qtyLs?: number; rate: number; discPerc?: number; discVal?: number }) =>
   api<{ taxVal: number; net: number }>(`/api/salesorders/${sysId}/tax-calc`, {
     method: 'POST', body: JSON.stringify(line),
   });

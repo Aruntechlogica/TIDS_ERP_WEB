@@ -25,6 +25,7 @@ import { listMaster, createMaster, type MasterRow } from '../lib/master';
 import { useTxnCode } from '../lib/useTxnCode';
 import SearchableSelect from './SearchableSelect';
 import ItemPicker from './ItemPicker';
+import ItemUomPicker from './ItemUomPicker';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -254,7 +255,7 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
     setItems((items as Array<Record<string, unknown>>).map(i => ({
       itemCode: asStr(i.itemCode), uomCode: asStr(i.uomCode),
       qty: num(i.qty), qtyLs: num(i.qtyLs), rate: num(i.rate),
-      foc: !!i.foc, desc: asStr(i.desc), discPerc: num(i.discPerc),
+      foc: !!i.foc, desc: asStr(i.desc), discPerc: num(i.discPerc), discVal: num(i.discVal),
       taxPerc: 0, taxVal: 0,
     })));
   }, []);
@@ -680,17 +681,19 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
       <div className="flex-1 min-h-0 bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
         <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
-            <button onClick={onBack} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-[#2a54c0]"><ChevronLeft size={18} /></button>
-            <div>
-              <h1 className="text-base font-semibold text-slate-800">
-                {savedInfo ? 'Sales Order' : 'Add New Sales Order Details'}
-              </h1>
-              <p className="text-xs text-slate-400">Sales Orders / {savedInfo ? `SO-${savedInfo.no}` : 'New'}</p>
-            </div>
-            {savedInfo && (
-              <span className="ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 uppercase tracking-wide bg-slate-100 border border-slate-200">
-                SO-{savedInfo.no}
-              </span>
+            <button onClick={onBack} className="h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-[#2a54c0]"><ChevronLeft size={16} /></button>
+            {editId != null || savedInfo ? (
+              <>
+                <h1 className="text-sm font-semibold text-slate-800">Edit</h1>
+                {savedInfo && (
+                  <span className="ml-1 inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-[0.14em] text-[#2a54c0] shadow-sm ring-1 ring-[#c7d7fd]"
+                    style={{ background: 'linear-gradient(135deg,#eef4ff,#e0e9ff 55%,#eee6ff)' }}>
+                    SO-{savedInfo.no}
+                  </span>
+                )}
+              </>
+            ) : (
+              <h1 className="text-sm font-semibold text-slate-800">Add New Sales Order Details</h1>
             )}
           </div>
           <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5">
@@ -945,16 +948,18 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
           onApply={async next => {
             // With a saved header, persist the lines via the items endpoint;
             // without one (shouldn't normally happen — the Items button now
-            // saves first), just keep them in local state.
+            // saves first), just keep them in local state. Mirrors the cash
+            // invoice: modal shows its inline "N items saved" toast, and the
+            // parent screen also surfaces a corner toast for parity.
+            let echoed: SoItem[] | undefined;
             if (savedInfo?.sysId != null) {
-              try {
-                await saveSalesOrderItems(savedInfo.sysId, next);
-                setOk(`Items saved (${next.length} line${next.length === 1 ? '' : 's'}).`);
-                setTimeout(() => setOk(''), 4000);
-              } catch (e) { setErr((e as Error).message); return; }
+              const r = await saveSalesOrderItems(savedInfo.sysId, next);
+              echoed = r.items;
+              // No parent toast — the modal shows its own inline message and
+              // the corner toast on the page behind reads as "in the back".
             }
-            setItems(next);
-            setShowItems(false);
+            setItems(echoed && echoed.length ? echoed : next);
+            return echoed ? { items: echoed } : undefined;
           }}
         />
       )}
@@ -1186,9 +1191,10 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
 // per-item server save for SO yet; "Save Items" applies the grid back to the
 // parent form, which persists everything on Save Order.
 function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }:
-  { title: string; txnCode: string; sysId: number | null; initial: SoItem[]; locn: string; onClose: () => void; onApply: (lines: SoItem[]) => void | Promise<void> }) {
+  { title: string; txnCode: string; sysId: number | null; initial: SoItem[]; locn: string; onClose: () => void;
+    onApply: (lines: SoItem[]) => Promise<{ items?: SoItem[] } | void> | void }) {
   // sysId is required for the per-line tax fetch below.
-  const emptyLine = (): SoItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxPerc: 0, taxVal: 0 });
+  const emptyLine = (): SoItem => ({ itemCode: '', uomCode: '', qty: 1, qtyLs: 0, rate: 0, foc: false, desc: '', discPerc: 0, discVal: 0, taxPerc: 0, taxVal: 0 });
   // Draft persistence — while the modal is open, mirror the grid to
   // localStorage keyed by txn code so an accidental close doesn't lose typed
   // lines. Same approach as the invoice items modal.
@@ -1201,6 +1207,8 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
   }, [draftKey]);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [savedMsg, setSavedMsg] = useState('');
+  const [saving, setSaving] = useState(false);
   const savedSnap = useRef<string>(JSON.stringify(initial));
   const meaningful = (list: SoItem[]) => list.filter(it =>
     (it.itemCode ?? '').trim() !== '' || (it.desc ?? '').trim() !== '' ||
@@ -1208,8 +1216,8 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
     num(it.discPerc) !== 0 || !!it.foc);
   const canon = (list: SoItem[]) => meaningful(list).map(it => ({
     itemCode: (it.itemCode ?? '').trim(), desc: (it.desc ?? '').trim(),
-    uomCode: (it.uomCode ?? '').trim(), qty: num(it.qty), rate: num(it.rate),
-    discPerc: num(it.discPerc), foc: !!it.foc, taxPerc: num(it.taxPerc),
+    uomCode: (it.uomCode ?? '').trim(), qty: num(it.qty), qtyLs: num(it.qtyLs), rate: num(it.rate),
+    discPerc: num(it.discPerc), discVal: num(it.discVal), foc: !!it.foc, taxPerc: num(it.taxPerc),
   }));
 
   // (Removed) The old localStorage draft mirror caused stale item lines to
@@ -1234,17 +1242,27 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
   const refreshTax = async (i: number, it: SoItem) => {
     if (sysId == null) { console.warn('[SO tax] skipped: no sysId — save the header first'); return; }
     if (!it.itemCode?.trim() || num(it.qty) <= 0) { setLine(i, { taxVal: 0 }); return; }
+    // Convert a direct Disc Val entry into the equivalent percent so the
+    // server's taxable net matches the grid's lineNet() when the user typed
+    // Disc Val (Disc % stays 0 in that case).
+    const g = num(it.qty) * num(it.rate);
+    const effPerc = num(it.discVal) > 0 && g > 0
+      ? (num(it.discVal) / g) * 100
+      : num(it.discPerc);
     try {
       const r = await calcSoTax(sysId, {
-        itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: num(it.discPerc),
+        itemCode: it.itemCode, uomCode: it.uomCode,
+        qty: num(it.qty), qtyLs: num(it.qtyLs),
+        rate: num(it.rate), discPerc: effPerc,
       });
       // Log the round trip so a zero server response is distinguishable from a
       // network / auth failure. Remove once the tax pipeline is verified.
-      console.info('[SO tax]', { sysId, itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: num(it.discPerc), server: r });
+      console.info('[SO tax]', { sysId, itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: effPerc, server: r });
       // Stale-response guard: only apply if the line still matches what we sent.
       setItems(p => p.map((row, ix) => (ix === i
         && row.itemCode === it.itemCode && num(row.qty) === num(it.qty)
-        && num(row.rate) === num(it.rate) && num(row.discPerc) === num(it.discPerc))
+        && num(row.rate) === num(it.rate) && num(row.discPerc) === num(it.discPerc)
+        && num(row.discVal) === num(it.discVal))
         ? { ...row, taxVal: r.taxVal } : row));
     } catch (e) {
       console.error('[SO tax] fetch failed', e);
@@ -1268,7 +1286,10 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
   };
 
   const lineGross = (it: SoItem) => num(it.qty) * num(it.rate);
-  const lineDisc = (it: SoItem) => lineGross(it) * num(it.discPerc) / 100;
+  // Disc Val entered directly by the user wins verbatim; Disc % stays 0.
+  const lineDisc = (it: SoItem) => num(it.discVal) > 0
+    ? num(it.discVal)
+    : lineGross(it) * num(it.discPerc) / 100;
   // Tax value comes from the server (TIDS_TAX_CALCULATE via /tax-calc) — same
   // pattern the invoice item grid uses. No client-side Tax % input on the row:
   // tax is a computed field the ERP owns, not something the user types.
@@ -1436,20 +1457,50 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
     return { gross, disc, tax, net: gross - disc };
   }, [items]);
 
-  const applyItems = () => {
+  const applyItems = async () => {
     const rows = meaningful(items);
     if (rows.some(it => !it.itemCode.trim() || !it.uomCode.trim() || num(it.qty) <= 0)) {
       setErr('Every line needs an item, UOM and quantity.');
       return;
     }
     setErr('');
-    savedSnap.current = JSON.stringify(rows);
-    onApply(rows);
+    setSaving(true);
+    try {
+      const r = await onApply(rows);
+      // Rehydrate from the server echo when available — fresh sysIds land on
+      // the grid so a follow-up edit doesn't drop-and-reinsert. Falls back to
+      // what we sent when the parent handler returns nothing.
+      const serverItems = (r && 'items' in r ? r.items : undefined) ?? undefined;
+      const next = serverItems && serverItems.length
+        ? serverItems.map(i => ({
+            ...i,
+            qty: num(i.qty), qtyLs: num(i.qtyLs), rate: num(i.rate),
+            discPerc: num(i.discPerc), discVal: num(i.discVal),
+            taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
+          }))
+        : rows;
+      setItems(next.length ? next : [emptyLine()]);
+      savedSnap.current = JSON.stringify(next);
+      const n = next.length;
+      setSavedMsg(`${n} item${n === 1 ? '' : 's'} saved — Total ${money(totals.net + totals.tax)}`);
+      setTimeout(() => setSavedMsg(''), 4000);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="w-full max-w-6xl h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      {savedMsg && (
+        <div className="fixed bottom-6 right-6 z-[140] flex items-start gap-2 px-4 py-3 rounded-lg shadow-lg bg-emerald-600 text-white text-sm max-w-md">
+          <Check size={16} className="mt-0.5 shrink-0" />
+          <span className="flex-1">{savedMsg}</span>
+          <button onClick={() => setSavedMsg('')} className="text-white/70 hover:text-white"><X size={14} /></button>
+        </div>
+      )}
+      <div className="w-full max-w-[80rem] h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <h2 className="text-base font-semibold text-slate-800">{title} — Items</h2>
           <button onClick={requestClose} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
@@ -1498,6 +1549,7 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
             )}
           </div>
           <span className="ml-1 text-xs text-slate-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
+          {savedMsg && <span className="text-xs text-emerald-600 flex items-center gap-1"><Check size={12} /> {savedMsg}</span>}
           {err && <span className="ml-2 text-xs text-red-600">{err}</span>}
         </div>
 
@@ -1508,20 +1560,22 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
                 <th className="px-2 py-2 text-left w-10">#</th>
                 <th className="px-2 py-2 text-left w-32">Item *</th>
                 <th className="px-2 py-2 text-left min-w-[16rem]">Description</th>
-                <th className="px-2 py-2 text-left w-20">UOM *</th>
+                <th className="px-2 py-2 text-left w-24">UOM *</th>
                 <th className="px-2 py-2 text-right w-24">Qty *</th>
+                <th className="px-2 py-2 text-right w-20">Loose</th>
                 <th className="px-2 py-2 text-right w-28">Rate</th>
                 <th className="px-2 py-2 text-center w-12">FOC</th>
-                <th className="px-2 py-2 text-right w-16">Disc %</th>
-                <th className="px-2 py-2 text-right w-24">Disc Val</th>
-                <th className="px-2 py-2 text-right w-24">Tax Val</th>
+                <th className="px-2 py-2 text-right w-24">Disc %</th>
+                <th className="px-2 py-2 text-right w-28">Disc Val</th>
                 <th className="px-2 py-2 text-right w-28">Value</th>
+                <th className="px-2 py-2 text-right w-24">Tax Val</th>
+                <th className="px-2 py-2 text-right w-28">Total</th>
                 <th className="px-2 py-2 w-8"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.length === 0 ? (
-                <tr><td colSpan={12} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
+                <tr><td colSpan={14} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
               ) : items.map((it, i) => (
                 <Fragment key={i}>
                 <tr className={taxOpen === i ? 'bg-[#2a54c0]/5' : ''}>
@@ -1548,12 +1602,14 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
                       placeholder="Item code" />
                   </td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
-                  <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
+                  <td className="px-2 py-1.5"><ItemUomPicker itemCode={it.itemCode} value={it.uomCode} className={cell} onChange={u => setLine(i, { uomCode: u })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLineTaxed(i, { qty: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qtyLs)} onChange={e => setLine(i, { qtyLs: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLineTaxed(i, { rate: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value) })} /></td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value), discVal: 0 })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(lineDisc(it))} onChange={e => setLineTaxed(i, { discVal: num(e.target.value), discPerc: 0 })} /></td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">
                     {lineTax(it) > 0
                       ? <button type="button" onClick={() => toggleTax(i)} title="Toggle VAT breakdown"
@@ -1563,12 +1619,12 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
                         </button>
                       : <span className="text-slate-500">{money(lineTax(it))}</span>}
                   </td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineValue(it))}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums font-medium text-slate-800">{money(lineValue(it))}</td>
                   <td className="px-2 py-1.5 text-center"><button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button></td>
                 </tr>
                 {taxOpen === i && (
                   <tr>
-                    <td colSpan={12} className="p-0 border-b border-slate-100">
+                    <td colSpan={14} className="p-0 border-b border-slate-100">
                       <InlineSoTax taxable={lineNet(it)} taxVal={lineTax(it)} />
                     </td>
                   </tr>
@@ -1589,8 +1645,8 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
           <div className="flex items-center gap-3">
             {err && <span className="text-sm text-red-600">{err}</span>}
             <button onClick={requestClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Close</button>
-            <button onClick={applyItems} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2" style={{ background: GRADIENT }}>
-              <Check size={15} /> Save Items
+            <button onClick={applyItems} disabled={saving} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60" style={{ background: GRADIENT }}>
+              {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Save Items
             </button>
           </div>
         </div>

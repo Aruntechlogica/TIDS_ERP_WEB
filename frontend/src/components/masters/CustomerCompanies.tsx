@@ -23,16 +23,19 @@ const KEY_FIELDS = ['ccoCustCode', 'ccoCompCode'];
 // Right-side navigation. Company shows inline (the credit-limit grid below);
 // the rest open in a full-height overlay so each sub-screen gets real space
 // instead of squeezing into the narrow side panel.
-type Nav = 'Company' | 'Payment Details' | 'Currency' | 'Pricelist';
+type Nav = 'Company' | 'Divisions' | 'Payment Details' | 'Currency' | 'Pricelist';
 // Each nav gets its own accent so the rail reads at a glance — the icon tile
 // keeps the colour even when the pill isn't the active one.
 const NAV_META: Record<Nav, { icon: LucideIcon; accent: string; tint: string }> = {
   'Company':         { icon: Building2, accent: '#2a54c0', tint: '#eef3ff' },
+  'Divisions':       { icon: Layers,    accent: '#4f46e5', tint: '#eef2ff' },
   'Payment Details': { icon: Wallet,    accent: '#0ea5a4', tint: '#e6fbfa' },
   'Currency':        { icon: Coins,     accent: '#d97706', tint: '#fff5e5' },
   'Pricelist':       { icon: Tag,       accent: '#7c3aed', tint: '#f1ebff' },
 };
-const NAVS = Object.keys(NAV_META) as Nav[];
+// Divisions is a nested view (per-company) — hidden from the outer rail; it
+// only appears as a sub-tab inside the drawer once a company is picked.
+const NAVS = (Object.keys(NAV_META) as Nav[]).filter(n => n !== 'Divisions');
 
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 const asNum = (v: unknown) => (v == null || v === '' ? 0 : Number(v));
@@ -492,16 +495,19 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                 </tr>
               )}
 
-              {rows.map(r => {
+              {rows.flatMap(r => {
                 const id = rowId(r, KEY_FIELDS);
                 const frozen = r.ccoFrzFlag === true;
                 const compCode = asStr(r.ccoCompCode);
                 const key = `${custCode}|${compCode}`;
                 const isActive = drawerComp === compCode;
                 const divCount = (divRows[key] ?? []).length;
-                return (
+                const nested = divRows[key] ?? [];
+                const nestedDraft = divDraft[key];
+                return [
                   <tr key={id}
-                    onClick={() => !frozen && openDrawer(compCode)}
+                    // Toggle: click again to collapse the expanded divisions row.
+                    onClick={() => !frozen && (isActive ? closeDrawer() : openDrawer(compCode))}
                     className={`group border-b border-slate-100 last:border-0 cursor-pointer transition-colors ${
                       isActive ? 'bg-[#6a96f7]/10' : frozen ? 'bg-slate-50' : 'hover:bg-slate-50/60'}`}>
                     <td className={`px-3 py-2 text-sm truncate ${frozen ? 'text-slate-400 line-through' : 'text-slate-700'}`}>
@@ -552,8 +558,113 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                         <Trash2 size={13} />
                       </button>
                     </td>
-                  </tr>
-                );
+                  </tr>,
+                  // Expanded divisions region — appears in-place under the
+                  // clicked company row. Cards for existing divisions plus a
+                  // "+ Add division" toggle at the bottom of the section.
+                  isActive && (
+                    <tr key={`${id}-divs`} className="bg-slate-50/50">
+                      <td colSpan={3} className="p-0">
+                        <div className="px-4 py-3 border-t border-slate-200/60 space-y-3" onClick={e => e.stopPropagation()}>
+                          {divLoading[key] ? (
+                            <div className="flex justify-center py-4 text-slate-400"><Loader2 size={16} className="animate-spin" /></div>
+                          ) : nested.length === 0 && !nestedDraft ? (
+                            <p className="text-[11px] text-slate-400 italic px-1">No divisions attached yet.</p>
+                          ) : (
+                            <ul className="space-y-1.5">
+                              {nested.map(d => (
+                                <li key={d.divnCode}
+                                  className="group flex items-start justify-between gap-2 px-2.5 py-2 rounded-md bg-white border border-slate-200">
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[13px] font-medium text-slate-700 truncate">{divnName(d.divnCode)}</p>
+                                    <p className="text-[10.5px] text-slate-500 truncate">
+                                      {smName(asStr(d.smCode))}
+                                      {d.payType ? <> · {asStr(d.payType)}</> : null}
+                                      {(d.creditLimit ?? 0) !== 0 ? <> · Net {fmt(d.creditLimit)}</> : null}
+                                    </p>
+                                  </div>
+                                  <button type="button" onClick={() => removeDivision(compCode, d.divnCode)}
+                                    className="p-1 rounded text-slate-300 opacity-0 group-hover:opacity-100 hover:text-red-600 hover:bg-red-50 transition-all">
+                                    <Trash2 size={12} />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {nestedDraft && (
+                            <div className="rounded-lg border border-[#6a96f7]/40 bg-[#6a96f7]/[0.04] p-3 space-y-2.5">
+                              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#2a54c0]">Add division</p>
+                              <div className="grid grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Division</label>
+                                  <SearchableSelect size="sm" placeholder="Division…" value={nestedDraft.divnCode}
+                                    onChange={v => setDivDraft(m => ({ ...m, [key]: { ...nestedDraft, divnCode: v } }))}
+                                    options={divisionOptsFor(compCode)} emptyText="All added" />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Salesman</label>
+                                  <SearchableSelect size="sm" placeholder="Salesman…" value={nestedDraft.smCode}
+                                    onChange={v => setDivDraft(m => ({ ...m, [key]: { ...nestedDraft, smCode: v } }))}
+                                    options={(() => {
+                                      const allowed = new Set(
+                                        salesmanCompDivns
+                                          .filter(sr => asStr(sr.smcdCompCode) === compCode && asStr(sr.smcdDivnCode) === nestedDraft.divnCode)
+                                          .map(sr => asStr(sr.smcdCode)));
+                                      return salesmen.filter(s => nestedDraft.divnCode ? allowed.has(asStr(s.smCode)) : false)
+                                        .map(s => ({ value: asStr(s.smCode), label: `${asStr(s.smCode)} - ${asStr(s.smName)}` }));
+                                    })()}
+                                    emptyText={nestedDraft.divnCode ? 'None for this division' : 'Pick division first'} />
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-3 gap-2.5">
+                                <div>
+                                  <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Net</label>
+                                  <input className={`${cell} text-right`} type="number" placeholder="0.00"
+                                    value={nestedDraft.creditLimit}
+                                    onChange={e => setDivDraft(m => ({ ...m, [key]: { ...nestedDraft, creditLimit: e.target.value } }))} />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Invoice</label>
+                                  <input className={`${cell} text-right`} type="number" placeholder="0.00"
+                                    value={nestedDraft.creditLimitInv}
+                                    onChange={e => setDivDraft(m => ({ ...m, [key]: { ...nestedDraft, creditLimitInv: e.target.value } }))} />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Monthly</label>
+                                  <input className={`${cell} text-right`} type="number" placeholder="0"
+                                    value={nestedDraft.creditLimitMth}
+                                    onChange={e => setDivDraft(m => ({ ...m, [key]: { ...nestedDraft, creditLimitMth: e.target.value } }))} />
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-end gap-2 pt-1">
+                                <button type="button"
+                                  onClick={() => setDivDraft(m => { const { [key]: _drop, ...rest } = m; void _drop; return rest; })}
+                                  className="px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 border border-slate-200 bg-white hover:bg-slate-50">
+                                  Cancel
+                                </button>
+                                <button type="button" onClick={() => addDivision(compCode)} disabled={!!divSaving[key]}
+                                  className="flex items-center gap-1 px-3 py-1 rounded-md text-[11px] font-medium text-white shadow-sm disabled:opacity-60"
+                                  style={{ background: ACCENT }}>
+                                  {divSaving[key] ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} Save
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {!nestedDraft && (
+                            <button type="button"
+                              onClick={() => setDivDraft(m => ({ ...m, [key]: emptyDivDraft() }))}
+                              className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-white shadow-sm hover:brightness-110"
+                              style={{ background: GRADIENT }}>
+                              <Plus size={13} /> Add division
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ),
+                ];
               })}
 
               {/* New-row editor, inline at the foot of the grid. */}
@@ -650,26 +761,50 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
         })}
       </nav>
 
-      {/* Full-height overlay for the active sub-screen. Fixed so it escapes
-          the narrow side panel and gets the whole viewport. */}
+      {/* Right slide-in drawer for the active sub-screen — mirrors the
+          Supplier master drawer. Header + segmented tab switcher so the user
+          can flip between navs without closing the drawer. */}
       {overlay && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6" onClick={() => setOverlay(null)}>
-          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px]" />
+        <div className="fixed inset-0 z-50 flex" onClick={() => setOverlay(null)}>
+          <div className="flex-1 bg-slate-900/30 backdrop-blur-[1px]" />
           <aside onClick={e => e.stopPropagation()}
-            className="relative w-[560px] max-w-[92vw] h-[min(560px,85vh)] bg-white shadow-2xl rounded-2xl flex flex-col overflow-hidden">
+            className="w-[560px] max-w-[92vw] h-full bg-white shadow-2xl flex flex-col">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
               <div className="h-9 w-9 rounded-lg flex items-center justify-center text-white shadow-sm shrink-0" style={{ background: GRADIENT }}>
                 <Layers size={16} />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Customer</p>
-                <h4 className="text-sm font-semibold text-slate-800 truncate">{overlay}</h4>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">CUSTOMER</p>
+                <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.nameField ?? config.keyFields[0]]) || custCode}</h4>
               </div>
               <button type="button" onClick={() => setOverlay(null)}
                 className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
                 <X size={16} />
               </button>
             </div>
+
+            {/* Segmented tab switcher — flip between sub-screens without
+                leaving the drawer. Same pattern as SupplierChildren. */}
+            <div className="px-5 pt-3 pb-2 border-b border-slate-100">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 w-full">
+                {NAVS.map(n => {
+                  const active = overlay === n;
+                  const meta = NAV_META[n];
+                  const Icon = meta.icon;
+                  return (
+                    <button key={n} type="button" onClick={() => setOverlay(n)}
+                      className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all ${
+                        active ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                      style={active ? { color: meta.accent } : undefined}>
+                      <Icon size={13} />
+                      <span className="truncate">{n}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex-1 flex flex-col px-5 py-4 overflow-hidden">
               {overlay === 'Company' ? companyPanel
                 : overlay === 'Payment Details' ? (
@@ -957,7 +1092,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
       {/* Slide-in drawer for managing one company's divisions. Opens when the
           user clicks a company row. Rendered as a fixed overlay so it lives
           above the parent form regardless of the narrow side panel it's in. */}
-      {drawerComp && (() => {
+      {false && drawerComp && (() => {
         const key = `${custCode}|${drawerComp}`;
         const nested = divRows[key] ?? [];
         const nestedDraft = divDraft[key];
@@ -967,19 +1102,47 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
             <aside onClick={e => e.stopPropagation()}
               className="w-[520px] max-w-[92vw] h-full bg-white shadow-2xl flex flex-col animate-[slideIn_.18s_ease-out]"
               style={{ animation: 'none' }}>
-              {/* Header */}
+              {/* Header — mirrors the parent drawer so it reads as the same
+                  screen with a Divisions sub-tab active. */}
               <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
                 <div className="h-9 w-9 rounded-lg flex items-center justify-center text-white shadow-sm shrink-0" style={{ background: GRADIENT }}>
                   <Layers size={16} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Divisions</p>
-                  <h4 className="text-sm font-semibold text-slate-800 truncate">{compName(drawerComp)}</h4>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">CUSTOMER</p>
+                  <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.nameField ?? config.keyFields[0]]) || custCode}</h4>
                 </div>
                 <button type="button" onClick={closeDrawer}
                   className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
                   <X size={16} />
                 </button>
+              </div>
+
+              {/* Same segmented switcher as the parent overlay, with the
+                  nested Divisions tab active. Clicking any other tab returns
+                  to the parent drawer (closing this nested one first). */}
+              <div className="px-5 pt-3 pb-2 border-b border-slate-100">
+                <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 w-full">
+                  {(['Company', 'Divisions', 'Payment Details', 'Currency', 'Pricelist'] as Nav[]).map(n => {
+                    const active = n === 'Divisions';
+                    const meta = NAV_META[n];
+                    const Icon = meta.icon;
+                    return (
+                      <button key={n} type="button" onClick={() => {
+                        if (n === 'Divisions') return;
+                        closeDrawer();
+                        setOverlay(n);
+                      }}
+                        className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-all ${
+                          active ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                        style={active ? { color: meta.accent } : undefined}>
+                        <Icon size={13} />
+                        <span className="truncate">{n === 'Divisions' ? `Divisions (${compName(drawerComp)})` : n}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Body */}

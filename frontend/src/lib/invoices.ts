@@ -31,7 +31,7 @@ export interface InvItem {
   sysId?: number;                 // INVI_SYS_ID — present on saved lines
   itemCode: string; uomCode: string; qty: number | null;
   qtyLs?: number | null; rate: number | null; foc?: boolean; desc?: string;
-  discPerc?: number | null; taxCode?: string; taxPerc?: number | null;
+  discPerc?: number | null; discVal?: number | null; taxCode?: string; taxPerc?: number | null;
   // Tax value from the OM/ERP tax function (TIDS_TAX_CALCULATE) — not a %.
   taxVal?: number | null;
   // OT_SO_ITEM.SOI_SYS_ID of the source SO line when this line was created via
@@ -63,7 +63,7 @@ export async function openInvoicePdf(sysId: number): Promise<void> {
 }
 
 /** Live per-line tax value from the ERP tax function, for the item grid. */
-export const calcInvoiceTax = (sysId: number, line: { itemCode: string; qty: number; rate: number; discPerc?: number }) =>
+export const calcInvoiceTax = (sysId: number, line: { itemCode: string; uomCode?: string; qty: number; qtyLs?: number; rate: number; discPerc?: number; discVal?: number }) =>
   api<{ taxVal: number; net: number }>(`/api/invoices/${sysId}/tax-calc`, { method: 'POST', body: JSON.stringify(line) });
 
 // The full invoice header — used both to create/update and to load for edit.
@@ -105,13 +105,38 @@ export interface InvTotals {
   items?: (InvItem & { sysId: number })[];
 }
 
+// ── Session cache for repeat lookups ────────────────────────────────────────
+// The sales-return / sales-invoice screens fire the same GET each time the
+// header state changes. We memoise per URL for a short TTL and de-dup any
+// in-flight request so the record-open cascade collapses to one call each.
+const LOOKUP_TTL_MS = 5 * 60 * 1000;
+const lookupCache = new Map<string, { at: number; data: unknown }>();
+const lookupInflight = new Map<string, Promise<unknown>>();
+function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const now = Date.now();
+  const hit = lookupCache.get(key);
+  if (hit && now - hit.at < LOOKUP_TTL_MS) return Promise.resolve(hit.data as T);
+  const inflight = lookupInflight.get(key);
+  if (inflight) return inflight as Promise<T>;
+  const p = loader()
+    .then(data => { lookupCache.set(key, { at: Date.now(), data }); return data; })
+    .finally(() => { lookupInflight.delete(key); });
+  lookupInflight.set(key, p as Promise<unknown>);
+  return p;
+}
+/** Invalidate any cached lookup whose key starts with the given prefix. */
+export const invalidateLookups = (prefix: string) => {
+  for (const k of Array.from(lookupCache.keys())) if (k.startsWith(prefix)) lookupCache.delete(k);
+};
+
 /** Divisions available for the invoice form. Server first tries the txn-specific
  *  mapping (OM_TXN_DIVISION); falls back to FM_DIVISION for the caller's company. */
 export const fetchDivisionsForTxn = (txnCode: string, compCode?: string) => {
   const qs = new URLSearchParams({ txnCode });
   if (compCode) qs.set('compCode', compCode);
-  return api<{ mapped: boolean; rows: { divnCode: string; divnName: string }[] }>(
-    `/api/invoices/divisions?${qs.toString()}`);
+  return cached(`divns|${txnCode}|${compCode ?? ''}`, () =>
+    api<{ mapped: boolean; rows: { divnCode: string; divnName: string }[] }>(
+      `/api/sales-masters/divisions?${qs.toString()}`));
 };
 
 /** Customers eligible for an invoice: filtered by company + division +
@@ -123,12 +148,13 @@ export interface EligibleCustomer {
 export const fetchEligibleCustomers = (divnCode: string, compCode?: string, payType = 'CR') => {
   const qs = new URLSearchParams({ divnCode, payType });
   if (compCode) qs.set('compCode', compCode);
-  return api<EligibleCustomer[]>(`/api/invoices/eligible-customers?${qs.toString()}`);
+  return cached(`eligCust|${divnCode}|${compCode ?? ''}|${payType}`,
+    () => api<EligibleCustomer[]>(`/api/sales-masters/eligible-customers?${qs.toString()}`));
 };
 
 /** Currency assigned to a customer's sub-account via FM_SUB_CURR (default AED). */
 export const fetchSubCurrency = (subAcnt: string) =>
-  api<{ currCode: string }>(`/api/invoices/sub-currency/${encodeURIComponent(subAcnt)}`);
+  api<{ currCode: string }>(`/api/sales-masters/sub-currency/${encodeURIComponent(subAcnt)}`);
 
 /** Effective credit limit for a customer — division-level when supplied,
  *  otherwise the (customer, company) row on OM_CUST_COMP. */
@@ -140,13 +166,14 @@ export const fetchCreditLimit = (
   if (txnCode) qs.set('txnCode', txnCode);
   if (asofDt) qs.set('asofDt', asofDt);
   return api<{ creditLimit: number; source: 'division' | 'company' | 'none' }>(
-    `/api/invoices/credit-limit?${qs.toString()}`);
+    `/api/sales-masters/credit-limit?${qs.toString()}`);
 };
 
 /** Divisions attached to a customer via OM_CUST_COMP_DIVN — used by Sales
  *  Invoice / Sales Order to restrict the Division dropdown per customer. */
 export const fetchCustomerDivisions = (custCode: string) =>
-  api<{ divnCode: string }[]>(`/api/invoices/customer-divisions/${encodeURIComponent(custCode)}`);
+  cached(`custDivns|${custCode}`, () =>
+    api<{ divnCode: string }[]>(`/api/sales-masters/customer-divisions/${encodeURIComponent(custCode)}`));
 
 /** Divisions attached to one (customer, company) row in OM_CUST_COMP_DIVN. */
 export interface CustCompDivnRow {
@@ -158,7 +185,8 @@ export interface CustCompDivnRow {
   frzFlag?: string | null;
 }
 export const fetchCustomerCompanyDivisions = (cust: string, comp: string) =>
-  api<CustCompDivnRow[]>(`/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions`);
+  cached(`custCompDivns|${cust}|${comp}`, () =>
+    api<CustCompDivnRow[]>(`/api/sales-masters/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions`));
 export const addCustomerCompanyDivision = (
   cust: string, comp: string,
   body: {
@@ -167,24 +195,33 @@ export const addCustomerCompanyDivision = (
     discPercentInv?: number | null; discValInv?: number | null;
     greyListed?: boolean; blackListed?: boolean;
   },
-) => api<{ divnCode: string }>(`/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions`,
+) => api<{ divnCode: string }>(`/api/sales-masters/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions`,
   { method: 'POST', body: JSON.stringify(body) });
 export const deleteCustomerCompanyDivision = (cust: string, comp: string, divn: string) =>
-  api<void>(`/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions/${encodeURIComponent(divn)}`,
+  api<void>(`/api/sales-masters/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions/${encodeURIComponent(divn)}`,
     { method: 'DELETE' });
+
+/** UOMs available for one item (V_ITEM_BU). The sales-doc item grids use it
+ *  to render UOM as a dropdown filtered by whichever item was just picked. */
+export const fetchItemUoms = (itemCode: string) =>
+  cached(`itemUoms|${itemCode}`, () =>
+    api<{ uomCode: string; uomName: string | null }[]>(
+      `/api/sales-masters/item-uoms?itemCode=${encodeURIComponent(itemCode)}`));
 
 /** Locations for the header dropdown (OM_LOCATION), scoped to the user's company. */
 export const fetchLocations = () =>
-  api<{ locnCode: string; locnName: string }[]>('/api/invoices/locations');
+  cached('locations', () =>
+    api<{ locnCode: string; locnName: string }[]>('/api/sales-masters/locations'));
 
 /** "Ref From" options for a txn code (OM_TXN_HARDLINK → OM_TXN_TYPE). */
 export const fetchRefFrom = (txnCode: string) =>
-  api<{ code: string; label: string }[]>(`/api/invoices/ref-from?txnCode=${encodeURIComponent(txnCode)}`);
+  cached(`refFrom|${txnCode}`, () =>
+    api<{ code: string; label: string }[]>(`/api/sales-masters/ref-from?txnCode=${encodeURIComponent(txnCode)}`));
 
 /** "Ref Code" options: previous txn codes (OM_TXN_LINK) of the chosen Ref From type. */
 export const fetchRefCodes = (txnCode: string, refType: string) =>
   api<{ code: string; label: string }[]>(
-    `/api/invoices/ref-codes?txnCode=${encodeURIComponent(txnCode)}&refType=${encodeURIComponent(refType)}`);
+    `/api/sales-masters/ref-codes?txnCode=${encodeURIComponent(txnCode)}&refType=${encodeURIComponent(refType)}`);
 
 /** "Ref No" options: pending Sales Order documents (with un-invoiced qty) for the
  *  chosen Ref Code (SO txn type), scoped to the caller's company. */
@@ -238,18 +275,18 @@ export const fetchInvoices = (txnCode: string) =>
 /** Base-currency equivalent of a foreign amount via the Oracle function GET_LC_AMT. */
 export const fetchLcAmount = (txnCode: string, currCode: string, fcAmount: number) =>
   api<{ lcAmount: number }>(
-    `/api/invoices/lc-amount?txnCode=${encodeURIComponent(txnCode)}` +
+    `/api/sales-masters/lc-amount?txnCode=${encodeURIComponent(txnCode)}` +
     `&currCode=${encodeURIComponent(currCode)}&fcAmount=${fcAmount}`);
 
 /** Reassign salesman on OM_CUST_COMP_DIVN (composite key: comp/cust/divn). */
 export const updateCustCompDivnSalesman = (cust: string, comp: string, divn: string, smCode: string) =>
   api<{ smCode: string }>(
-    `/api/invoices/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions/${encodeURIComponent(divn)}/salesman`,
+    `/api/sales-masters/customer-companies/${encodeURIComponent(cust)}/${encodeURIComponent(comp)}/divisions/${encodeURIComponent(divn)}/salesman`,
     { method: 'PUT', body: JSON.stringify({ smCode }) });
 
 /** Current sell rate from FM_EXCHANGE_RATE for a currency (falls back to 1). */
 export const fetchExchangeRate = (currCode: string) =>
-  api<{ rate: number }>(`/api/invoices/exchange-rate?currCode=${encodeURIComponent(currCode)}`);
+  api<{ rate: number }>(`/api/sales-masters/exchange-rate?currCode=${encodeURIComponent(currCode)}`);
 
 /** One OT_INVOICE_TAX row as returned by GET /{id} (per invoice line). */
 export interface InvTaxRow {

@@ -66,7 +66,10 @@ export function routeForMenu(
   // screen lets the user pick the code from OM_TXN for that type.
   if (txnType) {
     const t = txnType.trim().toUpperCase();
-    const base = t === 'INV' ? '/txn/INV' : t === 'SO' ? '/sales-order' : null;
+    const base = t === 'INV' ? '/txn/INV'
+               : t === 'SO' ? '/sales-order'
+               : t === 'SARTN' ? '/txn/SARTN'
+               : null;
     if (base) {
       const code = txnCode?.trim().toUpperCase();
       return code ? `${base}/${code}` : base;
@@ -94,6 +97,14 @@ export function routeForMenu(
   if (/invoice|delivery note|debit note/.test(n)) {
     const bracket = (menuName ?? '').match(/\[([a-z0-9]+)\]/i)?.[1]?.toUpperCase();
     return bracket && bracket !== 'ALL' ? `/txn/INV/${bracket}` : '/txn/INV';
+  }
+
+  // Sales-return leaves — same "[CODE]" bracket convention as invoices, routed
+  // to the SARTN screen (Credit Return [CRN], …). Used when ADM_MENU rows have
+  // no MENU_OPR_TXN_TYPE yet.
+  if (/return|credit note|sales?\s*return/.test(n)) {
+    const bracket = (menuName ?? '').match(/\[([a-z0-9]+)\]/i)?.[1]?.toUpperCase();
+    return bracket && bracket !== 'ALL' ? `/txn/SARTN/${bracket}` : '/txn/SARTN';
   }
 
   // Legacy name-based fallbacks for the hand-built admin screens.

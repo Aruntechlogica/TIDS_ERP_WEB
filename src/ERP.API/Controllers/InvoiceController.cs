@@ -171,20 +171,26 @@ public class InvoiceController : ControllerBase
     [HttpGet("customer-companies/{cust}/{comp}/divisions")]
     public async Task<IActionResult> CustomerCompanyDivisions(string cust, string comp, CancellationToken ct)
     {
-        const string sql = @"SELECT CCDO_DIVN_CODE AS DivnCode, CCDO_SM_CODE AS SmCode,
-                                    CCDO_PL_CODE AS PlCode, CCDO_PAY_TYPE AS PayType,
-                                    CCDO_CREDIT_LIMIT AS CreditLimit,
-                                    CCDO_CREDIT_LIMIT_INV AS CreditLimitInv,
-                                    CCDO_CREDIT_LIMIT_MTH AS CreditLimitMth,
-                                    CCDO_DISC_PERCENT_INV AS DiscPercentInv,
-                                    CCDO_DISC_VAL_INV AS DiscValInv,
-                                    CCDO_GREY_LISTED_YN AS GreyListedYn,
-                                    CCDO_BLACK_LISTED_YN AS BlackListedYn,
-                                    CCDO_FRZ_FLAG AS FrzFlag
-                             FROM OM_CUST_COMP_DIVN
-                             WHERE CCDO_CUST_CODE = :Cust AND CCDO_COMP_CODE = :Comp
-                             ORDER BY CCDO_DIVN_CODE";
-        var rows = await _sql.QueryAsync<CustCompDivnRow>(sql, new { Cust = cust, Comp = comp }, ct);
+        var rows = await _db.OmCustCompDivns
+            .AsNoTracking()
+            .Where(x => x.CcdoCustCode == cust && x.CcdoCompCode == comp)
+            .OrderBy(x => x.CcdoDivnCode)
+            .Select(x => new CustCompDivnRow
+            {
+                DivnCode = x.CcdoDivnCode,
+                SmCode = x.CcdoSmCode,
+                PlCode = x.CcdoPlCode,
+                PayType = x.CcdoPayType,
+                CreditLimit = x.CcdoCreditLimit,
+                CreditLimitInv = x.CcdoCreditLimitInv,
+                CreditLimitMth = x.CcdoCreditLimitMth,
+                DiscPercentInv = x.CcdoDiscPercentInv,
+                DiscValInv = x.CcdoDiscValInv,
+                GreyListedYn = x.CcdoGreyListedYn,
+                BlackListedYn = x.CcdoBlackListedYn,
+                FrzFlag = x.CcdoFrzFlag,
+            })
+            .ToListAsync(ct);
         return Ok(rows);
     }
     // Pending Sales Order row for the invoice's "Ref No" picker (RefNos endpoint).
@@ -249,14 +255,15 @@ public class InvoiceController : ControllerBase
         // OM_CUST_COMP_DIVN (the unique key OM_CUST_COMP_DIVN_PK), treat the
         // attach as a successful no-op instead of surfacing ORA-00001. The
         // client's next reload picks the row up and selects the customer.
-        var alreadyAttached = await _sql.ExecuteScalarAsync<decimal?>(
-            @"SELECT 1 FROM OM_CUST_COMP_DIVN
-               WHERE CCDO_COMP_CODE = :CompCode
-                 AND CCDO_CUST_CODE = :CustCode
-                 AND CCDO_DIVN_CODE = :DivnCode
-                 AND ROWNUM = 1",
-            new { CompCode = comp, CustCode = cust, DivnCode = dto.DivnCode }, ct);
-        if (alreadyAttached == 1m)
+        // Oracle EF provider ORA-00904 workaround: avoid .AnyAsync (see below).
+        var alreadyAttached = await _db.OmCustCompDivns
+            .AsNoTracking()
+            .Where(x => x.CcdoCompCode == comp
+                     && x.CcdoCustCode == cust
+                     && x.CcdoDivnCode == dto.DivnCode)
+            .Select(x => (string?)x.CcdoDivnCode)
+            .FirstOrDefaultAsync(ct) != null;
+        if (alreadyAttached)
             return Ok(new { divnCode = dto.DivnCode, alreadyAttached = true });
 
         try
@@ -268,17 +275,24 @@ public class InvoiceController : ControllerBase
             // in one statement via WHERE NOT EXISTS; NO-OP when the row is there
             // (so re-attaching a customer that already has the company link is
             // safe and doesn't overwrite the existing OM_CUST_COMP row).
-            const string ensureCompSql = @"INSERT INTO OM_CUST_COMP
-                (CCO_CUST_CODE, CCO_COMP_CODE, CCO_CREDIT_LIMIT, CCO_FRZ_FLAG, CCO_CR_UID, CCO_CR_DT)
-                SELECT :CustCode, :CompCode, :CreditLimit, 'N', :CrUid, SYSDATE FROM DUAL
-                 WHERE NOT EXISTS (
-                    SELECT 1 FROM OM_CUST_COMP
-                     WHERE CCO_CUST_CODE = :CustCode AND CCO_COMP_CODE = :CompCode)";
-            await _sql.ExecuteAsync(ensureCompSql, new
+            // Ensure the parent OM_CUST_COMP row exists (idempotent — skip if already there).
+            var hasCustComp = await _db.OmCustComps
+                .Where(x => x.CcoCustCode == cust && x.CcoCompCode == comp)
+                .Select(x => (string?)x.CcoCustCode)
+                .FirstOrDefaultAsync(ct) != null;
+            if (!hasCustComp)
             {
-                CustCode = cust, CompCode = comp,
-                CreditLimit = dto.CreditLimit ?? 0m, CrUid = uid,
-            }, ct);
+                _db.OmCustComps.Add(new ERP.Domain.Entities.OmCustComp
+                {
+                    CcoCustCode = cust,
+                    CcoCompCode = comp,
+                    CcoCreditLimit = dto.CreditLimit ?? 0m,
+                    CcoFrzFlag = "N",
+                    CcoCrUid = uid,
+                    CcoCrDt = DateTime.Now,
+                });
+                await _db.SaveChangesAsync(ct);
+            }
 
             // Then insert the division-level attachment. The (COMP, CUST, DIVN)
             // unique key surfaces duplicates as a DB error which we translate to a
@@ -290,37 +304,33 @@ public class InvoiceController : ControllerBase
             // row for the same key already exists there (e.g. from a prior
             // partially-rolled-back attempt), that INSERT fails with ORA-00001.
             // Pre-clean the credit row so the trigger's insert can succeed.
-            await _sql.ExecuteAsync(
-                @"DELETE FROM OM_CUST_CREDIT_DIV
-                   WHERE CD_COMP_CODE = :CompCode
-                     AND CD_CUST_CODE = :CustCode
-                     AND CD_DIVN_CODE = :DivnCode",
-                new { CompCode = comp, CustCode = cust, DivnCode = dto.DivnCode }, ct);
+            await _db.OmCustCreditDivs
+                .Where(x => x.CdCompCode == comp
+                         && x.CdCustCode == cust
+                         && x.CdDivnCode == dto.DivnCode)
+                .ExecuteDeleteAsync(ct);
 
-            const string divnSql = @"INSERT INTO OM_CUST_COMP_DIVN
-                (CCDO_COMP_CODE, CCDO_CUST_CODE, CCDO_DIVN_CODE, CCDO_SM_CODE, CCDO_PL_CODE,
-                 CCDO_PL_SEARCH_LVL, CCDO_PAY_TYPE, CCDO_CREDIT_LIMIT, CCDO_CREDIT_LIMIT_INV,
-                 CCDO_CREDIT_LIMIT_MTH, CCDO_DISC_PERCENT_INV, CCDO_DISC_VAL_INV,
-                 CCDO_BLACK_LISTED_YN, CCDO_GREY_LISTED_YN,
-                 CCDO_FRZ_FLAG, CCDO_CR_UID, CCDO_CR_DT)
-                VALUES (:CompCode, :CustCode, :DivnCode, :SmCode, :PlCode, 0, :PayType,
-                        :CreditLimit, :CreditLimitInv, :CreditLimitMth,
-                        :DiscPercentInv, :DiscValInv,
-                        :BlackListedYn, :GreyListedYn, 'N', :CrUid, SYSDATE)";
-            await _sql.ExecuteAsync(divnSql, new
+            _db.OmCustCompDivns.Add(new ERP.Domain.Entities.OmCustCompDivn
             {
-                CompCode = comp, CustCode = cust, DivnCode = dto.DivnCode, SmCode = dto.SmCode,
-                PlCode = string.IsNullOrWhiteSpace(dto.PlCode) ? null : dto.PlCode,
-                PayType = string.IsNullOrWhiteSpace(dto.PayType) ? "CR" : dto.PayType,
-                CreditLimit = dto.CreditLimit ?? 0m,
-                CreditLimitInv = dto.CreditLimitInv,
-                CreditLimitMth = dto.CreditLimitMth,
-                DiscPercentInv = dto.DiscPercentInv,
-                DiscValInv = dto.DiscValInv,
-                BlackListedYn = (dto.BlackListed ?? false) ? "Y" : "N",
-                GreyListedYn = (dto.GreyListed ?? false) ? "Y" : "N",
-                CrUid = uid,
-            }, ct);
+                CcdoCompCode = comp,
+                CcdoCustCode = cust,
+                CcdoDivnCode = dto.DivnCode!,
+                CcdoSmCode = dto.SmCode!,
+                CcdoPlCode = string.IsNullOrWhiteSpace(dto.PlCode) ? null : dto.PlCode,
+                CcdoPlSearchLvl = 0,
+                CcdoPayType = string.IsNullOrWhiteSpace(dto.PayType) ? "CR" : dto.PayType,
+                CcdoCreditLimit = dto.CreditLimit ?? 0m,
+                CcdoCreditLimitInv = dto.CreditLimitInv,
+                CcdoCreditLimitMth = dto.CreditLimitMth,
+                CcdoDiscPercentInv = dto.DiscPercentInv,
+                CcdoDiscValInv = dto.DiscValInv,
+                CcdoBlackListedYn = (dto.BlackListed ?? false) ? "Y" : "N",
+                CcdoGreyListedYn = (dto.GreyListed ?? false) ? "Y" : "N",
+                CcdoFrzFlag = "N",
+                CcdoCrUid = uid,
+                CcdoCrDt = DateTime.Now,
+            });
+            await _db.SaveChangesAsync(ct);
         }
         catch (Exception ex) { return BadRequest(ex.GetBaseException().Message); }
         return Ok(new { divnCode = dto.DivnCode });
@@ -345,23 +355,39 @@ public class InvoiceController : ControllerBase
         {
             // Org-wide pool: parent SALESMAN_COMP first, then per-division mapping.
             // Both are insert-if-missing so re-attach is a no-op.
-            await _sql.ExecuteAsync(
-                @"INSERT INTO OM_SALESMAN_COMP (SMC_CODE, SMC_COMP_CODE, SMC_FRZ_FLAG, SMC_CR_UID, SMC_CR_DT)
-                    SELECT :Sm, :Comp, 'N', :CrUid, SYSDATE FROM DUAL
-                     WHERE NOT EXISTS (SELECT 1 FROM OM_SALESMAN_COMP WHERE SMC_CODE = :Sm AND SMC_COMP_CODE = :Comp)",
-                new { Sm = sm, Comp = comp, CrUid = uid }, ct);
-            await _sql.ExecuteAsync(
-                @"INSERT INTO OM_SALESMAN_COMP_DIVN (SMCD_CODE, SMCD_COMP_CODE, SMCD_DIVN_CODE, SMCD_FRZ_FLAG, SMCD_CR_UID, SMCD_CR_DT)
-                    SELECT :Sm, :Comp, :Divn, 'N', :CrUid, SYSDATE FROM DUAL
-                     WHERE NOT EXISTS (SELECT 1 FROM OM_SALESMAN_COMP_DIVN
-                                        WHERE SMCD_CODE = :Sm AND SMCD_COMP_CODE = :Comp AND SMCD_DIVN_CODE = :Divn)",
-                new { Sm = sm, Comp = comp, Divn = divn, CrUid = uid }, ct);
+            var now = DateTime.Now;
+            var hasSmc = await _db.OmSalesmanComps
+                .Where(x => x.SmcCode == sm && x.SmcCompCode == comp)
+                .Select(x => (string?)x.SmcCode)
+                .FirstOrDefaultAsync(ct) != null;
+            if (!hasSmc)
+            {
+                _db.OmSalesmanComps.Add(new ERP.Domain.Entities.OmSalesmanComp
+                {
+                    SmcCode = sm, SmcCompCode = comp, SmcFrzFlag = "N",
+                    SmcCrUid = uid, SmcCrDt = now,
+                });
+            }
+            var hasSmcd = await _db.OmSalesmanCompDivns
+                .Where(x => x.SmcdCode == sm && x.SmcdCompCode == comp && x.SmcdDivnCode == divn)
+                .Select(x => (string?)x.SmcdCode)
+                .FirstOrDefaultAsync(ct) != null;
+            if (!hasSmcd)
+            {
+                _db.OmSalesmanCompDivns.Add(new ERP.Domain.Entities.OmSalesmanCompDivn
+                {
+                    SmcdCode = sm, SmcdCompCode = comp, SmcdDivnCode = divn,
+                    SmcdFrzFlag = "N", SmcdCrUid = uid, SmcdCrDt = now,
+                });
+            }
+            if (!hasSmc || !hasSmcd) await _db.SaveChangesAsync(ct);
 
-            var updated = await _sql.ExecuteAsync(
-                @"UPDATE OM_CUST_COMP_DIVN
-                     SET CCDO_SM_CODE = :Sm, CCDO_UPD_UID = :CrUid, CCDO_UPD_DT = SYSDATE
-                   WHERE CCDO_COMP_CODE = :Comp AND CCDO_CUST_CODE = :Cust AND CCDO_DIVN_CODE = :Divn",
-                new { Sm = sm, Comp = comp, Cust = cust, Divn = divn, CrUid = uid }, ct);
+            var updated = await _db.OmCustCompDivns
+                .Where(x => x.CcdoCompCode == comp && x.CcdoCustCode == cust && x.CcdoDivnCode == divn)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.CcdoSmCode, sm)
+                    .SetProperty(x => x.CcdoUpdUid, uid)
+                    .SetProperty(x => x.CcdoUpdDt, DateTime.Now), ct);
             if (updated == 0) return BadRequest("Customer is not attached to this (company, division).");
         }
         catch (Exception ex) { return BadRequest(ex.GetBaseException().Message); }
@@ -372,10 +398,12 @@ public class InvoiceController : ControllerBase
     public async Task<IActionResult> DeleteCustomerCompanyDivision(
         string cust, string comp, string divn, CancellationToken ct)
     {
-        const string sql = @"DELETE FROM OM_CUST_COMP_DIVN
-                             WHERE CCDO_CUST_CODE = :Cust AND CCDO_COMP_CODE = :Comp
-                               AND CCDO_DIVN_CODE = :Divn";
-        try { await _sql.ExecuteAsync(sql, new { Cust = cust, Comp = comp, Divn = divn }, ct); }
+        try
+        {
+            await _db.OmCustCompDivns
+                .Where(x => x.CcdoCustCode == cust && x.CcdoCompCode == comp && x.CcdoDivnCode == divn)
+                .ExecuteDeleteAsync(ct);
+        }
         catch (Exception ex) { return BadRequest(ex.GetBaseException().Message); }
         return NoContent();
     }
@@ -388,13 +416,15 @@ public class InvoiceController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(custCode)) return Ok(Array.Empty<object>());
         var comp = _currentUser.CompCode;
-        const string sql = @"SELECT DISTINCT CCDO_DIVN_CODE
-                             FROM OM_CUST_COMP_DIVN
-                             WHERE CCDO_CUST_CODE = :Cust
-                               AND (:Comp IS NULL OR CCDO_COMP_CODE = :Comp)
-                               AND (CCDO_FRZ_FLAG IS NULL OR CCDO_FRZ_FLAG <> 'Y')
-                             ORDER BY CCDO_DIVN_CODE";
-        var codes = await _sql.QueryAsync<string>(sql, new { Cust = custCode, Comp = comp }, ct);
+        var codes = await _db.OmCustCompDivns
+            .AsNoTracking()
+            .Where(x => x.CcdoCustCode == custCode
+                     && (comp == null || x.CcdoCompCode == comp)
+                     && (x.CcdoFrzFlag == null || x.CcdoFrzFlag != "Y"))
+            .Select(x => x.CcdoDivnCode)
+            .Distinct()
+            .OrderBy(c => c)
+            .ToListAsync(ct);
         return Ok(codes.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => new { divnCode = c }));
     }
 
@@ -522,49 +552,44 @@ public class InvoiceController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(refCode)) return Ok(System.Array.Empty<object>());
         var comp = _currentUser.CompCode ?? "";
-        // Raw SQL — the query has grouped-max subqueries per customer and an
-        // EXISTS on pending item qty that don't map cleanly to LINQ. Same shape
-        // the legacy screen uses.
-        const string sql = @"
-SELECT
-    SOH.SOH_SYS_ID    AS SysId,
-    SOH.SOH_NO        AS No,
-    SOH.SOH_DT        AS Dt,
-    SOH.SOH_CUST_CODE AS CustCode,
-    SOH.SOH_CUST_NAME AS CustName,
-    SOH.SOH_LOCN_CODE AS LocnCode,
-    CPT.CPT_TERM_CODE AS TermCode,
-    SC.SCURR_CURR_CODE AS CurrCode,
-    SOH.SOH_LPO_NO    AS LpoNo,
-    SOH.SOH_SM_CODE   AS SmCode,
-    SM.SM_NAME        AS SmName,
-    SOH.SOH_DEL_DT    AS DelDt
-FROM OT_SO_HEAD SOH
-INNER JOIN (
-    SELECT CPT_CUST_CODE, MAX(CPT_TERM_CODE) AS CPT_TERM_CODE
-      FROM OM_CUST_PAYMENT_TERM
-     GROUP BY CPT_CUST_CODE
-) CPT ON SOH.SOH_CUST_CODE = CPT.CPT_CUST_CODE
-INNER JOIN (
-    SELECT SCURR_SUB_ACNT_CODE, MAX(SCURR_CURR_CODE) AS SCURR_CURR_CODE
-      FROM FM_SUB_CURR
-     GROUP BY SCURR_SUB_ACNT_CODE
-) SC ON SOH.SOH_CUST_CODE = SC.SCURR_SUB_ACNT_CODE
-INNER JOIN OM_SALESMAN SM ON SOH.SOH_SM_CODE = SM.SM_CODE
-WHERE SOH.SOH_TXN_CODE = :TxnCode
-  AND SOH.SOH_COMP_CODE = :CompCode
-  AND EXISTS (
-        SELECT 1 FROM OT_SO_ITEM SOI
-         WHERE SOI.SOI_SOH_SYS_ID = SOH.SOH_SYS_ID
-           AND (NVL(SOI.SOI_QTY_BU, 0)
-              - (NVL(SOI.SOI_DNI_QTY_BU, 0) + NVL(SOI.SOI_INVI_QTY_BU, 0))) > 0
-      )
-ORDER BY SOH.SOH_DT DESC";
-        var rows = await _sql.QueryAsync<RefNoRow>(sql, new
-        {
-            TxnCode = refCode.Trim().ToUpperInvariant(),
-            CompCode = comp,
-        }, ct);
+        var txn = refCode.Trim().ToUpperInvariant();
+
+        // Grouped-MAX lookups: one term code / one currency per customer.
+        var termByCust = _db.OmCustPaymentTerms
+            .GroupBy(t => t.CptCustCode)
+            .Select(g => new { Cust = g.Key, TermCode = g.Max(x => x.CptTermCode) });
+        var currBySub = _db.FmSubCurrs
+            .Where(s => s.ScurrSubAcntCode != null)
+            .GroupBy(s => s.ScurrSubAcntCode!)
+            .Select(g => new { Sub = g.Key, CurrCode = g.Max(x => x.ScurrCurrCode) });
+
+        var rows = await (
+            from soh in _db.OtSoHeads.AsNoTracking()
+            where soh.SohTxnCode == txn
+               && soh.SohCompCode == comp
+               && _db.OtSoItems.Any(soi =>
+                    soi.SoiSohSysId == soh.SohSysId
+                    && (soi.SoiQtyBu - (soi.SoiDniQtyBu + soi.SoiInviQtyBu)) > 0)
+            join cpt in termByCust on soh.SohCustCode equals cpt.Cust
+            join sc in currBySub on soh.SohCustCode equals sc.Sub
+            join sm in _db.OmSalesmen on soh.SohSmCode equals sm.SmCode
+            orderby soh.SohDt descending
+            select new RefNoRow
+            {
+                SysId = soh.SohSysId,
+                No = soh.SohNo,
+                Dt = soh.SohDt,
+                CustCode = soh.SohCustCode,
+                CustName = soh.SohCustName,
+                LocnCode = soh.SohLocnCode,
+                TermCode = cpt.TermCode,
+                CurrCode = sc.CurrCode,
+                LpoNo = soh.SohLpoNo,
+                SmCode = soh.SohSmCode,
+                SmName = sm.SmName,
+                DelDt = soh.SohDelDt,
+            }
+        ).ToListAsync(ct);
         return Ok(rows);
     }
 
@@ -770,12 +795,17 @@ ORDER BY SOH.SOH_DT DESC";
     public async Task<IActionResult> ExchangeRate([FromQuery] string currCode, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(currCode)) return BadRequest("currCode is required.");
-        var rate = await _sql.ExecuteScalarAsync<decimal?>(
-            @"SELECT CER_SELL_EXGE_RATE FROM ERPTIDS.FM_EXCHANGE_RATE
-              WHERE CER_CURR_CODE = :CurrCode
-                AND TRUNC(SYSDATE) BETWEEN TRUNC(CER_EFF_FRM_DT) AND TRUNC(CER_EFF_TO_DT)
-              ORDER BY CER_EFF_FRM_DT DESC FETCH FIRST 1 ROWS ONLY",
-            new { CurrCode = currCode.Trim().ToUpperInvariant() }, ct);
+        var cc = currCode.Trim().ToUpperInvariant();
+        var today = DateTime.Today;
+        var rate = await _db.FmExchangeRates
+            .AsNoTracking()
+            .Where(x => x.CerCurrCode == cc
+                     && x.CerEffFrmDt != null
+                     && x.CerEffFrmDt.Value.Date <= today
+                     && x.CerEffToDt.Date >= today)
+            .OrderByDescending(x => x.CerEffFrmDt)
+            .Select(x => (decimal?)x.CerSellExgeRate)
+            .FirstOrDefaultAsync(ct);
         return Ok(new { rate = rate ?? 1m });
     }
 
@@ -879,8 +909,8 @@ ORDER BY SOH.SOH_DT DESC";
             .OrderBy(i => i.InviSlNo)
             .Select(i => new
             {
-                i.InviSysId, i.InviSlNo, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviRate,
-                i.InviDiscPerc, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal, i.InviFocFlag, i.InviItemDesc1,
+                i.InviSysId, i.InviSlNo, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviQtyLs, i.InviRate,
+                i.InviDiscPerc, i.InviFcDiscVal, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal, i.InviFocFlag, i.InviItemDesc1,
                 i.InviSoiSysId,
             })
             .ToListAsync(ct);
@@ -911,8 +941,8 @@ ORDER BY SOH.SOH_DT DESC";
             return new
             {
                 sysId = i.InviSysId, slNo = i.InviSlNo, itemCode = i.InviItemCode,
-                uomCode = i.InviUomCode, qty = i.InviQty, rate = i.InviRate,
-                discPerc = i.InviDiscPerc, fcVal = i.InviFcVal,
+                uomCode = i.InviUomCode, qty = i.InviQty, qtyLs = i.InviQtyLs, rate = i.InviRate,
+                discPerc = i.InviDiscPerc, discVal = i.InviFcDiscVal, fcVal = i.InviFcVal,
                 taxCode = i.InviTaxCode, taxVal = lineTax,
                 // Reconstruct the entered tax % from the stored line value / tax.
                 taxPerc = i.InviFcVal != 0 ? Math.Round(lineTax / i.InviFcVal * 100m, 2) : 0m,
@@ -921,11 +951,13 @@ ORDER BY SOH.SOH_DT DESC";
             };
         }).ToList();
 
-        var printStatus = await _sql.ExecuteScalarAsync<decimal?>(
-            "SELECT INVH_PRINT_STATUS FROM OT_INVOICE_HEAD WHERE INVH_SYS_ID = :SysId",
-            new { SysId = sysId }, ct);
+        var printStatus = await _db.OtInvoiceHeads
+            .AsNoTracking()
+            .Where(x => x.InvhSysId == sysId)
+            .Select(x => x.InvhPrintStatus)
+            .FirstOrDefaultAsync(ct);
 
-        return Ok(new { header = ToHeaderDto(h, (int?)printStatus), items, tax });
+        return Ok(new { header = ToHeaderDto(h, printStatus), items, tax });
     }
 
     // ── Create (header + lines + tax in one transaction) ────────────────
@@ -1203,10 +1235,15 @@ ORDER BY SOH.SOH_DT DESC";
         // once the invoice has posted to the stock ledger (OS_STK_LEDGER row present
         // for this header + txn code), no more item changes are allowed. The DB
         // trigger raises -20001; we return the same message as a 400.
-        var confirmedInLedger = await _sql.ExecuteScalarAsync<decimal?>(
-            "SELECT 1 FROM OS_STK_LEDGER WHERE SL_H_SYS_ID = :SysId AND SL_TXN_CODE = :TxnCode AND ROWNUM = 1",
-            new { SysId = sysId, TxnCode = head.InvhTxnCode }, ct);
-        if (confirmedInLedger == 1m)
+        // Oracle's EF provider can translate .AnyAsync into a CASE WHEN EXISTS
+        // that references FALSE — an unknown identifier on Oracle (ORA-00904).
+        // A Select+FirstOrDefault avoids that pattern while doing the same work.
+        var confirmedInLedger = await _db.OsStkLedgers
+            .AsNoTracking()
+            .Where(x => x.SlHSysId == sysId && x.SlTxnCode == head.InvhTxnCode)
+            .Select(x => (long?)x.SlSysId)
+            .FirstOrDefaultAsync(ct);
+        if (confirmedInLedger.HasValue)
             return BadRequest("DOCUMENT ALREADY CONFIRMED CANT ALLOW CHANGES!!");
 
         // Four per-line trigger ports — sequential (DbContext is not thread-safe).
@@ -1273,7 +1310,7 @@ ORDER BY SOH.SOH_DT DESC";
             .OrderBy(i => i.InviSlNo)
             .Select(i => new ItemSnap(
                 i.InviSysId, i.InviItemCode, i.InviUomCode, i.InviQty,
-                i.InviRate, i.InviDiscPerc, i.InviTaxCode, i.InviFocFlag, i.InviItemDesc1))
+                i.InviRate, i.InviDiscPerc, i.InviFcDiscVal, i.InviTaxCode, i.InviFocFlag, i.InviItemDesc1))
             .ToListAsync(ct);
         if (ItemsUnchanged(existing, dto.Items))
         {
@@ -1378,8 +1415,8 @@ ORDER BY SOH.SOH_DT DESC";
             .Where(i => i.InviInvhSysId == sysId)
             .OrderBy(i => i.InviSlNo)
             .Select(i => new {
-                i.InviSysId, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviRate,
-                i.InviDiscPerc, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal,
+                i.InviSysId, i.InviItemCode, i.InviUomCode, i.InviQty, i.InviQtyLs, i.InviRate,
+                i.InviDiscPerc, i.InviFcDiscVal, i.InviFcVal, i.InviTaxCode, i.InviFcTaxVal,
                 i.InviFocFlag, i.InviItemDesc1, i.InviSoiSysId,
             })
             .ToListAsync(ct);
@@ -1406,10 +1443,12 @@ ORDER BY SOH.SOH_DT DESC";
                 itemCode = i.InviItemCode,
                 uomCode = i.InviUomCode,
                 qty = i.InviQty,
+                qtyLs = i.InviQtyLs,
                 rate = i.InviRate,
                 foc = i.InviFocFlag == "Y",
                 desc = i.InviItemDesc1,
                 discPerc = i.InviDiscPerc,
+                discVal = i.InviFcDiscVal,
                 taxCode = i.InviTaxCode,
                 taxPerc = i.InviFcVal != 0 ? Math.Round(lineTax / i.InviFcVal * 100m, 2) : 0m,
                 taxVal = lineTax,
@@ -1422,7 +1461,7 @@ ORDER BY SOH.SOH_DT DESC";
     // are included, so a cosmetic-only edit still counts as unchanged.
     private sealed record ItemSnap(
         long InviSysId, string InviItemCode, string InviUomCode, decimal InviQty,
-        decimal InviRate, decimal InviDiscPerc, string? InviTaxCode,
+        decimal InviRate, decimal InviDiscPerc, decimal InviFcDiscVal, string? InviTaxCode,
         string? InviFocFlag, string? InviItemDesc1);
 
     // Line-by-line equality between what's already saved and the payload. Order
@@ -1440,6 +1479,10 @@ ORDER BY SOH.SOH_DT DESC";
             if (e.InviQty != (n.Qty ?? 0)) return false;
             if (e.InviRate != (n.Rate ?? 0)) return false;
             if (e.InviDiscPerc != (n.DiscPerc ?? 0)) return false;
+            var nDiscVal = n.DiscVal.HasValue && n.DiscVal.Value > 0
+                ? Math.Round(n.DiscVal.Value, 3)
+                : Math.Round((n.Qty ?? 0) * (n.Rate ?? 0) * (n.DiscPerc ?? 0) / 100m, 3);
+            if (e.InviFcDiscVal != nDiscVal) return false;
             if (!string.Equals(e.InviTaxCode ?? "", n.TaxCode ?? "", StringComparison.Ordinal)) return false;
             if ((e.InviFocFlag == "Y") != (n.Foc == true)) return false;
             var eDesc = e.InviItemDesc1 ?? "";
@@ -1523,19 +1566,30 @@ ORDER BY SOH.SOH_DT DESC";
         foreach (var it in items ?? new List<InvoiceItemDto>())
         {
             var qty = it.Qty ?? 0;
+            var qtyLs = it.QtyLs ?? 0;
             var rate = it.Rate ?? 0;
             var discPerc = it.DiscPerc ?? 0;
             var taxPerc = it.TaxPerc ?? 0;
-            var gross = qty * rate;
-            var discVal = Math.Round(gross * discPerc / 100m, 3);
+            // Gross MUST come from PROC_CALC_VALUE — trigger OT_INVOICE_ITEM_TRG03
+            // recomputes it there and rejects INVI_FC_VAL if it disagrees.
+            var gross = Math.Round(await CalcLineValueAsync(it.ItemCode ?? "", it.UomCode ?? "", qty, qtyLs, rate, ct), 3);
+            // If the user typed Disc Val directly, honour it verbatim and leave
+            // Disc % at whatever they entered (usually 0) — no back-calculation.
+            var discVal = it.DiscVal.HasValue && it.DiscVal.Value > 0
+                ? Math.Round(it.DiscVal.Value, 3)
+                : Math.Round(gross * discPerc / 100m, 3);
             var lineVal = gross - discVal;               // net of the line discount
+            // Base-unit qty via the legacy Oracle helper FN_GET_QTY_BU. Stored on
+            // the row (INVI_QTY_BU) and used for the tax function's P_QTY_BU so
+            // both agree. Falls back to the raw qty if the helper returns null.
+            var qtyBu = await GetQtyBuAsync(it.ItemCode ?? "", it.UomCode ?? "", qty, qtyLs, ct);
             // Trust the client's tax when it fetched one during editing — same
             // TIDS_TAX_CALCULATE function, computed under the same header context —
             // and only fall back to the DB round-trip when it did not.
             var lineTax = it.TaxVal.HasValue
                 ? Math.Round(it.TaxVal.Value, 3)
                 : Math.Round(
-                    await CalcLineTaxAsync(ctx, headSysId, it.ItemCode ?? "", qty, gross, discVal, lineVal, uid, ct), 3);
+                    await CalcLineTaxAsync(ctx, headSysId, it.ItemCode ?? "", qtyBu, gross, discVal, lineVal, uid, ct), 3);
             net += lineVal;
             taxTotal += lineTax;
 
@@ -1551,8 +1605,8 @@ ORDER BY SOH.SOH_DT DESC";
                 InviItemCode = it.ItemCode ?? "",
                 InviUomCode = it.UomCode ?? "",
                 InviQty = qty,
-                InviQtyLs = it.QtyLs ?? 0,
-                InviQtyBu = qty,                         // TODO: UOM base-unit conversion
+                InviQtyLs = qtyLs,
+                InviQtyBu = qtyBu,
                 InviResvUtilQtyBu = 0,
                 InviRate = rate,
                 InviDiscPerc = discPerc,
@@ -1675,6 +1729,59 @@ ORDER BY SOH.SOH_DT DESC";
         }, ct);
     }
 
+    // Pre-discount line value in local currency via PROC_CALC_VALUE — the same
+    // routine trigger OT_INVOICE_ITEM_TRG03 uses to validate INVI_FC_VAL on save.
+    // We MUST call it too, otherwise the trigger's arithmetic (which folds in
+    // loose-qty and UOM conversion) disagrees with our naive qty*rate and the
+    // save fails with ORA-20003 "Item Row Net Value not Matching". Falls back
+    // to qty*rate only when the routine is unavailable.
+    private async Task<decimal> CalcLineValueAsync(string itemCode, string uomCode, decimal qty, decimal qtyLs, decimal rate, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(itemCode) || string.IsNullOrWhiteSpace(uomCode)) return qty * rate;
+        try
+        {
+            var conn = _db.Database.GetDbConnection();
+            var weOpened = conn.State != System.Data.ConnectionState.Open;
+            if (weOpened) await _db.Database.OpenConnectionAsync(ct);
+            try
+            {
+                var tx = _db.Database.CurrentTransaction?.GetDbTransaction();
+                var p = new DynamicParameters();
+                p.Add("ItemCode", itemCode);
+                p.Add("UomCode", uomCode);
+                p.Add("Qty", qty);
+                p.Add("QtyLs", qtyLs);
+                p.Add("Rate", rate);
+                p.Add("Result", dbType: DbType.Decimal, direction: ParameterDirection.Output);
+                await conn.ExecuteAsync(new CommandDefinition(
+                    "BEGIN PROC_CALC_VALUE(:ItemCode, :UomCode, :Qty, :QtyLs, :Rate, :Result); END;",
+                    p, transaction: tx, cancellationToken: ct));
+                return p.Get<decimal?>("Result") ?? (qty * rate);
+            }
+            finally
+            {
+                if (weOpened) await _db.Database.CloseConnectionAsync();
+            }
+        }
+        catch { return qty * rate; }
+    }
+
+    // Base-unit quantity for one line via the Oracle helper FN_GET_QTY_BU
+    // (P_ITEM_CODE, P_UOM_CODE, P_QTY, P_QTY_LS). Falls back to the raw qty when
+    // the helper returns null so a missing UOM mapping never zeroes the row.
+    private async Task<decimal> GetQtyBuAsync(string itemCode, string uomCode, decimal qty, decimal qtyLs, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(itemCode) || string.IsNullOrWhiteSpace(uomCode)) return qty;
+        try
+        {
+            var v = await _sql.ExecuteScalarAsync<decimal?>(
+                "SELECT FN_GET_QTY_BU(:ItemCode, :UomCode, :Qty, :QtyLs) FROM DUAL",
+                new { ItemCode = itemCode, UomCode = uomCode, Qty = qty, QtyLs = qtyLs }, ct);
+            return v ?? qty;
+        }
+        catch { return qty; }
+    }
+
     // Call the legacy Oracle function TIDS_TAX_CALCULATE for one line. It returns the
     // tax VALUE (0 when the item/customer has no applicable tax), so the caller never
     // needs a tax %. Ref/SO links are 0 for direct entry.
@@ -1721,11 +1828,14 @@ ORDER BY SOH.SOH_DT DESC";
         var qty = dto.Qty ?? 0;
         var rate = dto.Rate ?? 0;
         var gross = qty * rate;
-        var discVal = Math.Round(gross * (dto.DiscPerc ?? 0) / 100m, 3);
+        var discVal = dto.DiscVal.HasValue && dto.DiscVal.Value > 0
+            ? Math.Round(dto.DiscVal.Value, 3)
+            : Math.Round(gross * (dto.DiscPerc ?? 0) / 100m, 3);
         var lineVal = gross - discVal;
+        var qtyBu = await GetQtyBuAsync(dto.ItemCode!, dto.UomCode ?? "", qty, dto.QtyLs ?? 0, ct);
 
         var ctx = HeadTaxCtx(head);
-        var tax = Math.Round(await CalcLineTaxAsync(ctx, sysId, dto.ItemCode!, qty, gross, discVal, lineVal, uid, ct), 3);
+        var tax = Math.Round(await CalcLineTaxAsync(ctx, sysId, dto.ItemCode!, qtyBu, gross, discVal, lineVal, uid, ct), 3);
         return Ok(new { taxVal = tax, net = lineVal });
     }
 
@@ -1774,9 +1884,11 @@ ORDER BY SOH.SOH_DT DESC";
     // Returns the trigger's exact message when the rule is violated, or null.
     private async Task<string?> ValidatePrintLockAsync(string txnCode, long invhSysId, CancellationToken ct)
     {
-        var printStatus = await _sql.ExecuteScalarAsync<decimal?>(
-            "SELECT INVH_PRINT_STATUS FROM OT_INVOICE_HEAD WHERE INVH_SYS_ID = :SysId",
-            new { SysId = invhSysId }, ct);
+        var printStatus = await _db.OtInvoiceHeads
+            .AsNoTracking()
+            .Where(x => x.InvhSysId == invhSysId)
+            .Select(x => x.InvhPrintStatus)
+            .FirstOrDefaultAsync(ct);
         if (printStatus is null) return null;
 
         var modPrn = await _sql.QueryFirstOrDefaultAsync<string>(
@@ -1971,9 +2083,12 @@ public class InvoiceItemsDto
 public class TaxCalcDto
 {
     public string? ItemCode { get; set; }
+    public string? UomCode { get; set; }
     public decimal? Qty { get; set; }
+    public decimal? QtyLs { get; set; }
     public decimal? Rate { get; set; }
     public decimal? DiscPerc { get; set; }
+    public decimal? DiscVal { get; set; }
 }
 
 public class InvoiceDto
@@ -2047,6 +2162,7 @@ public class InvoiceItemDto
     public decimal? QtyLs { get; set; }
     public decimal? Rate { get; set; }
     public decimal? DiscPerc { get; set; }
+    public decimal? DiscVal { get; set; }
     public bool? Foc { get; set; }
     public string? Desc { get; set; }
     public string? TaxCode { get; set; }

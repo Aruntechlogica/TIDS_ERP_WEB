@@ -6,6 +6,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Data;
+using Dapper;
+using Microsoft.EntityFrameworkCore.Storage;
 using ERP.Application.Common.Interfaces;
 using ERP.Domain.Entities;
 using ERP.Persistence;
@@ -82,7 +85,7 @@ public class SalesOrderController : ControllerBase
             .Select(i => new
             {
                 i.SoiSysId, i.SoiSlNo, i.SoiItemCode, i.SoiUomCode, i.SoiQty, i.SoiQtyLs,
-                i.SoiRate, i.SoiDiscPerc, i.SoiFcVal, i.SoiFocFlag, i.SoiItemDesc1,
+                i.SoiRate, i.SoiDiscPerc, i.SoiFcDiscVal, i.SoiFcVal, i.SoiFocFlag, i.SoiItemDesc1,
             })
             .ToListAsync(ct);
 
@@ -90,7 +93,7 @@ public class SalesOrderController : ControllerBase
         {
             sysId = i.SoiSysId, slNo = i.SoiSlNo, itemCode = i.SoiItemCode,
             uomCode = i.SoiUomCode, qty = i.SoiQty, qtyLs = i.SoiQtyLs,
-            rate = i.SoiRate, discPerc = i.SoiDiscPerc, fcVal = i.SoiFcVal,
+            rate = i.SoiRate, discPerc = i.SoiDiscPerc, discVal = i.SoiFcDiscVal, fcVal = i.SoiFcVal,
             foc = i.SoiFocFlag == "Y", desc = i.SoiItemDesc1,
         }).ToList();
 
@@ -120,9 +123,18 @@ public class SalesOrderController : ControllerBase
         {
             var qty = it.Qty ?? 0;
             var rate = it.Rate ?? 0;
-            var lineVal = qty * rate;             // no line discount applied yet
+            var discPerc = it.DiscPerc ?? 0;
+            var gross = qty * rate;
+            // Direct Disc Val wins verbatim over the computed %-based value —
+            // same rule as the invoice grid: users pick one field or the other.
+            var discVal = it.DiscVal.HasValue && it.DiscVal.Value > 0
+                ? Math.Round(it.DiscVal.Value, 3)
+                : Math.Round(gross * discPerc / 100m, 3);
+            var lineVal = gross - discVal;
             net += lineVal;
 
+            var qtyLs = it.QtyLs ?? 0;
+            var qtyBu = await GetQtyBuAsync(it.ItemCode ?? "", it.UomCode ?? "", qty, qtyLs, ct);
             lines.Add(new OtSoItem
             {
                 SoiSysId = nextItem++,
@@ -130,11 +142,11 @@ public class SalesOrderController : ControllerBase
                 SoiItemCode = it.ItemCode ?? "",
                 SoiUomCode = it.UomCode ?? "",
                 SoiQty = qty,
-                SoiQtyLs = it.QtyLs ?? 0,
-                SoiQtyBu = qty,                   // TODO: UOM base-unit conversion
+                SoiQtyLs = qtyLs,
+                SoiQtyBu = qtyBu,
                 SoiRate = rate,
-                SoiDiscPerc = 0,
-                SoiFcDiscVal = 0,
+                SoiDiscPerc = discPerc,
+                SoiFcDiscVal = discVal,
                 SoiFcVal = lineVal,
                 SoiItemDesc1 = string.IsNullOrWhiteSpace(it.Desc) ? "0" : it.Desc!,
                 SoiFocFlag = it.Foc == true ? "Y" : "N",
@@ -262,8 +274,16 @@ public class SalesOrderController : ControllerBase
         {
             var qty = it.Qty ?? 0;
             var rate = it.Rate ?? 0;
-            var lineVal = qty * rate;
+            var discPerc = it.DiscPerc ?? 0;
+            // Gross via PROC_CALC_VALUE — matches what the DB trigger checks.
+            var gross = Math.Round(await CalcLineValueAsync(it.ItemCode ?? "", it.UomCode ?? "", qty, it.QtyLs ?? 0, rate, ct), 3);
+            var discVal = it.DiscVal.HasValue && it.DiscVal.Value > 0
+                ? Math.Round(it.DiscVal.Value, 3)
+                : Math.Round(gross * discPerc / 100m, 3);
+            var lineVal = gross - discVal;
             net += lineVal;
+            var qtyLs = it.QtyLs ?? 0;
+            var qtyBu = await GetQtyBuAsync(it.ItemCode ?? "", it.UomCode ?? "", qty, qtyLs, ct);
             _db.OtSoItems.Add(new OtSoItem
             {
                 SoiSysId = nextItem++,
@@ -271,11 +291,11 @@ public class SalesOrderController : ControllerBase
                 SoiItemCode = it.ItemCode ?? "",
                 SoiUomCode = it.UomCode ?? "",
                 SoiQty = qty,
-                SoiQtyLs = it.QtyLs ?? 0,
-                SoiQtyBu = qty,
+                SoiQtyLs = qtyLs,
+                SoiQtyBu = qtyBu,
                 SoiRate = rate,
-                SoiDiscPerc = 0,
-                SoiFcDiscVal = 0,
+                SoiDiscPerc = discPerc,
+                SoiFcDiscVal = discVal,
                 SoiFcVal = lineVal,
                 SoiItemDesc1 = string.IsNullOrWhiteSpace(it.Desc) ? "0" : it.Desc!,
                 SoiFocFlag = it.Foc == true ? "Y" : "N",
@@ -296,7 +316,25 @@ public class SalesOrderController : ControllerBase
         try { await _db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) { return BadRequest(ex.GetBaseException().Message); }
 
-        return Ok(new { sysId = head.SohSysId, docTotal = net });
+        // Echo the freshly-saved rows back so the client can rehydrate the
+        // grid with real sysIds — matches the invoice items endpoint.
+        var savedRows = await _db.OtSoItems
+            .Where(i => i.SoiSohSysId == sysId)
+            .OrderBy(i => i.SoiSlNo)
+            .Select(i => new
+            {
+                i.SoiSysId, i.SoiSlNo, i.SoiItemCode, i.SoiUomCode, i.SoiQty, i.SoiQtyLs,
+                i.SoiRate, i.SoiDiscPerc, i.SoiFcDiscVal, i.SoiFcVal, i.SoiFocFlag, i.SoiItemDesc1,
+            })
+            .ToListAsync(ct);
+        var savedItems = savedRows.Select(i => new
+        {
+            sysId = i.SoiSysId, slNo = i.SoiSlNo, itemCode = i.SoiItemCode,
+            uomCode = i.SoiUomCode, qty = i.SoiQty, qtyLs = i.SoiQtyLs,
+            rate = i.SoiRate, discPerc = i.SoiDiscPerc, discVal = i.SoiFcDiscVal, fcVal = i.SoiFcVal,
+            foc = i.SoiFocFlag == "Y", desc = i.SoiItemDesc1,
+        }).ToList();
+        return Ok(new { sysId = head.SohSysId, docTotal = net, items = savedItems });
     }
 
     // ── Live tax value for one grid line — mirrors the invoice's /tax-calc.
@@ -313,11 +351,64 @@ public class SalesOrderController : ControllerBase
         var qty = dto.Qty ?? 0;
         var rate = dto.Rate ?? 0;
         var gross = qty * rate;
-        var discVal = Math.Round(gross * (dto.DiscPerc ?? 0) / 100m, 3);
+        var discVal = dto.DiscVal.HasValue && dto.DiscVal.Value > 0
+            ? Math.Round(dto.DiscVal.Value, 3)
+            : Math.Round(gross * (dto.DiscPerc ?? 0) / 100m, 3);
         var lineVal = gross - discVal;
+        var qtyBu = await GetQtyBuAsync(dto.ItemCode!, dto.UomCode ?? "", qty, dto.QtyLs ?? 0, ct);
 
-        var tax = Math.Round(await CalcSoLineTaxAsync(head, sysId, dto.ItemCode!, qty, gross, discVal, lineVal, uid, ct), 3);
+        var tax = Math.Round(await CalcSoLineTaxAsync(head, sysId, dto.ItemCode!, qtyBu, gross, discVal, lineVal, uid, ct), 3);
         return Ok(new { taxVal = tax, net = lineVal });
+    }
+
+    // Pre-discount line value via PROC_CALC_VALUE — the same routine the SO
+    // insert trigger uses to check SOI_FC_VAL. Falls back to qty*rate only when
+    // the routine is unavailable.
+    private async Task<decimal> CalcLineValueAsync(string itemCode, string uomCode, decimal qty, decimal qtyLs, decimal rate, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(itemCode) || string.IsNullOrWhiteSpace(uomCode)) return qty * rate;
+        try
+        {
+            var conn = _db.Database.GetDbConnection();
+            var weOpened = conn.State != ConnectionState.Open;
+            if (weOpened) await _db.Database.OpenConnectionAsync(ct);
+            try
+            {
+                var tx = _db.Database.CurrentTransaction?.GetDbTransaction();
+                var p = new DynamicParameters();
+                p.Add("ItemCode", itemCode);
+                p.Add("UomCode", uomCode);
+                p.Add("Qty", qty);
+                p.Add("QtyLs", qtyLs);
+                p.Add("Rate", rate);
+                p.Add("Result", dbType: DbType.Decimal, direction: ParameterDirection.Output);
+                await conn.ExecuteAsync(new CommandDefinition(
+                    "BEGIN PROC_CALC_VALUE(:ItemCode, :UomCode, :Qty, :QtyLs, :Rate, :Result); END;",
+                    p, transaction: tx, cancellationToken: ct));
+                return p.Get<decimal?>("Result") ?? (qty * rate);
+            }
+            finally
+            {
+                if (weOpened) await _db.Database.CloseConnectionAsync();
+            }
+        }
+        catch { return qty * rate; }
+    }
+
+    // Base-unit quantity via the Oracle helper FN_GET_QTY_BU. Falls back to the
+    // raw qty when the helper returns null or the item/UOM is blank so a missing
+    // mapping never zeroes the row.
+    private async Task<decimal> GetQtyBuAsync(string itemCode, string uomCode, decimal qty, decimal qtyLs, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(itemCode) || string.IsNullOrWhiteSpace(uomCode)) return qty;
+        try
+        {
+            var v = await _sql.ExecuteScalarAsync<decimal?>(
+                "SELECT FN_GET_QTY_BU(:ItemCode, :UomCode, :Qty, :QtyLs) FROM DUAL",
+                new { ItemCode = itemCode, UomCode = uomCode, Qty = qty, QtyLs = qtyLs }, ct);
+            return v ?? qty;
+        }
+        catch { return qty; }
     }
 
     // Call the legacy Oracle function TIDS_TAX_CALCULATE for one SO line. Uses
@@ -490,6 +581,8 @@ public class SalesOrderItemDto
     public decimal? Qty { get; set; }
     public decimal? QtyLs { get; set; }
     public decimal? Rate { get; set; }
+    public decimal? DiscPerc { get; set; }
+    public decimal? DiscVal { get; set; }
     public bool? Foc { get; set; }
     public string? Desc { get; set; }
 }
@@ -498,7 +591,10 @@ public class SalesOrderItemDto
 public class SoTaxCalcDto
 {
     public string? ItemCode { get; set; }
+    public string? UomCode { get; set; }
     public decimal? Qty { get; set; }
+    public decimal? QtyLs { get; set; }
     public decimal? Rate { get; set; }
     public decimal? DiscPerc { get; set; }
+    public decimal? DiscVal { get; set; }
 }

@@ -70,6 +70,9 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<OmCustomer> OmCustomers => Set<OmCustomer>();
     public DbSet<OmCustCompDivn> OmCustCompDivns => Set<OmCustCompDivn>();
     public DbSet<OmCustComp> OmCustComps => Set<OmCustComp>();
+    public DbSet<OmCustCreditDiv> OmCustCreditDivs => Set<OmCustCreditDiv>();
+    public DbSet<FmExchangeRate> FmExchangeRates => Set<FmExchangeRate>();
+    public DbSet<OsStkLedger> OsStkLedgers => Set<OsStkLedger>();
     public DbSet<OmCustPayType> OmCustPayTypes => Set<OmCustPayType>();
     public DbSet<OmCustPaymentTerm> OmCustPaymentTerms => Set<OmCustPaymentTerm>();
     public DbSet<OmCustCompPriceList> OmCustCompPriceLists => Set<OmCustCompPriceList>();
@@ -79,6 +82,9 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<OtInvoiceHead> OtInvoiceHeads => Set<OtInvoiceHead>();
     public DbSet<OtInvoiceItem> OtInvoiceItems => Set<OtInvoiceItem>();
     public DbSet<OtInvoiceTax> OtInvoiceTaxes => Set<OtInvoiceTax>();
+    public DbSet<OtCustSaleRetHead> OtCustSaleRetHeads => Set<OtCustSaleRetHead>();
+    public DbSet<OtCustSaleRetItem> OtCustSaleRetItems => Set<OtCustSaleRetItem>();
+    public DbSet<OtCustSaleRetTax> OtCustSaleRetTaxes => Set<OtCustSaleRetTax>();
     public DbSet<OmTerm> OmTerms => Set<OmTerm>();
     public DbSet<OmSalesman> OmSalesmen => Set<OmSalesman>();
     public DbSet<OmSalesmanComp> OmSalesmanComps => Set<OmSalesmanComp>();
@@ -967,6 +973,75 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             // so it is left unmapped and must be set server-side if inserts fail.
         });
 
+        builder.Entity<OsStkLedger>(entity =>
+        {
+            entity.ToTable("OS_STK_LEDGER");
+            entity.HasKey(e => e.SlSysId);
+            entity.Property(e => e.SlSysId).HasColumnName("SL_SYS_ID");
+            entity.Property(e => e.SlCompCode).HasColumnName("SL_COMP_CODE").HasMaxLength(3).IsRequired();
+            entity.Property(e => e.SlTxnCode).HasColumnName("SL_TXN_CODE").HasMaxLength(3).IsRequired();
+            entity.Property(e => e.SlNo).HasColumnName("SL_NO").IsRequired();
+            entity.Property(e => e.SlDt).HasColumnName("SL_DT").IsRequired();
+            entity.Property(e => e.SlLocnCode).HasColumnName("SL_LOCN_CODE").HasMaxLength(4).IsRequired();
+            entity.Property(e => e.SlHSysId).HasColumnName("SL_H_SYS_ID").IsRequired();
+            entity.Property(e => e.SlRef).HasColumnName("SL_REF").HasMaxLength(100);
+            entity.Property(e => e.SlHead1).HasColumnName("SL_HEAD_1").HasMaxLength(15);
+            entity.Property(e => e.SlHead2).HasColumnName("SL_HEAD_2").HasMaxLength(15);
+            entity.Property(e => e.SlHead3).HasColumnName("SL_HEAD_3").HasMaxLength(15);
+            entity.Property(e => e.SlHead4).HasColumnName("SL_HEAD_4").HasMaxLength(15);
+            entity.Property(e => e.SlHead5).HasColumnName("SL_HEAD_5").HasMaxLength(15);
+            entity.Property(e => e.SlRcvdIssd).HasColumnName("SL_RCVD_ISSD").HasMaxLength(1).IsRequired();
+            entity.Property(e => e.SlISysId).HasColumnName("SL_I_SYS_ID").IsRequired();
+            entity.Property(e => e.SlItemCode).HasColumnName("SL_ITEM_CODE").HasMaxLength(20).IsRequired();
+            entity.Property(e => e.SlUomCode).HasColumnName("SL_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.SlQty).HasColumnName("SL_QTY");
+            entity.Property(e => e.SlQtyLs).HasColumnName("SL_QTY_LS");
+            entity.Property(e => e.SlQtyLu).HasColumnName("SL_QTY_LU");
+            entity.Property(e => e.SlWacBu).HasColumnName("SL_WAC_BU").HasPrecision(18, 7);
+            entity.Property(e => e.SlValBu).HasColumnName("SL_VAL_BU").HasPrecision(14, 3);
+            entity.Property(e => e.SlConsQtyBu).HasColumnName("SL_CONS_QTY_BU");
+            entity.Property(e => e.SlConsVal).HasColumnName("SL_CONS_VAL").HasPrecision(14, 3);
+            entity.Property(e => e.SlThTranCode).HasColumnName("SL_TH_TRAN_CODE").HasMaxLength(3);
+            entity.Property(e => e.SlThDocNo).HasColumnName("SL_TH_DOC_NO");
+            entity.Property(e => e.SlThDocDt).HasColumnName("SL_TH_DOC_DT");
+            entity.Property(e => e.SlStatus).HasColumnName("SL_STATUS");
+            entity.Property(e => e.SlConfDt).HasColumnName("SL_CONF_DT").IsRequired();
+        });
+
+        builder.Entity<FmExchangeRate>(entity =>
+        {
+            // DDL declares no PK — HasNoKey since we only need read-side lookups.
+            entity.HasNoKey().ToTable("FM_EXCHANGE_RATE");
+            entity.Property(e => e.CerCurrCode).HasColumnName("CER_CURR_CODE").HasMaxLength(3);
+            entity.Property(e => e.CerEffFrmDt).HasColumnName("CER_EFF_FRM_DT");
+            entity.Property(e => e.CerEffToDt).HasColumnName("CER_EFF_TO_DT");
+            entity.Property(e => e.CerBuyExgeRate).HasColumnName("CER_BUY_EXGE_RATE").HasPrecision(12, 8);
+            entity.Property(e => e.CerSellExgeRate).HasColumnName("CER_SELL_EXGE_RATE").HasPrecision(12, 8);
+            entity.Property(e => e.CerCrUid).HasColumnName("CER_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CerCrDt).HasColumnName("CER_CR_DT");
+            entity.Property(e => e.CerUpdUid).HasColumnName("CER_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CerUpdDt).HasColumnName("CER_UPD_DT");
+        });
+
+        builder.Entity<OmCustCreditDiv>(entity =>
+        {
+            // Unique constraint on (CD_COMP_CODE, CD_CUST_CODE, CD_DIVN_CODE),
+            // but CD_DIVN_CODE is nullable — HasNoKey since EF composite keys
+            // cannot include a nullable column. Sufficient for LINQ where/delete.
+            entity.HasNoKey().ToTable("OM_CUST_CREDIT_DIV");
+            entity.Property(e => e.CdCompCode).HasColumnName("CD_COMP_CODE").HasMaxLength(3).IsRequired();
+            entity.Property(e => e.CdCustCode).HasColumnName("CD_CUST_CODE").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.CdDivnCode).HasColumnName("CD_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.CdTotalCredit).HasColumnName("CD_TOTAL_CREDIT");
+            entity.Property(e => e.CdInvoiceCredit).HasColumnName("CD_INVOICE_CREDIT");
+            entity.Property(e => e.CdCreditUsed).HasColumnName("CD_CREDIT_USED");
+            entity.Property(e => e.CdDiscVal).HasColumnName("CD_DISC_VAL");
+            entity.Property(e => e.CdCrUid).HasColumnName("CD_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CdCrDt).HasColumnName("CD_CR_DT");
+            entity.Property(e => e.CdUpdUid).HasColumnName("CD_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CdUpdDt).HasColumnName("CD_UPD_DT");
+        });
+
         builder.Entity<OmCustCompDivn>(entity =>
         {
             entity.ToTable("OM_CUST_COMP_DIVN");
@@ -1194,6 +1269,7 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.InvhDntofollowFlag).HasColumnName("INVH_DNTOFOLLOW_FLAG").HasMaxLength(1);
             entity.Property(e => e.InvhAprStatus).HasColumnName("INVH_APR_STATUS").HasMaxLength(1);
             entity.Property(e => e.InvhStatus).HasColumnName("INVH_STATUS");
+            entity.Property(e => e.InvhPrintStatus).HasColumnName("INVH_PRINT_STATUS");
             entity.Property(e => e.InvhCinFlag).HasColumnName("INVH_CIN_FLAG").HasMaxLength(1);
             entity.Property(e => e.InvhLpoNo).HasColumnName("INVH_LPO_NO").HasMaxLength(20);
             entity.Property(e => e.InvhLpoDt).HasColumnName("INVH_LPO_DT");
@@ -1292,6 +1368,114 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.InvxCrUid).HasColumnName("INVX_CR_UID").HasMaxLength(10);
             entity.Property(e => e.InvxUpdDt).HasColumnName("INVX_UPD_DT");
             entity.Property(e => e.InvxUpdUid).HasColumnName("INVX_UPD_UID").HasMaxLength(10);
+        });
+
+        // ── Sales Return (OT_CUST_SALE_RET_*) — SARTN transaction. Sibling of the
+        // Invoice module; header keys allocated from SEQ_OT_CUST_SALE_RET_HEAD in
+        // application code (ValueGeneratedNever), same convention as OtInvoiceHead.
+        builder.Entity<OtCustSaleRetHead>(entity =>
+        {
+            entity.ToTable("OT_CUST_SALE_RET_HEAD");
+            entity.HasKey(e => e.CsrhSysId);
+            entity.Property(e => e.CsrhSysId).HasColumnName("CSRH_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.CsrhCompCode).HasColumnName("CSRH_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsrhDivnCode).HasColumnName("CSRH_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.CsrhTxnCode).HasColumnName("CSRH_TXN_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsrhNo).HasColumnName("CSRH_NO");
+            entity.Property(e => e.CsrhDt).HasColumnName("CSRH_DT");
+            entity.Property(e => e.CsrhAcntYearMth).HasColumnName("CSRH_ACNT_YEAR_MTH");
+            entity.Property(e => e.CsrhRefFrom).HasColumnName("CSRH_REF_FROM").HasMaxLength(5);
+            entity.Property(e => e.CsrhRefTxnCode).HasColumnName("CSRH_REF_TXN_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsrhRefNo).HasColumnName("CSRH_REF_NO");
+            entity.Property(e => e.CsrhRefSysId).HasColumnName("CSRH_REF_SYS_ID");
+            entity.Property(e => e.CsrhLocnCode).HasColumnName("CSRH_LOCN_CODE").HasMaxLength(4);
+            entity.Property(e => e.CsrhDelLocnCode).HasColumnName("CSRH_DEL_LOCN_CODE").HasMaxLength(4);
+            entity.Property(e => e.CsrhCustCode).HasColumnName("CSRH_CUST_CODE").HasMaxLength(6);
+            entity.Property(e => e.CsrhCurrCode).HasColumnName("CSRH_CURR_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsrhExgeRate).HasColumnName("CSRH_EXGE_RATE");
+            entity.Property(e => e.CsrhDiscPerc).HasColumnName("CSRH_DISC_PERC");
+            entity.Property(e => e.CsrhFcDiscVal).HasColumnName("CSRH_FC_DISC_VAL");
+            entity.Property(e => e.CsrhSmCode).HasColumnName("CSRH_SM_CODE").HasMaxLength(5);
+            entity.Property(e => e.CsrhRemark).HasColumnName("CSRH_REMARK").HasMaxLength(200);
+            entity.Property(e => e.CsrhStatus).HasColumnName("CSRH_STATUS");
+            entity.Property(e => e.CsrhCosFinStatus).HasColumnName("CSRH_COS_FIN_STATUS");
+            entity.Property(e => e.CsrhPrintStatus).HasColumnName("CSRH_PRINT_STATUS");
+            entity.Property(e => e.CsrhAprStatus).HasColumnName("CSRH_APR_STATUS").HasMaxLength(1);
+            entity.Property(e => e.CsrhThTranCode).HasColumnName("CSRH_TH_TRAN_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsrhThDocNo).HasColumnName("CSRH_TH_DOC_NO");
+            entity.Property(e => e.CsrhThDocDt).HasColumnName("CSRH_TH_DOC_DT");
+            entity.Property(e => e.CsrhCosThTranCode).HasColumnName("CSRH_COS_TH_TRAN_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsrhCosThDocNo).HasColumnName("CSRH_COS_TH_DOC_NO");
+            entity.Property(e => e.CsrhCosThDocDt).HasColumnName("CSRH_COS_TH_DOC_DT");
+            entity.Property(e => e.CsrhAnnotation).HasColumnName("CSRH_ANNOTATION").HasMaxLength(2000);
+            entity.Property(e => e.CsrhBoeFlag).HasColumnName("CSRH_BOE_FLAG").HasMaxLength(1);
+            entity.Property(e => e.CsrhCrDt).HasColumnName("CSRH_CR_DT");
+            entity.Property(e => e.CsrhCrUid).HasColumnName("CSRH_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CsrhUpdDt).HasColumnName("CSRH_UPD_DT");
+            entity.Property(e => e.CsrhUpdUid).HasColumnName("CSRH_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.CsrhResCode).HasColumnName("CSRH_RES_CODE").HasMaxLength(5);
+            entity.Property(e => e.CsrhDocTotal).HasColumnName("CSRH_DOC_TOTAL");
+            entity.Property(e => e.CsrhAmdNo).HasColumnName("CSRH_AMD_NO");
+            entity.Property(e => e.CsrhCustRef).HasColumnName("CSRH_CUST_REF").HasMaxLength(200);
+            entity.Property(e => e.CsrhDevDocYn).HasColumnName("CSRH_DEV_DOC_YN").HasMaxLength(1);
+            entity.Property(e => e.CsrhTaxDocNo).HasColumnName("CSRH_TAX_DOC_NO").HasMaxLength(20);
+        });
+
+        builder.Entity<OtCustSaleRetItem>(entity =>
+        {
+            entity.ToTable("OT_CUST_SALE_RET_ITEM");
+            entity.HasKey(e => e.CsriSysId);
+            entity.Property(e => e.CsriSysId).HasColumnName("CSRI_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.CsriCsrhSysId).HasColumnName("CSRI_CSRH_SYS_ID");
+            entity.Property(e => e.CsriCsrrSysId).HasColumnName("CSRI_CSRR_SYS_ID");
+            entity.Property(e => e.CsriDniSysId).HasColumnName("CSRI_DNI_SYS_ID");
+            entity.Property(e => e.CsriInviSysId).HasColumnName("CSRI_INVI_SYS_ID");
+            entity.Property(e => e.CsriItemCode).HasColumnName("CSRI_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.CsriUomCode).HasColumnName("CSRI_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsriQty).HasColumnName("CSRI_QTY");
+            entity.Property(e => e.CsriQtyLs).HasColumnName("CSRI_QTY_LS");
+            entity.Property(e => e.CsriQtyBu).HasColumnName("CSRI_QTY_BU");
+            entity.Property(e => e.CsriResCode).HasColumnName("CSRI_RES_CODE").HasMaxLength(5);
+            entity.Property(e => e.CsriRate).HasColumnName("CSRI_RATE");
+            entity.Property(e => e.CsriDiscPerc).HasColumnName("CSRI_DISC_PERC");
+            entity.Property(e => e.CsriFcDiscVal).HasColumnName("CSRI_FC_DISC_VAL");
+            entity.Property(e => e.CsriFcVal).HasColumnName("CSRI_FC_VAL");
+            entity.Property(e => e.CsriItemDesc1).HasColumnName("CSRI_ITEM_DESC_1").HasMaxLength(60);
+            entity.Property(e => e.CsriItemDesc2).HasColumnName("CSRI_ITEM_DESC_2").HasMaxLength(60);
+            entity.Property(e => e.CsriItemDesc3).HasColumnName("CSRI_ITEM_DESC_3").HasMaxLength(60);
+            entity.Property(e => e.CsriLocnCode).HasColumnName("CSRI_LOCN_CODE").HasMaxLength(10);
+            entity.Property(e => e.CsriDt).HasColumnName("CSRI_DT");
+            entity.Property(e => e.CsriCompCode).HasColumnName("CSRI_COMP_CODE").HasMaxLength(3);
+            entity.Property(e => e.CsriBarCode).HasColumnName("CSRI_BAR_CODE").HasMaxLength(200);
+            entity.Property(e => e.CsriCrDt).HasColumnName("CSRI_CR_DT");
+            entity.Property(e => e.CsriCrUid).HasColumnName("CSRI_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CsriUpdDt).HasColumnName("CSRI_UPD_DT");
+            entity.Property(e => e.CsriUpdUid).HasColumnName("CSRI_UPD_UID").HasMaxLength(10);
+        });
+
+        builder.Entity<OtCustSaleRetTax>(entity =>
+        {
+            entity.ToTable("OT_CUST_SALE_RET_TAX");
+            entity.HasKey(e => e.CsrxSysId);
+            entity.Property(e => e.CsrxSysId).HasColumnName("CSRX_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.CsrxType).HasColumnName("CSRX_TYPE").HasMaxLength(1);
+            entity.Property(e => e.CsrxCsrhSysId).HasColumnName("CSRX_CSRH_SYS_ID");
+            entity.Property(e => e.CsrxCsriSysId).HasColumnName("CSRX_CSRI_SYS_ID");
+            entity.Property(e => e.CsrxTaxCode).HasColumnName("CSRX_TAX_CODE").HasMaxLength(5);
+            entity.Property(e => e.CsrxTaxPerc).HasColumnName("CSRX_TAX_PERC");
+            entity.Property(e => e.CsrxTaxVal).HasColumnName("CSRX_TAX_VAL");
+            entity.Property(e => e.CsrxTaxAfterDisc).HasColumnName("CSRX_TAX_AFTER_DISC").HasMaxLength(1);
+            entity.Property(e => e.CsrxLcVal).HasColumnName("CSRX_LC_VAL");
+            entity.Property(e => e.CsrxMainAcntCode).HasColumnName("CSRX_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.CsrxSubAcntCode).HasColumnName("CSRX_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.CsrxDivnCode).HasColumnName("CSRX_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.CsrxDeptCode).HasColumnName("CSRX_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.CsrxTaxableAmt).HasColumnName("CSRX_TAXABLE_AMT");
+            entity.Property(e => e.CsrxRevYn).HasColumnName("CSRX_REV_YN").HasMaxLength(1);
+            entity.Property(e => e.CsrxCrDt).HasColumnName("CSRX_CR_DT");
+            entity.Property(e => e.CsrxCrUid).HasColumnName("CSRX_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.CsrxUpdDt).HasColumnName("CSRX_UPD_DT");
+            entity.Property(e => e.CsrxUpdUid).HasColumnName("CSRX_UPD_UID").HasMaxLength(10);
         });
 
         builder.Entity<FmDivision>(entity =>

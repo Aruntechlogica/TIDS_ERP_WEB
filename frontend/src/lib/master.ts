@@ -64,9 +64,38 @@ export const rowId = (row: MasterRow, keyFields: string[]): string =>
  * Frozen rows are hidden by default — DELETE freezes rather than removes, so the
  * server filters them out unless asked. Pass true to include them (how a frozen
  * record is found again and un-frozen).
+ *
+ * Session cache: master data rarely changes mid-session, so we memoise the last
+ * response per (key, includeFrozen) with a 5-minute TTL. Any mutation via
+ * upsertMasterRow / removeMasterRow invalidates the affected key. Callers that
+ * need a fresh read (rare) can pass forceRefresh.
  */
-export const listMaster = (key: string, includeFrozen = false) =>
-  api<MasterRow[]>(`/api/master/${enc(key)}${includeFrozen ? '?includeFrozen=true' : ''}`);
+const MASTER_TTL_MS = 5 * 60 * 1000;
+const masterCache = new Map<string, { at: number; rows: MasterRow[] }>();
+const masterInflight = new Map<string, Promise<MasterRow[]>>();
+const masterKey = (key: string, includeFrozen: boolean) => `${key}|${includeFrozen ? 'F' : ''}`;
+
+export const listMaster = (key: string, includeFrozen = false, forceRefresh = false): Promise<MasterRow[]> => {
+  const cacheKey = masterKey(key, includeFrozen);
+  const now = Date.now();
+  if (!forceRefresh) {
+    const hit = masterCache.get(cacheKey);
+    if (hit && now - hit.at < MASTER_TTL_MS) return Promise.resolve(hit.rows);
+    const inflight = masterInflight.get(cacheKey);
+    if (inflight) return inflight;
+  }
+  const p = api<MasterRow[]>(`/api/master/${enc(key)}${includeFrozen ? '?includeFrozen=true' : ''}`)
+    .then(rows => { masterCache.set(cacheKey, { at: Date.now(), rows }); return rows; })
+    .finally(() => { masterInflight.delete(cacheKey); });
+  masterInflight.set(cacheKey, p);
+  return p;
+};
+
+/** Drop cached rows for a master key (call after upserts/deletes to that master). */
+export const invalidateMaster = (key: string) => {
+  masterCache.delete(masterKey(key, false));
+  masterCache.delete(masterKey(key, true));
+};
 
 /** One page of a master's list, with server-side search — used by the list screen.
  *  `total` is null for large (projected) masters where an exact count is skipped;
@@ -80,9 +109,15 @@ export const listMasterPage = (key: string, opts: { search?: string; offset?: nu
   return api<MasterPage>(`/api/master/${enc(key)}/page?${p.toString()}`);
 };
 export const getMaster = (key: string, id: string) => api<MasterRow>(`/api/master/${enc(key)}/${enc(id)}`);
-export const createMaster = (key: string, body: MasterRow) =>
-  api<MasterRow>(`/api/master/${enc(key)}`, { method: 'POST', body: JSON.stringify(body) });
-export const updateMaster = (key: string, id: string, body: MasterRow) =>
-  api<MasterRow>(`/api/master/${enc(key)}/${enc(id)}`, { method: 'PUT', body: JSON.stringify(body) });
-export const deleteMaster = (key: string, id: string) =>
-  api<void>(`/api/master/${enc(key)}/${enc(id)}`, { method: 'DELETE' });
+export const createMaster = async (key: string, body: MasterRow) => {
+  const r = await api<MasterRow>(`/api/master/${enc(key)}`, { method: 'POST', body: JSON.stringify(body) });
+  invalidateMaster(key); return r;
+};
+export const updateMaster = async (key: string, id: string, body: MasterRow) => {
+  const r = await api<MasterRow>(`/api/master/${enc(key)}/${enc(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+  invalidateMaster(key); return r;
+};
+export const deleteMaster = async (key: string, id: string) => {
+  await api<void>(`/api/master/${enc(key)}/${enc(id)}`, { method: 'DELETE' });
+  invalidateMaster(key);
+};

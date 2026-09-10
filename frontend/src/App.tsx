@@ -7,6 +7,7 @@ import MenuManagement from './components/MenuManagement'
 import MasterPage, { MasterForm } from './components/MasterPage'
 import SalesOrder from './components/SalesOrder'
 import SalesInvoice from './components/SalesInvoice'
+import SalesReturn from './components/SalesReturn'
 import { getMasterConfig } from './lib/masters/registry'
 import { useParams, Link } from 'react-router-dom'
 import { getToken, isSuperAdmin } from './lib/auth'
@@ -68,6 +69,8 @@ export default function App() {
             <Route path="/sales-order/:txnCode" element={<SalesOrder />} />
             <Route path="/txn/INV" element={<SalesInvoice />} />
             <Route path="/txn/INV/:txnCode" element={<SalesInvoice />} />
+            <Route path="/txn/SARTN" element={<SalesReturn />} />
+            <Route path="/txn/SARTN/:txnCode" element={<SalesReturn />} />
             <Route path="/m/:key" element={<MasterRoute />} />
             <Route path="/m/:key/new" element={<MasterFormRoute mode="new" />} />
             <Route path="/m/:key/:id/edit" element={<MasterFormRoute mode="edit" />} />

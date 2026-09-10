@@ -29,6 +29,7 @@ import { useTxnCode } from '../lib/useTxnCode';
 import { registerDirty, clearDirty } from '../lib/dirtyTracker';
 import SearchableSelect from './SearchableSelect';
 import ItemPicker from './ItemPicker';
+import ItemUomPicker from './ItemUomPicker';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -350,15 +351,22 @@ export default function SalesInvoice() {
                         // INVH_STATUS priority: 2 = Posted (sealed ribbon),
                         // 1 = Confirmed (blue pill with check), else Draft/Approved.
                         if (r.status === 2) {
+                          // Minimal verified-tick: a single soft-mint circle
+                          // with a light-green check. No label — the column
+                          // header ("Status") gives the context and the
+                          // icon-only mark keeps the row tidy.
                           return (
                             <span
-                              className="relative inline-flex items-center gap-1 pl-2 pr-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-white"
+                              className="inline-flex items-center justify-center h-5 w-5 rounded-full select-none"
+                              title="INVH_STATUS = 2 · Posted"
+                              aria-label="Posted"
                               style={{
-                                background: 'linear-gradient(135deg,#0f766e 0%,#10b981 55%,#34d399 100%)',
-                                clipPath: 'polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%)',
-                                boxShadow: '0 1px 4px rgba(16,185,129,0.35)',
+                                background: 'linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%)',
+                                border: '1px solid rgba(5,150,105,0.35)',
+                                boxShadow: '0 1px 2px rgba(5,150,105,0.15)',
+                                color: '#10b981',
                               }}>
-                              <Check size={9} strokeWidth={3.5} /> Posted
+                              <Check size={12} strokeWidth={3.5} />
                             </span>
                           );
                         }
@@ -1046,8 +1054,8 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     // breakdown separately reads OT_INVOICE_TAX for its per-component rows.
     setItems(items.map(i => ({
       sysId: i.sysId,
-      itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
-      foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
+      itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, qtyLs: i.qtyLs ?? 0, rate: i.rate,
+      foc: i.foc, desc: i.desc, discPerc: num(i.discPerc), discVal: num(i.discVal),
       taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
       // Preserve the SO source link so a subsequent re-save doesn't drop the
       // reference on lines that were originally pulled from an SO.
@@ -1281,48 +1289,58 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
         <div className="flex items-center justify-between gap-3 px-6 py-2 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <button onClick={onBack} className="h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-[#2a54c0]"><ChevronLeft size={16} /></button>
-            {savedId != null && record.no != null && record.no > 0 ? (
+            {editId != null || (savedId != null && record.no != null && record.no > 0) ? (
               <>
-                <h1 className="text-sm font-semibold text-slate-800">{editId != null ? 'Edit' : 'New'}</h1>
-                {/* Slate chip so this identifier doesn't clash with the blue
-                    open-tab pill sitting directly above it in the menu bar. */}
-                <span className="ml-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 uppercase tracking-wide bg-slate-100 border border-slate-200">
-                  {title}-{record.no}
-                </span>
+                <h1 className="text-sm font-semibold text-slate-800">Edit</h1>
+                {record.no != null && record.no > 0 && (
+                  <span className="ml-1 inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-[0.14em] text-[#2a54c0] shadow-sm ring-1 ring-[#c7d7fd]"
+                    style={{ background: 'linear-gradient(135deg,#eef4ff,#e0e9ff 55%,#eee6ff)' }}>
+                    {title}-{record.no}
+                  </span>
+                )}
               </>
             ) : (
-              <h1 className="text-sm font-semibold text-slate-800">{editId != null ? `Edit ${title}` : `Add New ${title} Details`}</h1>
+              <h1 className="text-sm font-semibold text-slate-800">Add New {title} Details</h1>
             )}
           </div>
           <div className="flex items-center gap-2">
-            {/* POSTED — INVH_STATUS = 2. Compact "stamp" chip sitting to the
-                left of the Net Amount box: dashed emerald outline with a
-                subtle tint reads as an official mark without competing with
-                the amount readout. */}
+            {/* POSTED — INVH_STATUS = 2. Modern glass pill with a soft
+                emerald glow: reads as a status mark without pretending to be
+                a rubber-stamp. A tiny pulse dot signals "live" state. */}
             {savedId != null && record.no != null && record.no > 0 && record.status === 2 && (
               <span
-                className="relative inline-flex items-center gap-2 pl-3 pr-4 py-1.5 text-[13px] font-extrabold uppercase tracking-[0.28em] text-emerald-800 select-none"
+                className="relative inline-flex items-center gap-2 pl-2.5 pr-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700 select-none"
                 style={{
-                  background:
-                    'repeating-linear-gradient(45deg, rgba(16,185,129,0.12) 0 6px, rgba(16,185,129,0.04) 6px 12px)',
-                  border: '2px double #059669',
-                  borderRadius: '2px',
+                  background: 'linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%)',
+                  border: '1px solid rgba(5,150,105,0.35)',
+                  borderRadius: '9999px',
                   boxShadow:
-                    '0 0 0 2px #ecfdf5, 0 2px 6px rgba(5,150,105,0.25), inset 0 0 0 1px rgba(255,255,255,0.5)',
-                  textShadow: '0 1px 0 rgba(255,255,255,0.6)',
+                    '0 1px 2px rgba(5,150,105,0.15), 0 4px 12px rgba(5,150,105,0.10), inset 0 1px 0 rgba(255,255,255,0.6)',
                 }}>
-                <span
-                  aria-hidden
-                  className="flex items-center justify-center h-5 w-5 rounded-full bg-emerald-600 text-white shadow-sm"
-                  style={{ boxShadow: '0 0 0 2px rgba(255,255,255,0.7)' }}>
-                  <Check size={12} strokeWidth={4} />
+                <span aria-hidden className="relative flex items-center justify-center">
+                  <span
+                    className="absolute h-2 w-2 rounded-full bg-emerald-400"
+                    style={{ animation: 'ping 1.6s cubic-bezier(0,0,0.2,1) infinite', opacity: 0.75 }}
+                  />
+                  <span className="relative h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 </span>
                 Posted
               </span>
             )}
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5">
-              <span className="text-[11px] text-slate-400 uppercase tracking-wide">Net Amount</span>
-              <span className="text-base font-semibold text-slate-800 tabular-nums">{money(net)}</span>
+            {/* Net Amount pill — mirrors the POSTED chip: pill shape,
+                gradient tint, soft glow. Slate palette so it reads as
+                neutral info while sitting beside the emerald status chip. */}
+            <div
+              className="inline-flex items-center gap-2.5 pl-3 pr-4 py-1"
+              style={{
+                background: 'linear-gradient(135deg,#f8fafc 0%,#eef2f7 100%)',
+                border: '1px solid rgba(100,116,139,0.25)',
+                borderRadius: '9999px',
+                boxShadow:
+                  '0 1px 2px rgba(15,23,42,0.06), 0 4px 12px rgba(15,23,42,0.05), inset 0 1px 0 rgba(255,255,255,0.7)',
+              }}>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">Net Amount</span>
+              <span className="text-base font-bold text-slate-800 tabular-nums">{money(net)}</span>
             </div>
           </div>
         </div>
@@ -2000,7 +2018,7 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
   { title: string; sysId: number; initial: InvItem[]; locn: string; readOnly?: boolean; onClose: () => void;
     onSave: (lines: InvItem[]) => Promise<{ items?: (InvItem & { sysId: number })[] } | undefined> }) {
   // Start with one blank line so the grid opens ready to type, rather than empty.
-  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, rate: 0, foc: false, desc: '', discPerc: 0, taxVal: 0 });
+  const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, qtyLs: 0, rate: 0, foc: false, desc: '', discPerc: 0, discVal: 0, taxVal: 0 });
 
   // No localStorage draft — the server is the sole source of truth. A stale
   // draft was reappearing after rows were deleted directly in the DB. Any
@@ -2032,8 +2050,10 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
     desc: (it.desc ?? '').trim(),
     uomCode: (it.uomCode ?? '').trim(),
     qty: num(it.qty),
+    qtyLs: num(it.qtyLs),
     rate: num(it.rate),
     discPerc: num(it.discPerc),
+    discVal: num(it.discVal),
     foc: !!it.foc,
   }));
   const isDirty = () => JSON.stringify(canon(items)) !== JSON.stringify(canon(JSON.parse(savedSnap.current) as InvItem[]));
@@ -2055,7 +2075,11 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
   // Gross (qty × rate) → discount → net. Tax is not a %: the ERP tax function
   // (TIDS_TAX_CALCULATE) returns the value, fetched live per line (see refreshTax).
   const lineGross = (it: InvItem) => num(it.qty) * num(it.rate);
-  const lineDisc = (it: InvItem) => lineGross(it) * num(it.discPerc) / 100;
+  // Disc Val entered directly by the user wins — Disc % stays at whatever they
+  // typed (usually 0) and is NOT back-calculated from the value.
+  const lineDisc = (it: InvItem) => num(it.discVal) > 0
+    ? num(it.discVal)
+    : lineGross(it) * num(it.discPerc) / 100;
   const lineNet = (it: InvItem) => lineGross(it) - lineDisc(it);
   const lineTax = (it: InvItem) => num(it.taxVal);
   const totals = useMemo(() => ({
@@ -2072,15 +2096,24 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
   // item / qty / rate / discount changes, and store it on the line.
   const refreshTax = async (i: number, it: InvItem) => {
     if (!it.itemCode.trim() || num(it.qty) <= 0) { setLine(i, { taxVal: 0 }); return; }
+    // The tax function takes a percentage — convert a direct Disc Val entry into
+    // the equivalent percent so the taxable net still matches lineNet().
+    const g = lineGross(it);
+    const effPerc = num(it.discVal) > 0 && g > 0
+      ? (num(it.discVal) / g) * 100
+      : num(it.discPerc);
     try {
       const r = await calcInvoiceTax(sysId, {
-        itemCode: it.itemCode, qty: num(it.qty), rate: num(it.rate), discPerc: num(it.discPerc),
+        itemCode: it.itemCode, uomCode: it.uomCode,
+        qty: num(it.qty), qtyLs: num(it.qtyLs),
+        rate: num(it.rate), discPerc: effPerc,
       });
       // Guard against a stale response overwriting a later edit: only apply if the
       // line still has the same item/qty/rate/disc we sent.
       setItems(p => p.map((row, ix) => (ix === i
         && row.itemCode === it.itemCode && num(row.qty) === num(it.qty)
-        && num(row.rate) === num(it.rate) && num(row.discPerc) === num(it.discPerc))
+        && num(row.rate) === num(it.rate) && num(row.discPerc) === num(it.discPerc)
+        && num(row.discVal) === num(it.discVal))
         ? { ...row, taxVal: r.taxVal } : row));
     } catch { /* leave the previous value on a transient error */ }
   };
@@ -2255,8 +2288,8 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
       // fetchInvoice round-trip the modal used to make on every save.
       const serverItems = r?.items ?? [];
       setItems(serverItems.length ? serverItems.map(i => ({
-        sysId: i.sysId, itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, rate: i.rate,
-        foc: i.foc, desc: i.desc, discPerc: num(i.discPerc),
+        sysId: i.sysId, itemCode: i.itemCode, uomCode: i.uomCode, qty: i.qty, qtyLs: i.qtyLs ?? 0, rate: i.rate,
+        foc: i.foc, desc: i.desc, discPerc: num(i.discPerc), discVal: num(i.discVal),
         taxCode: i.taxCode, taxPerc: num(i.taxPerc), taxVal: num(i.taxVal),
       })) : [emptyLine()]);
       // Refresh the dirty-check baseline so closing right after Save is silent.
@@ -2315,7 +2348,7 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
           <button onClick={() => setSavedMsg('')} className="text-white/70 hover:text-white"><X size={14} /></button>
         </div>
       )}
-      <div className="w-full max-w-6xl h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-[80rem] h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <div>
             <h2 className="text-base font-semibold text-slate-800">{title} — Items</h2>
@@ -2381,20 +2414,22 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
                 <th className="px-2 py-2 text-left w-10">#</th>
                 <th className="px-2 py-2 text-left w-32">Item *</th>
                 <th className="px-2 py-2 text-left min-w-[16rem]">Description</th>
-                <th className="px-2 py-2 text-left w-20">UOM *</th>
+                <th className="px-2 py-2 text-left w-24">UOM *</th>
                 <th className="px-2 py-2 text-right w-24">Qty *</th>
+                <th className="px-2 py-2 text-right w-20">Loose</th>
                 <th className="px-2 py-2 text-right w-28">Rate</th>
                 <th className="px-2 py-2 text-center w-12">FOC</th>
-                <th className="px-2 py-2 text-right w-16">Disc %</th>
-                <th className="px-2 py-2 text-right w-24">Disc Val</th>
-                <th className="px-2 py-2 text-right w-24">Tax Val</th>
+                <th className="px-2 py-2 text-right w-24">Disc %</th>
+                <th className="px-2 py-2 text-right w-28">Disc Val</th>
                 <th className="px-2 py-2 text-right w-28">Value</th>
+                <th className="px-2 py-2 text-right w-24">Tax Val</th>
+                <th className="px-2 py-2 text-right w-28">Total</th>
                 <th className="px-2 py-2 w-8"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.length === 0 ? (
-                <tr><td colSpan={12} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
+                <tr><td colSpan={14} className="px-2 py-10 text-center text-sm text-slate-400">No lines — click the + to add one.</td></tr>
               ) : items.map((it, i) => (
                 <Fragment key={i}>
                 <tr className={taxOpen?.i === i ? 'bg-[#2a54c0]/5' : ''}>
@@ -2419,12 +2454,14 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
                     });
                   }} placeholder="Item code" /></td>
                   <td className="px-2 py-1.5"><input className={cell} value={it.desc ?? ''} maxLength={100} onChange={e => setLine(i, { desc: e.target.value })} /></td>
-                  <td className="px-2 py-1.5"><input className={cell} value={it.uomCode} maxLength={3} onChange={e => setLine(i, { uomCode: e.target.value.toUpperCase() })} placeholder="UOM" /></td>
+                  <td className="px-2 py-1.5"><ItemUomPicker itemCode={it.itemCode} value={it.uomCode} className={cell} onChange={u => setLine(i, { uomCode: u })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qty)} onChange={e => setLineTaxed(i, { qty: num(e.target.value) })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.qtyLs)} onChange={e => setLine(i, { qtyLs: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.rate)} onChange={e => setLineTaxed(i, { rate: num(e.target.value) })} /></td>
                   <td className="px-2 py-1.5 text-center"><input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-[#2a54c0]" checked={!!it.foc} onChange={e => setLine(i, { foc: e.target.checked })} /></td>
-                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value) })} /></td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{money(lineDisc(it))}</td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(it.discPerc)} onChange={e => setLineTaxed(i, { discPerc: num(e.target.value), discVal: 0 })} /></td>
+                  <td className="px-2 py-1.5"><input type="number" className={`${cell} text-right`} value={asStr(lineDisc(it))} onChange={e => setLineTaxed(i, { discVal: num(e.target.value), discPerc: 0 })} /></td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">
                     {it.sysId != null
                       ? <button type="button" onClick={() => toggleTax(i, it)} title="Toggle tax breakdown"
@@ -2434,12 +2471,12 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
                         </button>
                       : <span className="text-slate-500">{money(lineTax(it))}</span>}
                   </td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{money(lineNet(it))}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums font-medium text-slate-800">{money(lineNet(it) + lineTax(it))}</td>
                   <td className="px-2 py-1.5 text-center">{!readOnly && <button onClick={() => delLine(i)} className="p-1 rounded text-slate-300 hover:text-red-600"><Trash2 size={13} /></button>}</td>
                 </tr>
                 {taxOpen?.i === i && (
                   <tr>
-                    <td colSpan={12} className="p-0 border-b border-slate-100">
+                    <td colSpan={14} className="p-0 border-b border-slate-100">
                       <InlineTax rows={taxOpen.rows} />
                     </td>
                   </tr>
