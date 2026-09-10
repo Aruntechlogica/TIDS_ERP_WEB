@@ -85,6 +85,10 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<OtCustSaleRetHead> OtCustSaleRetHeads => Set<OtCustSaleRetHead>();
     public DbSet<OtCustSaleRetItem> OtCustSaleRetItems => Set<OtCustSaleRetItem>();
     public DbSet<OtCustSaleRetTax> OtCustSaleRetTaxes => Set<OtCustSaleRetTax>();
+    public DbSet<OtGrHead> OtGrHeads => Set<OtGrHead>();
+    public DbSet<OtGrItem> OtGrItems => Set<OtGrItem>();
+    public DbSet<OtGrTax> OtGrTaxes => Set<OtGrTax>();
+    public DbSet<OtGrExp> OtGrExps => Set<OtGrExp>();
     public DbSet<OmTerm> OmTerms => Set<OmTerm>();
     public DbSet<OmSalesman> OmSalesmen => Set<OmSalesman>();
     public DbSet<OmSalesmanComp> OmSalesmanComps => Set<OmSalesmanComp>();
@@ -1476,6 +1480,167 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             entity.Property(e => e.CsrxCrUid).HasColumnName("CSRX_CR_UID").HasMaxLength(10);
             entity.Property(e => e.CsrxUpdDt).HasColumnName("CSRX_UPD_DT");
             entity.Property(e => e.CsrxUpdUid).HasColumnName("CSRX_UPD_UID").HasMaxLength(10);
+        });
+
+        // ── OT_GR_* — Material Receipt Voucher (menu code MRV). Same shape as
+        //    the invoice tables with a GH_/GI_/GRX_/GE_ prefix instead of INVH_
+        //    / INVI_ / INVX_ / (no expense equivalent).
+        builder.Entity<OtGrHead>(entity =>
+        {
+            entity.ToTable("OT_GR_HEAD");
+            entity.HasKey(e => e.GhSysId);
+            entity.Property(e => e.GhSysId).HasColumnName("GH_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.GhCompCode).HasColumnName("GH_COMP_CODE").HasMaxLength(3).IsRequired();
+            entity.Property(e => e.GhTxnCode).HasColumnName("GH_TXN_CODE").HasMaxLength(3).IsRequired();
+            entity.Property(e => e.GhNo).HasColumnName("GH_NO");
+            entity.Property(e => e.GhDt).HasColumnName("GH_DT");
+            entity.Property(e => e.GhAcntYearMth).HasColumnName("GH_ACNT_YEAR_MTH");
+            entity.Property(e => e.GhRefFrom).HasColumnName("GH_REF_FROM").HasMaxLength(5).IsRequired();
+            entity.Property(e => e.GhRefTxnCode).HasColumnName("GH_REF_TXN_CODE").HasMaxLength(3);
+            entity.Property(e => e.GhRefNo).HasColumnName("GH_REF_NO");
+            entity.Property(e => e.GhRefSysId).HasColumnName("GH_REF_SYS_ID");
+            entity.Property(e => e.GhLocnCode).HasColumnName("GH_LOCN_CODE").HasMaxLength(4).IsRequired();
+            entity.Property(e => e.GhSuppCode).HasColumnName("GH_SUPP_CODE").HasMaxLength(6).IsRequired();
+            entity.Property(e => e.GhSuppDelRef).HasColumnName("GH_SUPP_DEL_REF").HasMaxLength(30);
+            entity.Property(e => e.GhSuppInvRef).HasColumnName("GH_SUPP_INV_REF").HasMaxLength(30);
+            entity.Property(e => e.GhSuppInvDt).HasColumnName("GH_SUPP_INV_DT");
+            entity.Property(e => e.GhCostingFlag).HasColumnName("GH_COSTING_FLAG").HasMaxLength(1);
+            entity.Property(e => e.GhCurrCode).HasColumnName("GH_CURR_CODE").HasMaxLength(3);
+            entity.Property(e => e.GhExgeRate).HasColumnName("GH_EXGE_RATE");
+            entity.Property(e => e.GhDiscPerc).HasColumnName("GH_DISC_PERC");
+            entity.Property(e => e.GhFcDiscVal).HasColumnName("GH_FC_DISC_VAL");
+            entity.Property(e => e.GhRemark).HasColumnName("GH_REMARK").HasMaxLength(200);
+            entity.Property(e => e.GhStatus).HasColumnName("GH_STATUS");
+            entity.Property(e => e.GhAprStatus).HasColumnName("GH_APR_STATUS").HasMaxLength(1);
+            entity.Property(e => e.GhPrintStatus).HasColumnName("GH_PRINT_STATUS");
+            entity.Property(e => e.GhThTranCode).HasColumnName("GH_TH_TRAN_CODE").HasMaxLength(3);
+            entity.Property(e => e.GhThDocNo).HasColumnName("GH_TH_DOC_NO");
+            entity.Property(e => e.GhThDocDt).HasColumnName("GH_TH_DOC_DT");
+            entity.Property(e => e.GhAnnotation).HasColumnName("GH_ANNOTATION").HasMaxLength(2000);
+            entity.Property(e => e.GhMainAcntCode).HasColumnName("GH_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GhSubAcntCode).HasColumnName("GH_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GhDivnCode).HasColumnName("GH_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.GhDeptCode).HasColumnName("GH_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GhBoeFlag).HasColumnName("GH_BOE_FLAG").HasMaxLength(1);
+            entity.Property(e => e.GhCrDt).HasColumnName("GH_CR_DT");
+            entity.Property(e => e.GhCrUid).HasColumnName("GH_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.GhUpdDt).HasColumnName("GH_UPD_DT");
+            entity.Property(e => e.GhUpdUid).HasColumnName("GH_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.GhBthStatus).HasColumnName("GH_BTH_STATUS").HasMaxLength(1);
+            entity.Property(e => e.GhNtLocnCode).HasColumnName("GH_NT_LOCN_CODE").HasMaxLength(4);
+            entity.Property(e => e.GhDocTotal).HasColumnName("GH_DOC_TOTAL");
+            entity.Property(e => e.GhCustomsDeposit).HasColumnName("GH_CUSTOMS_DEPOSIT");
+            entity.Property(e => e.GhEntryPrintStatus).HasColumnName("GH_ENTRY_PRINT_STATUS");
+            entity.Property(e => e.GhCustomsDeclaration).HasColumnName("GH_CUSTOMS_DECLARATION");
+        });
+
+        builder.Entity<OtGrItem>(entity =>
+        {
+            entity.ToTable("OT_GR_ITEM");
+            entity.HasKey(e => e.GiSysId);
+            entity.Property(e => e.GiSysId).HasColumnName("GI_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.GiGhSysId).HasColumnName("GI_GH_SYS_ID");
+            entity.Property(e => e.GiSiSysId).HasColumnName("GI_SI_SYS_ID");
+            entity.Property(e => e.GiPiSysId).HasColumnName("GI_PI_SYS_ID");
+            entity.Property(e => e.GiItemCode).HasColumnName("GI_ITEM_CODE").HasMaxLength(20);
+            entity.Property(e => e.GiUomCode).HasColumnName("GI_UOM_CODE").HasMaxLength(3);
+            entity.Property(e => e.GiShipQty).HasColumnName("GI_SHIP_QTY");
+            entity.Property(e => e.GiShipQtyLs).HasColumnName("GI_SHIP_QTY_LS");
+            entity.Property(e => e.GiShipQtyBu).HasColumnName("GI_SHIP_QTY_BU");
+            entity.Property(e => e.GiQty).HasColumnName("GI_QTY");
+            entity.Property(e => e.GiQtyLs).HasColumnName("GI_QTY_LS");
+            entity.Property(e => e.GiQtyBu).HasColumnName("GI_QTY_BU");
+            entity.Property(e => e.GiSriQtyBu).HasColumnName("GI_SRI_QTY_BU");
+            entity.Property(e => e.GiRate).HasColumnName("GI_RATE");
+            entity.Property(e => e.GiDiscPerc).HasColumnName("GI_DISC_PERC");
+            entity.Property(e => e.GiFcDiscVal).HasColumnName("GI_FC_DISC_VAL");
+            entity.Property(e => e.GiFcVal).HasColumnName("GI_FC_VAL");
+            entity.Property(e => e.GiFcValAfterHDisc).HasColumnName("GI_FC_VAL_AFTER_H_DISC");
+            entity.Property(e => e.GiLcValAfterHDisc).HasColumnName("GI_LC_VAL_AFTER_H_DISC");
+            entity.Property(e => e.GiLandCost).HasColumnName("GI_LAND_COST");
+            entity.Property(e => e.GiMainAcntCode).HasColumnName("GI_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GiSubAcntCode).HasColumnName("GI_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GiDivnCode).HasColumnName("GI_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.GiDeptCode).HasColumnName("GI_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GiFocFlagYn).HasColumnName("GI_FOC_FLAG_YN").HasMaxLength(1);
+            entity.Property(e => e.GiExpAllocYn).HasColumnName("GI_EXP_ALLOC_YN").HasMaxLength(1);
+            entity.Property(e => e.GiCrDt).HasColumnName("GI_CR_DT");
+            entity.Property(e => e.GiCrUid).HasColumnName("GI_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.GiUpdDt).HasColumnName("GI_UPD_DT");
+            entity.Property(e => e.GiUpdUid).HasColumnName("GI_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.GiWiSysId).HasColumnName("GI_WI_SYS_ID");
+            entity.Property(e => e.GiWiQty).HasColumnName("GI_WI_QTY");
+            entity.Property(e => e.GiWiQtyLs).HasColumnName("GI_WI_QTY_LS");
+            entity.Property(e => e.GiWiQtyBu).HasColumnName("GI_WI_QTY_BU");
+            entity.Property(e => e.GiSlQtyBu).HasColumnName("GI_SL_QTY_BU");
+            entity.Property(e => e.GiItemDesc1).HasColumnName("GI_ITEM_DESC_1").HasMaxLength(100);
+            entity.Property(e => e.GiItemDesc2).HasColumnName("GI_ITEM_DESC_2").HasMaxLength(100);
+            entity.Property(e => e.GiItemDesc3).HasColumnName("GI_ITEM_DESC_3").HasMaxLength(200);
+            entity.Property(e => e.GiBarCode).HasColumnName("GI_BAR_CODE").HasMaxLength(200);
+            entity.Property(e => e.GiLocnCode).HasColumnName("GI_LOCN_CODE").HasMaxLength(10);
+            entity.Property(e => e.GiDt).HasColumnName("GI_DT");
+            entity.Property(e => e.GiCompCode).HasColumnName("GI_COMP_CODE").HasMaxLength(3);
+        });
+
+        builder.Entity<OtGrTax>(entity =>
+        {
+            entity.ToTable("OT_GR_TAX");
+            entity.HasKey(e => e.GrxSysId);
+            entity.Property(e => e.GrxSysId).HasColumnName("GRX_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.GrxType).HasColumnName("GRX_TYPE").HasMaxLength(1);
+            entity.Property(e => e.GrxGhSysId).HasColumnName("GRX_GH_SYS_ID");
+            entity.Property(e => e.GrxGiSysId).HasColumnName("GRX_GI_SYS_ID");
+            entity.Property(e => e.GrxTaxCode).HasColumnName("GRX_TAX_CODE").HasMaxLength(5);
+            entity.Property(e => e.GrxTaxPerc).HasColumnName("GRX_TAX_PERC");
+            entity.Property(e => e.GrxTaxVal).HasColumnName("GRX_TAX_VAL");
+            entity.Property(e => e.GrxTaxAfterDisc).HasColumnName("GRX_TAX_AFTER_DISC").HasMaxLength(1);
+            entity.Property(e => e.GrxLcVal).HasColumnName("GRX_LC_VAL");
+            entity.Property(e => e.GrxMainAcntCode).HasColumnName("GRX_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GrxSubAcntCode).HasColumnName("GRX_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GrxDivnCode).HasColumnName("GRX_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.GrxDeptCode).HasColumnName("GRX_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GrxTaxableAmt).HasColumnName("GRX_TAXABLE_AMT");
+            entity.Property(e => e.GrxExchRate).HasColumnName("GRX_EXCH_RATE");
+            entity.Property(e => e.GrxFcTaxVal).HasColumnName("GRX_FC_TAX_VAL");
+            entity.Property(e => e.GrxLcTaxVal).HasColumnName("GRX_LC_TAX_VAL");
+            entity.Property(e => e.GrxItUnitSelPrice).HasColumnName("GRX_IT_UNIT_SEL_PRICE");
+            entity.Property(e => e.GrxCalcType).HasColumnName("GRX_CALC_TYPE").HasMaxLength(20);
+            entity.Property(e => e.GrxGroup).HasColumnName("GRX_GROUP").HasMaxLength(20);
+            entity.Property(e => e.GrxRevMainAcntCode).HasColumnName("GRX_REV_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GrxRevSubAcntCode).HasColumnName("GRX_REV_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GrxRevYn).HasColumnName("GRX_REV_YN").HasMaxLength(1);
+            entity.Property(e => e.GrxCrDt).HasColumnName("GRX_CR_DT");
+            entity.Property(e => e.GrxCrUid).HasColumnName("GRX_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.GrxUpdDt).HasColumnName("GRX_UPD_DT");
+            entity.Property(e => e.GrxUpdUid).HasColumnName("GRX_UPD_UID").HasMaxLength(10);
+        });
+
+        builder.Entity<OtGrExp>(entity =>
+        {
+            entity.ToTable("OT_GR_EXP");
+            entity.HasKey(e => e.GeSysId);
+            entity.Property(e => e.GeSysId).HasColumnName("GE_SYS_ID").ValueGeneratedNever();
+            entity.Property(e => e.GeGhSysId).HasColumnName("GE_GH_SYS_ID");
+            entity.Property(e => e.GeExpCode).HasColumnName("GE_EXP_CODE").HasMaxLength(5);
+            entity.Property(e => e.GeAllocBy).HasColumnName("GE_ALLOC_BY").HasMaxLength(1);
+            entity.Property(e => e.GeCurrCode).HasColumnName("GE_CURR_CODE").HasMaxLength(3);
+            entity.Property(e => e.GeExgeRate).HasColumnName("GE_EXGE_RATE");
+            entity.Property(e => e.GePerc).HasColumnName("GE_PERC");
+            entity.Property(e => e.GeLcVal).HasColumnName("GE_LC_VAL");
+            entity.Property(e => e.GeFcVal).HasColumnName("GE_FC_VAL");
+            entity.Property(e => e.GeMainAcntCode).HasColumnName("GE_MAIN_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GeSubAcntCode).HasColumnName("GE_SUB_ACNT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GeDeptCode).HasColumnName("GE_DEPT_CODE").HasMaxLength(6);
+            entity.Property(e => e.GeDivnCode).HasColumnName("GE_DIVN_CODE").HasMaxLength(6);
+            entity.Property(e => e.GeCrDt).HasColumnName("GE_CR_DT");
+            entity.Property(e => e.GeCrUid).HasColumnName("GE_CR_UID").HasMaxLength(10);
+            entity.Property(e => e.GeUpdDt).HasColumnName("GE_UPD_DT");
+            entity.Property(e => e.GeUpdUid).HasColumnName("GE_UPD_UID").HasMaxLength(10);
+            entity.Property(e => e.GeTaxCode).HasColumnName("GE_TAX_CODE").HasMaxLength(5);
+            entity.Property(e => e.GeInvNo).HasColumnName("GE_INV_NO").HasMaxLength(20);
+            entity.Property(e => e.GeInvDt).HasColumnName("GE_INV_DT");
+            entity.Property(e => e.GeTrnNo).HasColumnName("GE_TRN_NO").HasMaxLength(100);
+            entity.Property(e => e.GeTrnEntity).HasColumnName("GE_TRN_ENTITY").HasMaxLength(150);
         });
 
         builder.Entity<FmDivision>(entity =>

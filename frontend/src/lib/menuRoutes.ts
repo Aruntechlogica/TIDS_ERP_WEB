@@ -107,6 +107,14 @@ export function routeForMenu(
     return bracket && bracket !== 'ALL' ? `/txn/SARTN/${bracket}` : '/txn/SARTN';
   }
 
+  // Material Receipt Voucher — bracket "[MRV]" (local) / other MRV-style codes.
+  // Routes all Goods-Receipt leaves to /txn/MRV; the code drives which OM_TXN
+  // header the screen fills in.
+  if (/material\s*receipt|goods\s*receipt|receipt\s*voucher/.test(n)) {
+    const bracket = (menuName ?? '').match(/\[([a-z0-9]+)\]/i)?.[1]?.toUpperCase();
+    return bracket && bracket !== 'ALL' ? `/txn/MRV/${bracket}` : '/txn/MRV';
+  }
+
   // Legacy name-based fallbacks for the hand-built admin screens.
   if (/user/.test(n) && /manage|master|setup/.test(n)) return '/users';
   if (/menu/.test(n) && /permission|group|access/.test(n)) return '/menus';
