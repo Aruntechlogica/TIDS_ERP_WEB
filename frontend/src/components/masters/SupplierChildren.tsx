@@ -178,7 +178,7 @@ export default function SupplierChildren({ row, config, isNew }: MasterExtraProp
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{NAV_META[tab].label.toUpperCase()}</p>
-              <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.nameField ?? config.keyFields[0]]) || suppCode}</h4>
+              <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.displayField ?? config.keyFields[0]]) || suppCode}</h4>
             </div>
             <button type="button" onClick={() => setModalTab(null)}
               className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">

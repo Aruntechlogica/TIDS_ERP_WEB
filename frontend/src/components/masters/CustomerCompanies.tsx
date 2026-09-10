@@ -288,8 +288,10 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
 
   useEffect(() => { load(); }, [load]);
 
-  const compName = (code: string) =>
-    asStr(companies.find(c => asStr(c.compCode) === code)?.compName) || code;
+  const compName = (code: string | null | undefined) => {
+    const c = code ?? '';
+    return asStr(companies.find(x => asStr(x.compCode) === c)?.compName) || c;
+  };
 
   // Companies not yet given a limit for this customer.
   const options = companies
@@ -775,7 +777,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">CUSTOMER</p>
-                <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.nameField ?? config.keyFields[0]]) || custCode}</h4>
+                <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.displayField ?? config.keyFields[0]]) || custCode}</h4>
               </div>
               <button type="button" onClick={() => setOverlay(null)}
                 className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -1093,7 +1095,10 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
           user clicks a company row. Rendered as a fixed overlay so it lives
           above the parent form regardless of the narrow side panel it's in. */}
       {false && drawerComp && (() => {
-        const key = `${custCode}|${drawerComp}`;
+        // Dead-code path (guarded by `false`), but TS still typechecks it.
+        // Narrow drawerComp once so downstream callers see a plain string.
+        const dc: string = drawerComp!;
+        const key = `${custCode}|${dc}`;
         const nested = divRows[key] ?? [];
         const nestedDraft = divDraft[key];
         return (
@@ -1110,7 +1115,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">CUSTOMER</p>
-                  <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.nameField ?? config.keyFields[0]]) || custCode}</h4>
+                  <h4 className="text-sm font-semibold text-slate-800 truncate">{asStr(row[config.displayField ?? config.keyFields[0]]) || custCode}</h4>
                 </div>
                 <button type="button" onClick={closeDrawer}
                   className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -1171,7 +1176,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                           <div className="flex items-center gap-1 shrink-0">
                             {d.greyListedYn === 'Y' && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 text-slate-700">GREY</span>}
                             {d.blackListedYn === 'Y' && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-900 text-white">BLACK</span>}
-                            <button type="button" onClick={() => removeDivision(drawerComp, d.divnCode)}
+                            <button type="button" onClick={() => removeDivision(dc, d.divnCode)}
                               title="Remove"
                               className="p-1.5 rounded text-slate-300 opacity-0 group-hover:opacity-100 hover:text-red-600 hover:bg-red-50 transition-all">
                               <Trash2 size={14} />
@@ -1201,7 +1206,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                         <SearchableSelect placeholder="Choose division…"
                           value={nestedDraft.divnCode}
                           onChange={v => setDivDraft(m => ({ ...m, [key]: { ...nestedDraft, divnCode: v } }))}
-                          options={divisionOptsFor(drawerComp)}
+                          options={divisionOptsFor(dc)}
                           emptyText="All divisions added" />
                       </div>
                       <div>
@@ -1240,7 +1245,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                                 <SearchableSelect size="sm" placeholder="Pick salesman…"
                                   value={attachSm} onChange={setAttachSm} options={attachOpts} />
                               </div>
-                              <button type="button" onClick={() => attachSalesmanToDivision(drawerComp, nestedDraft.divnCode)}
+                              <button type="button" onClick={() => attachSalesmanToDivision(dc, nestedDraft.divnCode)}
                                 disabled={attachingSm || !attachSm}
                                 className="shrink-0 px-2 py-1.5 rounded-md text-xs font-medium text-white shadow-sm disabled:opacity-60"
                                 style={{ background: ACCENT }}>
@@ -1336,7 +1341,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                         className="px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 border border-slate-200 bg-white hover:bg-slate-50">
                         Cancel
                       </button>
-                      <button type="button" onClick={() => addDivision(drawerComp)} disabled={!!divSaving[key]}
+                      <button type="button" onClick={() => addDivision(dc)} disabled={!!divSaving[key]}
                         className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium text-white shadow-sm disabled:opacity-60"
                         style={{ background: ACCENT }}>
                         {divSaving[key] ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Save

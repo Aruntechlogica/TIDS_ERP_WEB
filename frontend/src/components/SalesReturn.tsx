@@ -459,7 +459,7 @@ function ReturnForm({ code, title, editId, opts, custRows, onBack, onSaved, onId
   const [creditInfo, setCreditInfo] = useState<{ limit: number; source: 'division' | 'company' | 'none' } | null>(null);
 
   const set = (patch: Partial<SrHeader>) => setH(prev => ({ ...prev, ...patch }));
-  useEffect(() => { registerDirty('sales-return'); return () => clearDirty('sales-return'); }, []);
+  useEffect(() => { registerDirty('sales-return', 'Sales Return'); return () => clearDirty('sales-return'); }, []);
 
   // Load an existing doc into the form.
   useEffect(() => {
