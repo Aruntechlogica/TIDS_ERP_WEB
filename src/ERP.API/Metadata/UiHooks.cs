@@ -38,35 +38,33 @@ public interface IScreenHook
 public sealed record UiFieldError(string? Field, string Message);
 
 /// <summary>
-/// Material Receipt Voucher (OT_GR_HEAD / OT_GR_ITEM) — the calculations of
-/// MaterialReceiptController.BuildLinesAsync, moved behind the metadata screen:
-/// base-unit qty from FN_GET_QTY_BU, gross from PROC_CALC_VALUE (rounded to 3), discount by value
-/// or percent, line value = gross − discount, ship quantities default to the received ones, and
-/// the header's accounting month from its date. The document total is a header formula
-/// (sumOf over the lines) that runs after this. Unlike the controller (two calls per line), all
-/// lines are computed in ONE PL/SQL block; a line whose procedure fails falls back exactly as
-/// before (qty, qty × rate).
+/// The line arithmetic the hand-built document controllers share (MaterialReceiptController,
+/// SalesOrderController.SaveItems, InvoiceController.BuildLinesAsync): base-unit qty from
+/// FN_GET_QTY_BU, gross from PROC_CALC_VALUE (it knows each item's UOM conversion and loose
+/// quantity; rounded to 3), discount by value — which wins — or percent, value = gross − discount.
+/// The controllers made two calls per line; here every line is computed in ONE PL/SQL block, and
+/// a line whose procedure fails falls back exactly as before (qty, qty × rate).
 /// </summary>
-public sealed class MrvHook : IScreenHook
+public static class LineValues
 {
-    public string Name => "mrv";
+    /// <summary>The line field ids a screen keeps these values in. <see cref="QtyBu"/> null = not stored.</summary>
+    public sealed record Fields(string Item, string Uom, string Qty, string QtyLs, string Rate, string DiscPerc, string DiscVal,
+        string Value, string? QtyBu);
 
-    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    public static async Task ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f)
     {
-        if (doc.Header.GetValueOrDefault("ghDt") is DateTime dt) doc.Header["ghAcntYearMth"] = new DateTime(dt.Year, dt.Month, 1);
-        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
-
+        if (lines.Count == 0) return;
         static decimal D(object? v) => v is decimal d ? d : 0m;
         var block = new System.Text.StringBuilder("BEGIN\n");
         var p = new Dapper.DynamicParameters();
         for (var i = 0; i < lines.Count; i++)
         {
             var l = lines[i];
-            p.Add($"i{i}", l.GetValueOrDefault("giItemCode") as string ?? "");
-            p.Add($"u{i}", l.GetValueOrDefault("giUomCode") as string ?? "");
-            p.Add($"q{i}", D(l.GetValueOrDefault("giQty")));
-            p.Add($"l{i}", D(l.GetValueOrDefault("giQtyLs")));
-            p.Add($"r{i}", D(l.GetValueOrDefault("giRate")));
+            p.Add($"i{i}", l.GetValueOrDefault(f.Item) as string ?? "");
+            p.Add($"u{i}", l.GetValueOrDefault(f.Uom) as string ?? "");
+            p.Add($"q{i}", D(l.GetValueOrDefault(f.Qty)));
+            p.Add($"l{i}", D(l.GetValueOrDefault(f.QtyLs)));
+            p.Add($"r{i}", D(l.GetValueOrDefault(f.Rate)));
             p.Add($"bu{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
             p.Add($"g{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
             block.Append($"  BEGIN :bu{i} := FN_GET_QTY_BU(:i{i}, :u{i}, :q{i}, :l{i}); EXCEPTION WHEN OTHERS THEN :bu{i} := NULL; END;\n");
@@ -78,23 +76,75 @@ public sealed class MrvHook : IScreenHook
         for (var i = 0; i < lines.Count; i++)
         {
             var l = lines[i];
-            var (qty, qtyLs, rate, discPerc) = (D(l.GetValueOrDefault("giQty")), D(l.GetValueOrDefault("giQtyLs")),
-                D(l.GetValueOrDefault("giRate")), D(l.GetValueOrDefault("giDiscPerc")));
-            var qtyBu = p.Get<decimal?>($"bu{i}") ?? qty;
+            var (qty, rate, discPerc) = (D(l.GetValueOrDefault(f.Qty)), D(l.GetValueOrDefault(f.Rate)), D(l.GetValueOrDefault(f.DiscPerc)));
             var gross = Math.Round(p.Get<decimal?>($"g{i}") ?? qty * rate, 3, MidpointRounding.AwayFromZero);
-            var discVal = l.GetValueOrDefault("giFcDiscVal") is decimal dv && dv > 0
+            var discVal = l.GetValueOrDefault(f.DiscVal) is decimal dv && dv > 0
                 ? Math.Round(dv, 3, MidpointRounding.AwayFromZero)
                 : Math.Round(gross * discPerc / 100m, 3, MidpointRounding.AwayFromZero);
+            l[f.QtyLs] = D(l.GetValueOrDefault(f.QtyLs));
+            if (f.QtyBu is not null) l[f.QtyBu] = p.Get<decimal?>($"bu{i}") ?? qty;
+            l[f.DiscVal] = discVal;
+            l[f.Value] = gross - discVal;
+        }
+    }
+}
 
-            l["giQtyBu"] = qtyBu;
-            l["giShipQty"] = l.GetValueOrDefault("giShipQty") ?? qty;
-            l["giShipQtyLs"] = l.GetValueOrDefault("giShipQtyLs") ?? qtyLs;
-            l["giShipQtyBu"] = qtyBu;
-            l["giQtyLs"] = qtyLs;
+/// <summary>
+/// Material Receipt Voucher (OT_GR_HEAD / OT_GR_ITEM) — the calculations of
+/// MaterialReceiptController.BuildLinesAsync, moved behind the metadata screen: the shared
+/// <see cref="LineValues"/>, ship quantities defaulting to the received ones, and the header's
+/// accounting month from its date. The document total is a header formula (sumOf over the
+/// lines) that runs after this.
+/// </summary>
+public sealed class MrvHook : IScreenHook
+{
+    public string Name => "mrv";
+
+    private static readonly LineValues.Fields Cols = new("giItemCode", "giUomCode", "giQty", "giQtyLs", "giRate", "giDiscPerc",
+        "giFcDiscVal", "giFcVal", "giQtyBu");
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (doc.Header.GetValueOrDefault("ghDt") is DateTime dt) doc.Header["ghAcntYearMth"] = new DateTime(dt.Year, dt.Month, 1);
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        foreach (var l in lines)
+        {
+            l["giShipQty"] = l.GetValueOrDefault("giShipQty") ?? l.GetValueOrDefault("giQty");
+            l["giShipQtyLs"] = l.GetValueOrDefault("giShipQtyLs") ?? l.GetValueOrDefault("giQtyLs");
+            l["giShipQtyBu"] = l["giQtyBu"];
             l["giSriQtyBu"] = 0m;
-            l["giFcDiscVal"] = discVal;
-            l["giFcVal"] = gross - discVal;
             if (l.GetValueOrDefault("giItemDesc1") is null or "") l["giItemDesc1"] = l.GetValueOrDefault("giItemCode");
+        }
+        return null;
+    }
+}
+
+/// <summary>
+/// Sales Order (OT_SO_HEAD / OT_SO_ITEM) — SalesOrderController.SaveItems' line values through the
+/// shared <see cref="LineValues"/>, and line numbers in grid order. Everything else is the
+/// database's: TRG_OT_SO_ITEM_BU_01 sets SOI_QTY_BU, OT_WP_TAX_SO writes OT_SO_TAX, and
+/// TRG_UPD_OT_SO_HEAD_TOT recomputes the header totals (tax included) after the lines are written.
+/// </summary>
+public sealed class SalesOrderHook : IScreenHook
+{
+    public string Name => "so";
+
+    private static readonly LineValues.Fields Cols = new("soiItemCode", "soiUomCode", "soiQty", "soiQtyLs", "soiRate", "soiDiscPerc",
+        "soiFcDiscVal", "soiFcVal", "soiQtyBu");
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            l["soiSlNo"] = (decimal)(i + 1);
+            // SOI_ITEM_DESC_1 is NOT NULL with DEFAULT '0' — what SalesOrderController saved for a blank description.
+            if (l.GetValueOrDefault("soiItemDesc1") is null or "") l["soiItemDesc1"] = "0";
         }
         return null;
     }

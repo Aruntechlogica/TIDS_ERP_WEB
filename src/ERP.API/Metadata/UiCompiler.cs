@@ -204,8 +204,6 @@ public sealed partial class UiCompiler
                 issues.Error(where, "a company/context-filtered lookup can't be cached STATIC (every company would share one list) — use COMPANY or NONE");
             if (l.CacheMode == "COMPANY" && filter.Any(f => f.Ctx is not null && f.Ctx != "compCode"))
                 issues.Error(where, "a lookup filtered per user can't be cached per company (one user's list would be shown to another) — use NONE");
-            if (l.CacheMode == "STATIC" && filter.Any(f => f.Param is not null))
-                issues.Error(where, "a lookup with field-driven params can't be cached STATIC — use NONE");
             if (l.CacheMode == "NONE" && l.MinChars == 0 && rowEstimates.GetValueOrDefault(table) > 5_000)
                 issues.Warn(where, $"{table} has ~{rowEstimates[table]:N0} rows; set LKP_MIN_CHARS so typing narrows the search");
 
@@ -313,6 +311,25 @@ public sealed partial class UiCompiler
             var options = Json(issues, $"{where} options", f.Options);
             if (options is { } o) CheckOptions(issues, where, o);
             var deps = Json(issues, $"{where} lookup deps", f.LookupDeps);
+            var fill = Json(issues, $"{where} lookup fill", f.LookupFill);
+            Dictionary<string, string>? fillMap = null;
+            if (fill is { } fj)
+            {
+                if (f.Lookup is null) issues.Error(where, "FLD_LOOKUP_FILL without FLD_LOOKUP");
+                else if (fj.ValueKind != JsonValueKind.Object) issues.Error(where, "FLD_LOOKUP_FILL must be an object {\"<field id>\": \"<lookup column>\"}");
+                else
+                {
+                    fillMap = new(StringComparer.Ordinal);
+                    IReadOnlyList<string> extraCols = lookups.TryGetValue(f.Lookup, out var fl) ? fl.ExtraColumns : [];
+                    foreach (var p in fj.EnumerateObject())
+                    {
+                        var c = p.Value.ValueKind == JsonValueKind.String ? Norm(p.Value.GetString()) : "";
+                        if (!extraCols.Contains(c))
+                            issues.Error(where, $"lookup fill column {c} must be one of lookup '{f.Lookup}' LKP_EXTRA_COLS");
+                        else fillMap[p.Name] = c;
+                    }
+                }
+            }
             var dflt = Json(issues, $"{where} default", f.DefaultJson);
             var visible = Json(issues, $"{where} visible rule", f.VisibleRule);
             var ro = Json(issues, $"{where} readonly rule", f.ReadOnlyRule);
@@ -325,6 +342,9 @@ public sealed partial class UiCompiler
                 if (f.MirrorFrom is not null && !own.Contains(f.MirrorFrom)) issues.Error(where, $"mirrors unknown field '{f.MirrorFrom}'");
                 var parentFields = srcs.TryGetValue(src, out var fs) && fs.Row.ParentSrc is { } ps ? ids.GetValueOrDefault(ps) : null;
                 if (dflt is { } d) CheckDefault(issues, $"{where} default", d, own, parentFields);
+                if (fill is { ValueKind: JsonValueKind.Object } fo)
+                    foreach (var p in fo.EnumerateObject().Where(p => !own.Contains(p.Name) || p.Name == f.Id))
+                        issues.Error(where, $"lookup fill targets '{p.Name}', which is not another field of this source");
                 if (deps is { } dp)
                 {
                     // The item / UOM pickers take their dependencies by fixed names (itemCode, locn); a
@@ -357,7 +377,7 @@ public sealed partial class UiCompiler
                 Hidden = f.HiddenYn == "Y", Upper = f.UpperYn == "Y" && col?.Kind != "number", MaxLength = maxLen,
                 Min = f.MinVal, Max = f.MaxVal, Pattern = f.Pattern, Format = f.Format,
                 Placeholder = LocalText.Of(f.PlaceholderEn, f.PlaceholderAr), Help = LocalText.Of(f.HelpEn, f.HelpAr),
-                Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, Options = options,
+                Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, LookupFill = fillMap, Options = options,
                 VisibleRule = visible, ReadOnlyRule = ro, RequiredRule = req, Calc = calc, FlagValues = flagValues,
                 InList = f.InListYn == "Y", ListSeq = f.InListYn == "Y" ? f.ListSeq ?? f.Seq : null, ListWidth = f.ListWidth,
                 ListKind = f.ListKind, ListLabel = LocalText.Of(f.ListLabelEn, f.ListLabelAr), Secondary = f.SecondaryYn == "Y", Searchable = f.SearchableYn == "Y", Total = f.Total,
@@ -585,7 +605,7 @@ public sealed partial class UiCompiler
     private static void CheckDefault(Issues issues, string where, JsonElement d, IReadOnlySet<string> ownFields, IReadOnlySet<string>? parentFields = null)
     {
         if (d.ValueKind != JsonValueKind.Object || d.EnumerateObject().Count() != 1)
-        { issues.Error(where, "must be one of {\"const\":…} {\"ctx\":…} {\"field\":…} {\"today\":true} {\"now\":true} {\"menu\":…} {\"parent\":…} {\"docNo\":…}"); return; }
+        { issues.Error(where, "must be one of {\"const\":…} {\"ctx\":…} {\"field\":…} {\"today\":true} {\"now\":true} {\"menu\":…} {\"parent\":…} {\"docNo\":…} {\"docNoOrMax\":…}"); return; }
         var p = d.EnumerateObject().First();
         var text = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()! : null;
         var ok = p.Name switch
@@ -596,7 +616,8 @@ public sealed partial class UiCompiler
             "today" or "now" => p.Value.ValueKind == JsonValueKind.True,
             "menu" => text is not null && CamelRx().IsMatch(text),
             "parent" => text is not null && parentFields?.Contains(text) == true,
-            "docNo" => text is not null && ownFields.Contains(text),
+            // docNoOrMax: O_GEN_DOC_NO, or the next number after the highest one used when the txn has no range.
+            "docNo" or "docNoOrMax" => text is not null && ownFields.Contains(text),
             _ => false,
         };
         if (!ok) issues.Error(where, $"invalid default {d.GetRawText()}");
@@ -869,6 +890,7 @@ public sealed partial class UiCompiler
         public string? MirrorFrom { get; set; }
         public string? Lookup { get; set; }
         public string? LookupDeps { get; set; }
+        public string? LookupFill { get; set; }
         public string? Options { get; set; }
         public string? VisibleRule { get; set; }
         public string? ReadOnlyRule { get; set; }
@@ -991,7 +1013,7 @@ public sealed partial class UiCompiler
                FLD_READONLY AS RoFlag, FLD_HIDDEN AS HiddenYn, FLD_UPPER AS UpperYn, FLD_MAX_LEN AS MaxLen,
                FLD_MIN AS MinVal, FLD_MAX AS MaxVal, FLD_PATTERN AS Pattern, FLD_FORMAT AS Format,
                FLD_PLACEHOLDER_EN AS PlaceholderEn, FLD_PLACEHOLDER_AR AS PlaceholderAr, FLD_HELP_EN AS HelpEn, FLD_HELP_AR AS HelpAr,
-               FLD_DEFAULT AS DefaultJson, FLD_MIRROR_FROM AS MirrorFrom, FLD_LOOKUP AS Lookup, FLD_LOOKUP_DEPS AS LookupDeps,
+               FLD_DEFAULT AS DefaultJson, FLD_MIRROR_FROM AS MirrorFrom, FLD_LOOKUP AS Lookup, FLD_LOOKUP_DEPS AS LookupDeps, FLD_LOOKUP_FILL AS LookupFill,
                FLD_OPTIONS AS Options, FLD_VISIBLE_RULE AS VisibleRule, FLD_READONLY_RULE AS ReadOnlyRule,
                FLD_REQUIRED_RULE AS RequiredRule, FLD_CALC AS Calc, FLD_FLAG_VALUES AS FlagValues, FLD_IN_LIST AS InListYn,
                FLD_LIST_SEQ AS ListSeq, FLD_LIST_WIDTH AS ListWidth, FLD_LIST_KIND AS ListKind, FLD_SECONDARY AS SecondaryYn,

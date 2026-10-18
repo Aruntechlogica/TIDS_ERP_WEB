@@ -57,7 +57,7 @@ public sealed class UiDocument
 /// against the data dictionary, re-checked by <see cref="IdentRx"/> when the plan is built; every
 /// value is a bind parameter. Speed: the SQL for a screen is built once per published version; a
 /// list page is one round trip (exact total via COUNT(*) OVER ()); a document save fetches all its
-/// line keys in one query and inserts all its lines in one INSERT ALL, so a 50-line document costs
+/// line keys in one query and inserts all its lines in one INSERT … SELECT, so a 50-line document costs
 /// a handful of round trips, not 50+ (each is ~70 ms to the remote database).
 /// </summary>
 public sealed partial class UiDataEngine
@@ -74,7 +74,7 @@ public sealed partial class UiDataEngine
     // Cached lookups (STATIC / COMPANY) are loaded whole; searched ones (NONE) use LKP_MAX_ROWS.
     private const int CachedLookupRows = 5_000;
     private static readonly TimeSpan LookupTtl = TimeSpan.FromMinutes(5);
-    // Rows per INSERT ALL — well inside Oracle's bind limit even for wide line tables.
+    // Rows per INSERT statement — well inside Oracle's bind limit even for wide line tables.
     private const int InsertChunk = 200;
 
     private static readonly ConditionalWeakTable<UiScreenDef, ScreenPlan> Plans = new();
@@ -243,11 +243,21 @@ public sealed partial class UiDataEngine
 
             if (isNew)
             {
-                foreach (var f in main.Fields.Where(f => f.Default is { } d && DefaultKind(d) == "docNo" && header.GetValueOrDefault(f.Id) is null or ""))
+                foreach (var f in main.Fields.Where(f => f.Default is { } d && IsDocNo(d) && header.GetValueOrDefault(f.Id) is null or ""))
                 {
-                    var txn = header.GetValueOrDefault(f.Default!.Value.EnumerateObject().First().Value.GetString()!) as string;
+                    var spec = f.Default!.Value.EnumerateObject().First();
+                    var txnField = main.ById[spec.Value.GetString()!];
+                    var txn = header.GetValueOrDefault(txnField.Id) as string;
                     if (string.IsNullOrEmpty(txn)) return UiDataResult.Bad(new UiFieldError(f.Id, $"{Label(f)} needs a transaction code."));
-                    header[f.Id] = (decimal)await _sql.GenDocNoAsync(ctx.CompCode ?? "", txn, ct);
+                    try { header[f.Id] = (decimal)await _sql.GenDocNoAsync(ctx.CompCode ?? "", txn, ct); }
+                    catch (Exception ex) when (spec.Name == "docNoOrMax" && ex.GetBaseException().Message.Contains("ORA-20486"))
+                    {
+                        // No OM_TXN_DOC_RANGE row for this company + txn (ORA-20486): number after the highest
+                        // one used, as SalesOrderController did for the legacy SO codes.
+                        var (nw, np) = (new List<string> { $"{txnField.Column} = :txn" }, new DynamicParameters(new { txn }));
+                        if (main.Source.CompanyColumn is { } cc) { nw.Add($"{cc} = :comp"); np.Add("comp", ctx.CompCode); }
+                        header[f.Id] = await _sql.ExecuteScalarAsync<decimal>($"SELECT NVL(MAX({f.Column}), 0) + 1 FROM {main.Table}{Where(nw)}", np, ct);
+                    }
                 }
 
                 if (main.Source.KeyGen != "NONE")
@@ -363,13 +373,9 @@ public sealed partial class UiDataEngine
         var lkp = field is null ? null : def.Lookups.FirstOrDefault(l => l.Id == field.Lookup);
         if (lkp is null) return UiDataResult.NotFound($"'{fieldId}' has no lookup.");
 
-        var cached = lkp.Cache != "NONE";
-        var term = cached ? "" : (q ?? "").Trim();   // cached lists are loaded whole and filtered in the browser
-        var key = cached ? ("ui-lookup", etag, lkp.Id, lkp.Cache == "COMPANY" ? ctx.CompCode : null) : default;
-        if (cached && _cache.TryGetValue(key, out List<UiOption>? hit)) return UiDataResult.Ok(hit);
-
         var where = new List<string>();
         var p = new DynamicParameters();
+        var varying = new List<string?>();   // the filter values that differ per request (menu, ctx, params)
         var i = 0;
         foreach (var f in lkp.Filter)
         {
@@ -377,8 +383,17 @@ public sealed partial class UiDataEngine
             if (f.Op is "IS NULL" or "IS NOT NULL") { where.Add($"{col} {f.Op}"); continue; }
             var name = $"f{i++}";
             where.Add($"{col} {f.Op} :{name}");
-            p.Add(name, f.Value ?? (f.Ctx is not null ? ctx.Get(f.Ctx) : f.Menu is not null ? ctx.Menu(f.Menu) : args.GetValueOrDefault(f.Param!)));
+            var value = f.Value ?? (f.Ctx is not null ? ctx.Get(f.Ctx) : f.Menu is not null ? ctx.Menu(f.Menu) : args.GetValueOrDefault(f.Param!));
+            if (f.Value is null) varying.Add(Convert.ToString(value, CultureInfo.InvariantCulture));
+            p.Add(name, value);
         }
+
+        // A cached list is one per company (COMPANY) and per filter value, so Customers-by-Division
+        // or the divisions of one txn code are each loaded once and then served from memory.
+        var cached = lkp.Cache != "NONE";
+        var term = cached ? "" : (q ?? "").Trim();   // cached lists are loaded whole and filtered in the browser
+        var key = cached ? ("ui-lookup", etag, lkp.Id, lkp.Cache == "COMPANY" ? ctx.CompCode : null, string.Join('\u001f', varying)) : default;
+        if (cached && _cache.TryGetValue(key, out List<UiOption>? hit)) return UiDataResult.Ok(hit);
         if (lkp.CompanyColumn is { } cc) { where.Add($"{Ident(cc)} = :ctx_comp"); p.Add("ctx_comp", ctx.CompCode); }
         var (v, l) = (Ident(lkp.ValueColumn), Ident(lkp.LabelColumn));
         if (term.Length > 0)
@@ -452,7 +467,7 @@ public sealed partial class UiDataEngine
             // Same as the form: a field its visible rule hides can't be filled in, so it isn't required.
             if (f.VisibleRule is { } vis && !UiLogic.Truthy(UiLogic.Eval(vis, vars))) continue;
             var label = Label(f);
-            var computed = f == generated || f.Calc is not null || (f.Default is { } d && DefaultKind(d) == "docNo");
+            var computed = f == generated || f.Calc is not null || (f.Default is { } d && IsDocNo(d));
             var required = !computed && (f.Required || plan.KeyFields.Contains(f)
                            || (f.RequiredRule is { } rr && UiLogic.Truthy(UiLogic.Eval(rr, vars))));
             if (required && v is null or "" && (isNew || values.ContainsKey(f.Id)))
@@ -546,6 +561,7 @@ public sealed partial class UiDataEngine
     }
 
     private static string DefaultKind(JsonElement d) => d.EnumerateObject().First().Name;
+    private static bool IsDocNo(JsonElement d) => DefaultKind(d) is "docNo" or "docNoOrMax";
 
     private static object? DefaultValue(UiFieldDef f, SrcPlan plan, JsonElement d, UiRequestCtx ctx,
         Dictionary<string, object?> values, Dictionary<string, object?>? parent)
@@ -745,36 +761,43 @@ public sealed partial class UiDataEngine
     }
 
     /// <summary>
-    /// Inserts rows with one INSERT ALL per chunk. Nulls are left out so column defaults apply;
+    /// Inserts rows with one single-table INSERT … SELECT … UNION ALL per chunk (rows that fill the
+    /// same columns share a statement). Nulls are left out so column defaults apply;
     /// <paramref name="fixedCols"/> (a line's link to its header) and the company/audit columns are
-    /// stamped on every row. Row triggers fire per row, as with single inserts.
+    /// stamped on every row. Row triggers fire per row and statement triggers once, exactly as for
+    /// a plain INSERT — a multi-table INSERT ALL broke compound triggers that keep state across the
+    /// statement (TRG_UPD_OT_SO_HEAD_TOT: ORA-01001).
     /// </summary>
     private async Task InsertRowsAsync(SrcPlan plan, IReadOnlyList<Dictionary<string, object?>> rows,
         IReadOnlyList<(string Column, object? Value)> fixedCols, UiRequestCtx ctx, CancellationToken ct)
     {
         foreach (var chunk in rows.Chunk(InsertChunk))
         {
-            var sql = new StringBuilder("INSERT ALL");
-            var p = new DynamicParameters();
-            p.Add("p_uid", Uid(ctx));
             var b = 0;
+            var built = new List<(string Cols, string Vals, List<(string Name, object? Value)> Binds)>();
             foreach (var row in chunk)
             {
                 var cols = new List<string>();
                 var vals = new List<string>();
-                foreach (var (col, v) in fixedCols) { cols.Add(col); vals.Add($":b{b}"); p.Add($"b{b++}", v); }
+                var binds = new List<(string, object?)>();
+                void Bind(string col, object? v) { cols.Add(col); vals.Add($":b{b}"); binds.Add(($"b{b++}", v)); }
+                foreach (var (col, v) in fixedCols) Bind(col, v);
                 foreach (var f in plan.Fields)
-                {
-                    if (row.GetValueOrDefault(f.Id) is not { } v || cols.Contains(f.Column!) || f.Column == plan.Source.CompanyColumn) continue;
-                    cols.Add(f.Column!); vals.Add($":b{b}"); p.Add($"b{b++}", v);
-                }
-                if (plan.Source.CompanyColumn is { } cc && !cols.Contains(cc)) { cols.Add(cc); vals.Add($":b{b}"); p.Add($"b{b++}", ctx.CompCode); }
-                if (plan.Source.Audit.CreatedBy is { } cb && !cols.Contains(cb)) { cols.Add(cb); vals.Add(":p_uid"); }
+                    if (row.GetValueOrDefault(f.Id) is { } v && !cols.Contains(f.Column!) && f.Column != plan.Source.CompanyColumn) Bind(f.Column!, v);
+                if (plan.Source.CompanyColumn is { } cc && !cols.Contains(cc)) Bind(cc, ctx.CompCode);
+                if (plan.Source.Audit.CreatedBy is { } cb && !cols.Contains(cb)) Bind(cb, Uid(ctx));
                 if (plan.Source.Audit.CreatedAt is { } ca && !cols.Contains(ca)) { cols.Add(ca); vals.Add("SYSDATE"); }
-                sql.Append($"\n  INTO {plan.Table} ({string.Join(", ", cols)}) VALUES ({string.Join(", ", vals)})");
+                built.Add((string.Join(", ", cols), string.Join(", ", vals), binds));
             }
-            sql.Append("\nSELECT 1 FROM DUAL");
-            await _sql.ExecuteAsync(sql.ToString(), p, ct);
+            foreach (var g in built.GroupBy(r => r.Cols))
+            {
+                var p = new DynamicParameters();
+                foreach (var (name, v) in g.SelectMany(r => r.Binds)) p.Add(name, v);
+                var sql = new StringBuilder($"INSERT INTO {plan.Table} ({g.Key})");
+                if (g.Count() == 1) sql.Append($" VALUES ({g.First().Vals})");
+                else sql.Append('\n').AppendJoin("\nUNION ALL ", g.Select(r => $"SELECT {r.Vals} FROM DUAL"));
+                await _sql.ExecuteAsync(sql.ToString(), p, ct);
+            }
         }
     }
 

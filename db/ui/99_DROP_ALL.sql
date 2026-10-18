@@ -2,6 +2,12 @@
 -- is touched. Only for a clean reinstall in a dev/test schema: this deletes all screen
 -- definitions and their publish history.
 
+DROP VIEW UI_V_CUST_SALESMAN;
+DROP VIEW UI_V_CUST_CURRENCY;
+DROP VIEW UI_V_CUST_TERM;
+DROP VIEW UI_V_DIVN_CUSTOMER;
+DROP VIEW UI_V_TXN_DIVISION;
+DROP VIEW UI_V_USER_LOCATION;
 DROP TABLE UI_META_VERSION PURGE;
 DROP TABLE UI_PUBLISHED PURGE;
 DROP TABLE UI_USER_PREF PURGE;

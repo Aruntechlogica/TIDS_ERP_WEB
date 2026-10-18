@@ -8,6 +8,9 @@ import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Co
 
 export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color' | 'date';
 
+/** A lookup option; `fill` holds the values picking it copies into other fields (e.g. a customer's address). */
+export interface LookupOption { value: string; label: string; fill?: Record<string, unknown> }
+
 export interface MasterFieldConfig {
   /** Must match the camelCase field name the API returns (e.g. "compCode"). */
   name: string;
@@ -68,7 +71,7 @@ export interface MasterFieldConfig {
    * Options loaded from a metadata lookup. Re-loaded whenever a `deps` field changes, and
    * the field is cleared then, like optionsFrom's filterBy.
    */
-  lookup?: { load: (form: Record<string, unknown>) => Promise<{ value: string; label: string }[]>; deps: string[] };
+  lookup?: { load: (form: Record<string, unknown>) => Promise<LookupOption[]>; deps: string[] };
   /** JSON-Logic rules evaluated against the form (lib/ui/logic.ts); the server applies the same ones. */
   rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
   /** A formula (JSON-Logic): the field shows its result live; the server computes it again on save. */

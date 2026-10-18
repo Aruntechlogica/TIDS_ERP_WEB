@@ -18,6 +18,7 @@ public static class MetadataServiceCollectionExtensions
         // Server hooks a screen may name in SCR_HOOK. Register new ones here.
         services.AddSingleton<IScreenHook, ItemCodeHook>();
         services.AddSingleton<IScreenHook, MrvHook>();
+        services.AddSingleton<IScreenHook, SalesOrderHook>();
         if (config.GetValue("Metadata:Enabled", true))
             services.AddHostedService<MetadataPoller>();
         return services;

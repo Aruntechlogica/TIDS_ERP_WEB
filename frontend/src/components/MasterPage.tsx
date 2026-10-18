@@ -4,7 +4,7 @@ import {
   Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
-import type { MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
+import type { LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
 import { getActiveCompCode } from '../lib/companies';
 import SearchableSelect from './SearchableSelect';
 import { evaluate, truthy } from '../lib/ui/logic';
@@ -315,7 +315,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.key, routeId, isEdit]);
 
-  const set = (name: string, v: unknown) => {
+  /** `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options. */
+  const set = (name: string, v: unknown, picked?: LookupOption) => {
+    const fill = (picked ?? lookupOptsRef.current[name]?.find(o => o.value === v))?.fill;
     setForm(prev => {
       const next = { ...prev, [name]: v };
       // Clear dependents: a sub account valid for the old main account is not
@@ -331,6 +333,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           if (cur === undefined || cur === '' || cur === prev[name]) next[dep.name] = v;
         }
       }
+      // What picking the option copies (a customer's address, a currency's rate) — after the
+      // clearing above, so a filled field that also depends on this one keeps its new value.
+      if (fill) Object.assign(next, fill);
       return next;
     });
     setFieldErr(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
@@ -518,7 +523,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   // Metadata lookups load from the server, and again whenever a field they depend on changes
   // (City reloads when Country changes). Keyed by the dependency values, so an unrelated
   // keystroke never refetches.
-  const [lookupOpts, setLookupOpts] = useState<Record<string, { value: string; label: string }[]>>({});
+  const [lookupOpts, setLookupOpts] = useState<Record<string, LookupOption[]>>({});
+  const lookupOptsRef = useRef(lookupOpts);
+  lookupOptsRef.current = lookupOpts;
+  const formRef = useRef(form);
+  formRef.current = form;
   const lookupKeys = useRef<Record<string, string>>({});
   const lookupDepsKey = config.fields.filter(f => f.lookup)
     .map(f => `${f.name}=${f.lookup!.deps.map(d => asStr(form[d])).join('|')}`).join(';');
@@ -532,7 +541,13 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       // Country must not overwrite the cities of the new one.
       const current = () => lookupKeys.current[f.name] === k;
       f.lookup.load(form)
-        .then(opts => { if (current()) setLookupOpts(prev => ({ ...prev, [f.name]: opts })); })
+        .then(opts => {
+          if (!current()) return;
+          setLookupOpts(prev => ({ ...prev, [f.name]: opts }));
+          // A required dependent list with exactly one valid choice (the customer's only term or
+          // currency) is picked for the user — through set(), so its fill applies too.
+          if (f.required && f.lookup!.deps.length > 0 && opts.length === 1 && !asStr(formRef.current[f.name])) set(f.name, opts[0].value, opts[0]);
+        })
         .catch(e => { if (current()) setErr((e as Error).message); });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

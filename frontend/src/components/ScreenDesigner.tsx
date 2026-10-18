@@ -19,7 +19,7 @@ import { PANELS } from '../lib/ui/panels';
 const ACCENT = '#2a54c0';
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
 const WIDGETS = ['text', 'number', 'money', 'qty', 'date', 'datetime', 'toggle', 'select', 'lookup', 'textarea', 'color', 'display'];
-const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS']);
+const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_LOOKUP_FILL', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS']);
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 const yes = (v: unknown) => v === 'Y';
@@ -405,6 +405,7 @@ function FieldsTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
                         <Labeled label='Default — {"const":"N"} {"ctx":"compCode"} {"today":true}' wide><JsonText value={f.FLD_DEFAULT} onChange={set('FLD_DEFAULT')} /></Labeled>
                         <Labeled label='Options — [{"value":"C","en":"Cash","ar":"نقدي"}]' wide><JsonText value={f.FLD_OPTIONS} onChange={set('FLD_OPTIONS')} /></Labeled>
                         <Labeled label='Lookup deps — [{"param":"citCouCode","field":"suppCouCode"}]' wide><JsonText value={f.FLD_LOOKUP_DEPS} onChange={set('FLD_LOOKUP_DEPS')} /></Labeled>
+                        <Labeled label='Lookup fill (on pick) — {"sohCustName":"CUST_NAME"}' wide><JsonText value={f.FLD_LOOKUP_FILL} onChange={set('FLD_LOOKUP_FILL')} /></Labeled>
                         <Labeled label='Show only when — {"==":[{"var":"custType"},"C"]}' wide><JsonText value={f.FLD_VISIBLE_RULE} onChange={set('FLD_VISIBLE_RULE')} /></Labeled>
                         <Labeled label="Read-only when (JSON-Logic)" wide><JsonText value={f.FLD_READONLY_RULE} onChange={set('FLD_READONLY_RULE')} /></Labeled>
                         <Labeled label="Required when (JSON-Logic)" wide><JsonText value={f.FLD_REQUIRED_RULE} onChange={set('FLD_REQUIRED_RULE')} /></Labeled>

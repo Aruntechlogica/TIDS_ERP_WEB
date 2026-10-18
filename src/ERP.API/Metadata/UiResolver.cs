@@ -180,7 +180,8 @@ public sealed class UiResolver
             f.Id, f.Source, f.Label, f.Widget, dataType, f.Section, f.Seq, f.Span, f.Required,
             f.ReadOnly switch { "Y" => true, "NEW_ONLY" => "newOnly", _ => null },
             f.Hidden, f.Upper, f.MaxLength, f.Min, f.Max, f.Pattern, f.Format, f.Placeholder, f.Help, f.Default, f.MirrorFrom,
-            lookup is null ? null : new ClientLookup(lookup.Id, lookup.Cache, lookup.MinChars, f.LookupDeps),
+            lookup is null ? null : new ClientLookup(lookup.Id, lookup.Cache, lookup.MinChars, f.LookupDeps,
+                f.LookupFill?.ToDictionary(kv => kv.Key, kv => lookup.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal)),
             f.Options,
             hasRules ? new ClientRules(f.VisibleRule, f.ReadOnlyRule, f.RequiredRule) : null,
             f.Calc,
@@ -208,7 +209,7 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
     JsonElement? Options, ClientRules? Rules, JsonElement? Calc, ClientFlag? Flag, ClientList? List, bool Searchable, string? Total,
     JsonElement? Deps);
 
-internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps);
+internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps, IReadOnlyDictionary<string, int>? Fill);
 
 internal sealed record ClientRules(JsonElement? Visible, JsonElement? ReadOnly, JsonElement? Required);
 

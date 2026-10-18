@@ -135,6 +135,8 @@ public sealed record UiFieldDef
     public string? MirrorFrom { get; init; }
     public string? Lookup { get; init; }
     public JsonElement? LookupDeps { get; init; }
+    /// <summary>Picking an option copies these lookup columns into fields of the same row: target field id → column.</summary>
+    public IReadOnlyDictionary<string, string>? LookupFill { get; init; }
     public JsonElement? Options { get; init; }
     public JsonElement? VisibleRule { get; init; }
     public JsonElement? ReadOnlyRule { get; init; }

@@ -10,6 +10,8 @@ export interface UiLookupRef {
   minChars?: number;
   /** Lookup params filled from other fields of the form: City needs the chosen Country. */
   deps?: { param: string; field: string }[];
+  /** Picking an option copies its extras into other fields: target field id → index into the option's extras. */
+  fill?: Record<string, number>;
 }
 
 export interface UiField {
@@ -32,7 +34,7 @@ export interface UiField {
   format?: string;
   placeholder?: LocalText;
   help?: LocalText;
-  default?: { const?: string | number | boolean; ctx?: string; field?: string; today?: boolean; menu?: string; parent?: string; docNo?: string; now?: boolean };
+  default?: { const?: string | number | boolean; ctx?: string; field?: string; today?: boolean; menu?: string; parent?: string; docNo?: string; docNoOrMax?: string; now?: boolean };
   mirrorFrom?: string;
   lookup?: UiLookupRef;
   options?: { value: string | number; en?: string; ar?: string }[];

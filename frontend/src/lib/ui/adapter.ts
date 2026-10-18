@@ -41,8 +41,16 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
   // Sectionless fields first (they're pinned above the sections), then section by section.
   const ordered = [...main].sort((a, b) => sectionSeq(a) - sectionSeq(b) || (a.seq ?? 0) - (b.seq ?? 0));
 
+  // A document number exists only once saved: blank until then, not 0.
+  const isDocNo = (f: UiField) => f.default?.docNo !== undefined || f.default?.docNoOrMax !== undefined;
+  const byId = new Map(main.map(f => [f.id, f]));
+
   const fields: MasterFieldConfig[] = ordered.map(f => {
     const deps = f.lookup?.deps ?? [];
+    const fill = Object.entries(f.lookup?.fill ?? {});
+    // Fill values arrive as text; a numeric target gets a number (blank → empty).
+    const fillValue = (target: string, raw: string | undefined) =>
+      byId.get(target)?.dataType === 'number' ? (raw ? Number(raw) : '') : (raw ?? '');
     return {
       name: f.id,
       label: t(f.label),
@@ -50,10 +58,9 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       required: f.required,
       maxLength: f.maxLength,
       options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
-      placeholder: t(f.placeholder) || (f.default?.docNo !== undefined ? 'Assigned on save' : undefined),
+      placeholder: t(f.placeholder) || (isDocNo(f) ? 'Assigned on save' : undefined),
       upper: f.upper,
-      // A document number exists only once saved: blank until then, not 0.
-      defaultValue: f.default?.docNo !== undefined ? '' : seed(f),
+      defaultValue: isDocNo(f) ? '' : seed(f),
       mirrorFrom: f.mirrorFrom ?? f.default?.field,
       section: f.section ? t(sections.get(f.section)?.title) || undefined : undefined,
       description: t(f.help) || undefined,
@@ -70,7 +77,11 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
           // A dependent list with an unfilled parent has no valid options (same as filterBy).
           if (deps.some(d => !params[d.param])) return [];
           const rows = await lookup(screen.id, f.id, params, menu);
-          return rows.map(r => ({ value: r.value, label: r.label && r.label !== r.value ? `${r.value} - ${r.label}` : r.value }));
+          return rows.map(r => ({
+            value: r.value,
+            label: r.label && r.label !== r.value ? `${r.value} - ${r.label}` : r.value,
+            fill: fill.length ? Object.fromEntries(fill.map(([target, i]) => [target, fillValue(target, r.extras?.[i])])) : undefined,
+          }));
         },
       },
     };
