@@ -3,7 +3,6 @@ using ERP.Persistence;
 using ERP.Infrastructure;
 using ERP.Modules.Sales.Infrastructure;
 using ERP.Modules.Purchase.Infrastructure;
-using ERP.Workflows;
 using ERP.API.Mcp;
 using ERP.API.Metadata;
 using Scalar.AspNetCore;
@@ -22,16 +21,6 @@ builder.Services.AddInfrastructure(builder.Configuration);
 // ── Register Modules ────────────────────────────────────────
 builder.Services.AddSalesModule(builder.Configuration);
 builder.Services.AddPurchaseModule(builder.Configuration);
-
-// ── Elsa workflow engine — runs legacy-trigger logic in the app so the ERP
-//    behaves the same on trigger-less databases. Store is configurable per client
-//    (Workflows:Provider / Workflows:ConnectionString). ──
-builder.Services.AddErpWorkflows(builder.Configuration);
-
-// FluentValidation port of the OT_INVOICE_HEAD trigger TRG_CHECK_INV_DATE, applied
-// on the invoice create path (InvoiceController.Create).
-builder.Services.AddScoped<FluentValidation.IValidator<ERP.API.Controllers.InvoiceDto>,
-                           ERP.API.Validation.InvoiceDtoValidator>();
 
 // ── "Ask your ERP" — natural language over live data via a local LM Studio model ──
 builder.Services.AddHttpClient("ai");

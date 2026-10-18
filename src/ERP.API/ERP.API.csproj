@@ -9,7 +9,6 @@
 
   <ItemGroup>
     <PackageReference Include="Fido2.AspNet" Version="4.0.1" />
-    <PackageReference Include="FluentValidation" Version="12.1.1" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.9" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.0.0" />
     <PackageReference Include="Scalar.AspNetCore" Version="2.16.10" />
@@ -32,7 +31,6 @@
     <ProjectReference Include="..\ERP.Contracts\ERP.Contracts.csproj" />
     <ProjectReference Include="..\Modules\Sales\ERP.Modules.Sales.Infrastructure\ERP.Modules.Sales.Infrastructure.csproj" />
     <ProjectReference Include="..\Modules\Purchase\ERP.Modules.Purchase.Infrastructure\ERP.Modules.Purchase.Infrastructure.csproj" />
-    <ProjectReference Include="..\ERP.Workflows\ERP.Workflows.csproj" />
   </ItemGroup>
 
 </Project>

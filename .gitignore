@@ -3,11 +3,6 @@ bin/
 obj/
 frontend/dist/
 
-# ── Elsa workflow engine local store ──────────────
-elsa.db
-elsa.db-shm
-elsa.db-wal
-
 # ── Dependencies ──────────────────────────────────
 node_modules/
 

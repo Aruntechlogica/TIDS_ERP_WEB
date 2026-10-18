@@ -6,12 +6,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using MediatR;
-using Microsoft.Extensions.Configuration;
 using ERP.SharedKernel;
 using ERP.Domain.Entities;
 using ERP.Identity;
 using ERP.Application.Common.Interfaces;
-using ERP.Application.Common.Events;
 
 namespace ERP.Persistence;
 
@@ -23,7 +21,6 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
 {
     private readonly ICurrentUserService _currentUserService;
     private readonly IPublisher _publisher;
-    private readonly IConfiguration _configuration;
 
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Branch> Branches => Set<Branch>();
@@ -113,12 +110,10 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public ERPDbContext(
         DbContextOptions<ERPDbContext> options,
         ICurrentUserService currentUserService,
-        IPublisher publisher,
-        IConfiguration configuration) : base(options)
+        IPublisher publisher) : base(options)
     {
         _currentUserService = currentUserService;
         _publisher = publisher;
-        _configuration = configuration;
     }
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -1940,65 +1935,12 @@ public class ERPDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             }
         }
 
-        // Snapshot row changes BEFORE saving (deleted rows detach afterwards), so the
-        // workflow bridge can run trigger-equivalent logic on a trigger-less database.
-        // Skipped entirely when Triggers:Mode != Workflow (e.g. Oracle has real triggers).
-        var entityChanges = CaptureEntityChanges();
-
         var result = await base.SaveChangesAsync(cancellationToken);
 
         // Dispatch domain events registered in aggregate roots
         await DispatchDomainEventsAsync();
 
-        // App-side "triggers": publish one notification per changed row.
-        foreach (var change in entityChanges)
-            await _publisher.Publish(change, cancellationToken);
-
         return result;
-    }
-
-    /// <summary>
-    /// Snapshot Added/Modified/Deleted rows as <see cref="EntityChangedNotification"/>.
-    /// Runs only when Triggers:Mode = Workflow; otherwise returns nothing so the
-    /// Oracle path (native triggers) carries no overhead. Identity/auth rows are
-    /// excluded — they are not business tables a trigger would fire on.
-    /// </summary>
-    private IReadOnlyList<EntityChangedNotification> CaptureEntityChanges()
-    {
-        if (!string.Equals(_configuration["Triggers:Mode"], "Workflow", StringComparison.OrdinalIgnoreCase))
-            return System.Array.Empty<EntityChangedNotification>();
-
-        var changes = new List<EntityChangedNotification>();
-        foreach (var entry in ChangeTracker.Entries())
-        {
-            if (entry.Entity is ApplicationUser) continue;   // identity, not a business table
-            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted)) continue;
-
-            var op = entry.State switch
-            {
-                EntityState.Added => EntityChangeOperation.Added,
-                EntityState.Deleted => EntityChangeOperation.Deleted,
-                _ => EntityChangeOperation.Modified,
-            };
-
-            // Key by DATABASE COLUMN name (e.g. CUST_CODE), so a trigger-replacement
-            // workflow can build SQL directly from these snapshots.
-            static string Col(Microsoft.EntityFrameworkCore.Metadata.IProperty p) => p.GetColumnName() ?? p.Name;
-
-            var keys = entry.Properties.Where(p => p.Metadata.IsPrimaryKey())
-                .ToDictionary(p => Col(p.Metadata), p => (object?)p.CurrentValue);
-            var oldValues = entry.State == EntityState.Added
-                ? new Dictionary<string, object?>()
-                : entry.Properties.ToDictionary(p => Col(p.Metadata), p => (object?)p.OriginalValue);
-            var newValues = entry.State == EntityState.Deleted
-                ? new Dictionary<string, object?>()
-                : entry.Properties.ToDictionary(p => Col(p.Metadata), p => (object?)p.CurrentValue);
-
-            changes.Add(new EntityChangedNotification(
-                entry.Metadata.GetTableName() ?? entry.Metadata.ClrType.Name,
-                entry.Metadata.ClrType.Name, op, keys, oldValues, newValues));
-        }
-        return changes;
     }
 
     private async Task DispatchDomainEventsAsync()
