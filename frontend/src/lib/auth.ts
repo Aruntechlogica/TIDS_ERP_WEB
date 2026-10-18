@@ -1,4 +1,5 @@
 // Shared auth/menu helpers for the app shell.
+import { setMenuScreens } from './ui/menuLinks';
 
 export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:5084';
 
@@ -71,6 +72,9 @@ export interface MenuItem {
   /** Transaction code (e.g. 'ISV') — the specific document type within the txn screen. */
   menuTxnCode: string | null;
   isSuperAdmin: boolean;
+  /** The published metadata screen this menu opens (UI_MENU_SCREEN), or null for the hand-built one. */
+  scrId?: string | null;
+  scrVersion?: number | null;
 }
 
 // Loads the menus the logged-in user is allowed to see.
@@ -82,5 +86,7 @@ export async function fetchMyMenus(): Promise<MenuItem[]> {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(`Failed to load menus (${res.status})`);
-  return res.json();
+  const menus: MenuItem[] = await res.json();
+  setMenuScreens(menus);   // so routeForMenu can send these menus to their metadata screens
+  return menus;
 }

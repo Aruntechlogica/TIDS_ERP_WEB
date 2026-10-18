@@ -119,7 +119,10 @@ builder.Services.AddCors(options =>
         p.WithOrigins(allowedOrigins)
          .AllowAnyHeader()
          .AllowAnyMethod()
-         .AllowCredentials()));
+         .AllowCredentials()
+         // Metadata screen definitions are revalidated by ETag; the browser can only read
+         // it (and send it back as If-None-Match) when it is exposed cross-origin.
+         .WithExposedHeaders("ETag")));
 
 var app = builder.Build();
 

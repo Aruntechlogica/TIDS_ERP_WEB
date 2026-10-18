@@ -1,0 +1,81 @@
+// The metadata screen payload served by GET /api/ui/screens/:id (UiResolver's client
+// projection). false / 0 / null values are omitted by the server, hence the optionals.
+// See docs/METADATA_UI_PLAN.md.
+
+export interface LocalText { en?: string | null; ar?: string | null }
+
+export interface UiLookupRef {
+  id: string;
+  cache: 'STATIC' | 'COMPANY' | 'NONE';
+  minChars?: number;
+  /** Lookup params filled from other fields of the form: City needs the chosen Country. */
+  deps?: { param: string; field: string }[];
+}
+
+export interface UiField {
+  id: string;
+  source: string;
+  label: LocalText;
+  widget: string;
+  dataType: 'string' | 'number' | 'date' | 'flag' | 'lob' | 'other';
+  section?: string;
+  seq?: number;
+  span?: number;
+  required?: boolean;
+  readOnly?: true | 'newOnly';
+  hidden?: boolean;
+  upper?: boolean;
+  maxLength?: number;
+  min?: number;
+  max?: number;
+  pattern?: string;
+  format?: string;
+  placeholder?: LocalText;
+  help?: LocalText;
+  default?: { const?: string | number | boolean; ctx?: string; field?: string; today?: boolean };
+  mirrorFrom?: string;
+  lookup?: UiLookupRef;
+  options?: { value: string | number; en?: string; ar?: string }[];
+  rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
+  calc?: unknown;
+  flag?: { on: string; off: string };
+  list?: { seq: number; width?: number; kind?: 'text' | 'flag' | 'color' | 'money' | 'date'; secondary?: boolean; label?: LocalText };
+  searchable?: boolean;
+  total?: string;
+}
+
+export interface UiSection {
+  id: string;
+  kind: 'TAB' | 'SECTION';
+  parent?: string;
+  title?: LocalText;
+  seq?: number;
+  cols: number;
+  source?: string;
+  component?: string;
+  onCreate?: boolean;
+  collapsed?: boolean;
+  visibleRule?: unknown;
+  hidden?: boolean;
+}
+
+export interface UiScreen {
+  id: string;
+  version: number;
+  kind: 'MASTER' | 'DOCUMENT' | 'VIEW' | 'CUSTOM';
+  title: LocalText;
+  subtitle?: LocalText;
+  icon?: string;
+  component?: string;
+  displayField: string;
+  pageSize: number;
+  keys: string[];
+  sources: { id: string; role: string; parent?: string; keys: string[]; readOnly?: boolean }[];
+  sections: UiSection[];
+  fields: UiField[];
+  actions: { id: string; label?: LocalText; icon?: string; place: string; type: string; target?: string; perm: string; seq?: number; hidden?: boolean }[];
+  menu?: { id: string; params?: Record<string, unknown> };
+}
+
+/** The UI language is English for now; Arabic labels are stored and fall back here. */
+export const t = (text?: LocalText | null): string => text?.en ?? text?.ar ?? '';

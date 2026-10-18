@@ -140,6 +140,8 @@ public sealed record UiFieldDef
     public int? ListSeq { get; init; }
     public int? ListWidth { get; init; }
     public string? ListKind { get; init; }
+    /// <summary>List-column header when it differs from the form label ("Code" vs "Company Code").</summary>
+    public LocalText? ListLabel { get; init; }
     public bool Secondary { get; init; }
     public bool Searchable { get; init; }
     public string? Total { get; init; }

@@ -26,12 +26,6 @@ public static class UiRegistry
         "SalesInvoice", "SalesOrder", "SalesReturn", "MaterialReceipt",
     };
 
-    /// <summary>
-    /// Server hooks (SCR_HOOK, HOOK actions). Empty until Phase 1 registers the first
-    /// IScreenHook implementations; until then naming a hook fails Publish.
-    /// </summary>
-    public static readonly IReadOnlySet<string> Hooks = new HashSet<string>(StringComparer.Ordinal);
-
     public static readonly IReadOnlySet<string> BuiltinActions = new HashSet<string>(StringComparer.Ordinal)
     {
         "new", "save", "delete", "print", "export", "refresh",

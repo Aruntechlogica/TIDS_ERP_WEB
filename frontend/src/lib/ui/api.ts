@@ -1,0 +1,85 @@
+// Client for metadata screens: the screen definition (cached) and its generic data API.
+//
+// Definitions are cached per (user, screen, menu, company) in memory and localStorage
+// together with their ETag. When the menu payload says the screen is still at the cached
+// version, the screen opens with no request at all; otherwise a conditional GET usually
+// comes back as a body-less 304.
+import { API_BASE, getToken, getUserId } from '../auth';
+import { getActiveCompCode } from '../companies';
+import { api, type MasterApi, type MasterPage, type MasterRow } from '../master';
+import { screenForMenu } from './menuLinks';
+import type { UiScreen } from './types';
+
+const enc = encodeURIComponent;
+const menuQuery = (menu?: string | null, sep: '?' | '&' = '?') => (menu ? `${sep}menu=${enc(menu)}` : '');
+
+type Cached = { etag: string; screen: UiScreen };
+const mem = new Map<string, Cached>();
+const LS = 'ui-screen:';
+
+function readCache(key: string): Cached | undefined {
+  const hit = mem.get(key);
+  if (hit) return hit;
+  try {
+    const raw = localStorage.getItem(LS + key);
+    if (raw) { const v = JSON.parse(raw) as Cached; mem.set(key, v); return v; }
+  } catch { /* storage blocked or corrupt — just fetch */ }
+  return undefined;
+}
+
+function writeCache(key: string, v: Cached) {
+  mem.set(key, v);
+  try { localStorage.setItem(LS + key, JSON.stringify(v)); } catch { /* quota / private mode */ }
+}
+
+const inflight = new Map<string, Promise<UiScreen>>();
+
+export function getScreen(id: string, menu?: string | null): Promise<UiScreen> {
+  const key = [getUserId() ?? '', id, menu ?? '', getActiveCompCode() ?? ''].join('|');
+  const hit = readCache(key);
+  const known = menu ? screenForMenu(menu) : undefined;
+  if (hit && known && known.scrId === id && known.version === hit.screen.version) return Promise.resolve(hit.screen);
+
+  const running = inflight.get(key);
+  if (running) return running;
+  const p = (async () => {
+    const res = await fetch(`${API_BASE}/api/ui/screens/${enc(id)}${menuQuery(menu)}`, {
+      headers: { Authorization: `Bearer ${getToken()}`, ...(hit ? { 'If-None-Match': hit.etag } : {}) },
+    });
+    if (res.status === 304 && hit) return hit.screen;
+    if (!res.ok) throw new Error((await res.text()) || `Screen '${id}' failed to load (${res.status})`);
+    const screen = (await res.json()) as UiScreen;
+    writeCache(key, { etag: res.headers.get('ETag') ?? '', screen });
+    return screen;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+/** The generic data API for one screen, shaped like /api/master so MasterPage/MasterForm use it as-is. */
+export function screenApi(menu?: string | null): MasterApi {
+  return {
+    page: (id, opts = {}) => {
+      const p = new URLSearchParams();
+      if (opts.search) p.set('search', opts.search);
+      p.set('offset', String(opts.offset ?? 0));
+      p.set('limit', String(opts.limit ?? 30));
+      if (menu) p.set('menu', menu);
+      return api<MasterPage>(`/api/ui/data/${enc(id)}/page?${p.toString()}`);
+    },
+    get: (id, rowId) => api<MasterRow>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`),
+    create: (id, body) => api<MasterRow>(`/api/ui/data/${enc(id)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(body) }),
+    update: (id, rowId, body) => api<MasterRow>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`, { method: 'PUT', body: JSON.stringify(body) }),
+    remove: (id, rowId) => api<void>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`, { method: 'DELETE' }),
+  };
+}
+
+export interface UiOption { value: string; label: string; extras?: string[] | null }
+
+/** Lookup options. `params` are the lookup's dependency values (e.g. { citCouCode: 'UAE' }). */
+export function lookup(screen: string, field: string, params: Record<string, string>, menu?: string | null, q?: string) {
+  const p = new URLSearchParams(params);
+  if (q) p.set('q', q);
+  if (menu) p.set('menu', menu);
+  return api<UiOption[]>(`/api/ui/lookup/${enc(screen)}/${enc(field)}?${p.toString()}`);
+}

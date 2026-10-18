@@ -22,8 +22,13 @@ public sealed record UiCompileResult(UiScreenDef? Definition, IReadOnlyList<stri
 public sealed partial class UiCompiler
 {
     private readonly ISqlQuery _sql;
+    private readonly IReadOnlySet<string> _hooks;
 
-    public UiCompiler(ISqlQuery sql) => _sql = sql;
+    public UiCompiler(ISqlQuery sql, IEnumerable<IScreenHook> hooks)
+    {
+        _sql = sql;
+        _hooks = hooks.Select(h => h.Name).ToHashSet(StringComparer.Ordinal);
+    }
 
     // Unquoted Oracle identifiers — the only shape metadata may use for a table/column.
     [GeneratedRegex("^[A-Z][A-Z0-9_$#]{0,127}$")]
@@ -38,13 +43,6 @@ public sealed partial class UiCompiler
 
     // A field above this many rows is "big": its searchable columns should be indexed.
     private const long BigTableRows = 10_000;
-
-    private static readonly HashSet<string> LogicOps = new(StringComparer.Ordinal)
-    {
-        "==", "===", "!=", "!==", ">", ">=", "<", "<=", "!", "!!", "or", "and", "if", "?:", "in", "cat",
-        "substr", "+", "-", "*", "/", "%", "min", "max", "var", "missing", "missing_some", "merge",
-        "map", "filter", "reduce", "all", "none", "some",
-    };
 
     public async Task<UiCompileResult> CompileAsync(string scrId, CancellationToken ct = default)
     {
@@ -326,7 +324,8 @@ public sealed partial class UiCompiler
             });
 
             var required = f.ReqYn == "Y";
-            var hasValueSource = dflt is not null || f.MirrorFrom is not null;   // a mirror copies another field's value
+            // A mirror copies another field's value; a toggle always saves on or off.
+            var hasValueSource = dflt is not null || f.MirrorFrom is not null || f.Widget == "toggle";
             if (col is { Nullable: false, HasDefault: false } && !required && column is not null && !sb.IsSystemColumn(column) && !hasValueSource)
                 issues.Warn(where, $"{column} is NOT NULL with no default — mark it required or give it a default");
             if (f.HiddenYn == "Y" && required && !hasValueSource)
@@ -343,7 +342,7 @@ public sealed partial class UiCompiler
                 Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, Options = options,
                 VisibleRule = visible, ReadOnlyRule = ro, RequiredRule = req, Calc = calc, FlagValues = flagValues,
                 InList = f.InListYn == "Y", ListSeq = f.InListYn == "Y" ? f.ListSeq ?? f.Seq : null, ListWidth = f.ListWidth,
-                ListKind = f.ListKind, Secondary = f.SecondaryYn == "Y", Searchable = f.SearchableYn == "Y", Total = f.Total,
+                ListKind = f.ListKind, ListLabel = LocalText.Of(f.ListLabelEn, f.ListLabelAr), Secondary = f.SecondaryYn == "Y", Searchable = f.SearchableYn == "Y", Total = f.Total,
             });
         }
 
@@ -410,7 +409,7 @@ public sealed partial class UiCompiler
                     target = Norm(target);
                     if (!ProcRx().IsMatch(target) || !procs.Contains(target)) issues.Error(where, $"procedure {target} does not exist in this schema");
                     break;
-                case "HOOK" when !UiRegistry.Hooks.Contains(target):
+                case "HOOK" when !_hooks.Contains(target):
                     issues.Error(where, $"hook '{target}' is not registered"); break;
                 case "NAVIGATE" when !screens.Contains(target):
                     issues.Error(where, $"screen '{target}' does not exist"); break;
@@ -470,7 +469,7 @@ public sealed partial class UiCompiler
 
         if (scr.Component is not null && !UiRegistry.Components.Contains(scr.Component))
             issues.Error("screen", $"component '{scr.Component}' is not registered");
-        if (scr.Hook is not null && !UiRegistry.Hooks.Contains(scr.Hook))
+        if (scr.Hook is not null && !_hooks.Contains(scr.Hook))
             issues.Error("screen", $"hook '{scr.Hook}' is not registered");
 
         if (issues.Errors.Count > 0) return new UiCompileResult(null, issues.Errors, issues.Warnings);
@@ -605,7 +604,7 @@ public sealed partial class UiCompiler
             if (e.ValueKind == JsonValueKind.Array) { foreach (var x in e.EnumerateArray()) Walk(x); return; }
             if (e.ValueKind != JsonValueKind.Object) return;
             var props = e.EnumerateObject().ToList();
-            if (props.Count != 1 || !LogicOps.Contains(props[0].Name))
+            if (props.Count != 1 || !UiLogic.Ops.Contains(props[0].Name))
             { issues.Error(where, $"not a JSON-Logic operator: {Trim(e.GetRawText())}"); return; }
             var (op, arg) = (props[0].Name, props[0].Value);
             if (op == "var")
@@ -839,6 +838,8 @@ public sealed partial class UiCompiler
         public string SecondaryYn { get; set; } = "N";
         public string SearchableYn { get; set; } = "N";
         public string? Total { get; set; }
+        public string? ListLabelEn { get; set; }
+        public string? ListLabelAr { get; set; }
     }
 
     private sealed class ActionRow
@@ -949,7 +950,8 @@ public sealed partial class UiCompiler
                FLD_OPTIONS AS Options, FLD_VISIBLE_RULE AS VisibleRule, FLD_READONLY_RULE AS ReadOnlyRule,
                FLD_REQUIRED_RULE AS RequiredRule, FLD_CALC AS Calc, FLD_FLAG_VALUES AS FlagValues, FLD_IN_LIST AS InListYn,
                FLD_LIST_SEQ AS ListSeq, FLD_LIST_WIDTH AS ListWidth, FLD_LIST_KIND AS ListKind, FLD_SECONDARY AS SecondaryYn,
-               FLD_SEARCHABLE AS SearchableYn, FLD_TOTAL AS Total
+               FLD_SEARCHABLE AS SearchableYn, FLD_TOTAL AS Total,
+               FLD_LIST_LABEL_EN AS ListLabelEn, FLD_LIST_LABEL_AR AS ListLabelAr
           FROM UI_FIELD WHERE FLD_SCR_ID = :id AND FLD_FRZ_FLAG = 'N' ORDER BY FLD_SRC, FLD_SEQ, FLD_ID
         """;
 

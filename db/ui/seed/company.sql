@@ -5,6 +5,8 @@
 --   POST /api/ui/admin/screens/company/publish   {"note":"…"}
 -- Phase 1's importer generates rows like these for every master automatically.
 -- Arabic labels are a first pass — have a native speaker review them.
+-- In SQL*Plus / SQL Developer the SET line stops "&" in labels being read as a variable.
+SET DEFINE OFF;
 
 DELETE FROM UI_SCREEN WHERE SCR_ID = 'company';
 
@@ -57,6 +59,12 @@ VALUES ('company', 'compBackgndColor', 'COMP_BACKGND_COLOR', 'Accent Colour', '�
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_DEFAULT, FLD_FLAG_VALUES, FLD_HELP_EN, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_KIND, FLD_CR_UID)
 VALUES ('company', 'compFrzFlag', 'COMP_FRZ_FLAG', 'Freeze company', 'تجميد الشركة', 'toggle', 'branding', 20, '{"const":"N"}', 'Y,N',
         'A frozen company is hidden from the company switcher.', 'Y', 6, 'flag', 'CLAUDE');
+
+-- List-column headers that differ from the form labels (same as registry.ts's columns).
+UPDATE UI_FIELD SET FLD_LIST_LABEL_EN = 'Code'    WHERE FLD_SCR_ID = 'company' AND FLD_ID = 'compCode';
+UPDATE UI_FIELD SET FLD_LIST_LABEL_EN = 'VAT No.' WHERE FLD_SCR_ID = 'company' AND FLD_ID = 'compVatNo';
+UPDATE UI_FIELD SET FLD_LIST_LABEL_EN = 'Accent'  WHERE FLD_SCR_ID = 'company' AND FLD_ID = 'compBackgndColor';
+UPDATE UI_FIELD SET FLD_LIST_LABEL_EN = 'Status'  WHERE FLD_SCR_ID = 'company' AND FLD_ID = 'compFrzFlag';
 
 -- The legacy "Company" menu opens this screen. Nothing reads this link until Phase 1's
 -- frontend switch-over; set MS_ACTIVE = 'N' to keep the menu on the old screen then.

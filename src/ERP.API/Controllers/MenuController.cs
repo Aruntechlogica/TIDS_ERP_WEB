@@ -17,10 +17,12 @@ namespace ERP.API.Controllers;
 public class MenuController : ControllerBase
 {
     private readonly IApplicationDbContext _context;
+    private readonly ERP.API.Metadata.MetadataStore _metadata;
 
-    public MenuController(IApplicationDbContext context)
+    public MenuController(IApplicationDbContext context, ERP.API.Metadata.MetadataStore metadata)
     {
         _context = context;
+        _metadata = metadata;
     }
 
     public class MenuDto
@@ -39,6 +41,13 @@ public class MenuController : ControllerBase
         /// <summary>Transaction code (e.g. 'ISV') — the specific document type within the txn screen.</summary>
         public string? MenuTxnCode { get; set; }
         public bool IsSuperAdmin { get; set; }
+        /// <summary>
+        /// The published metadata screen this menu opens (UI_MENU_SCREEN, MS_ACTIVE = 'Y'), or
+        /// null to keep the hand-built screen. Its version lets the browser reuse a cached
+        /// definition without asking — see docs/METADATA_UI_PLAN.md.
+        /// </summary>
+        public string? ScrId { get; set; }
+        public int? ScrVersion { get; set; }
     }
 
     /// <summary>
@@ -55,6 +64,12 @@ public class MenuController : ControllerBase
     [HttpGet("my-menus")]
     public async Task<IActionResult> GetMyMenus()
     {
+        // The menu → metadata screen links come from memory; make sure the first load after
+        // startup has happened. Best effort: a metadata outage must never break the sidebar
+        // (those menus simply keep their hand-built screens).
+        try { await _metadata.EnsureLoadedAsync(HttpContext.RequestAborted); }
+        catch (Exception) when (!HttpContext.RequestAborted.IsCancellationRequested) { }
+
         var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value
                      ?? User.FindFirst(ClaimTypes.Name)?.Value;
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
@@ -152,7 +167,7 @@ public class MenuController : ControllerBase
              .ThenBy(m => m.MenuDispSeqNo ?? 0)
              .ThenBy(m => m.MenuScrName);
 
-    private static MenuDto ToDto(AdmMenu m, bool isSuperAdmin) => new()
+    private MenuDto ToDto(AdmMenu m, bool isSuperAdmin) => new()
     {
         MenuId = m.MenuId,
         MenuScrName = m.MenuScrName,
@@ -165,5 +180,8 @@ public class MenuController : ControllerBase
         MenuTxnType = m.MenuTxnType,
         MenuTxnCode = m.MenuTxnCode,
         IsSuperAdmin = isSuperAdmin,
+        // Memory-only lookup (MetadataStore) — no extra DB work for the menu load.
+        ScrId = _metadata.TryGetByMenu(m.MenuId, out var target) ? target.Screen.Id : null,
+        ScrVersion = _metadata.TryGetByMenu(m.MenuId, out var t2) ? t2.Screen.Version : null,
     };
 }

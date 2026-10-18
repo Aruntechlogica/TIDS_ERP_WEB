@@ -4,6 +4,7 @@ using ERP.API.Metadata;
 using ERP.Application.Common.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Net.Http.Headers;
 
 namespace ERP.API.Controllers;
@@ -130,6 +131,46 @@ public class UiController : ControllerBase
             "invalid" => UnprocessableEntity(result),
             _ => Ok(result),
         };
+    }
+
+    /// <summary>
+    /// The hard-coded masters (MasterRegistry) with their real Oracle table/column names from the
+    /// EF model — the backend half of the importer that turns them into UI_* rows
+    /// (tools/ui-import). Field ids are the camelCase names /api/master already returns, so an
+    /// imported screen keeps the exact payload its custom panels expect.
+    /// </summary>
+    [HttpGet("admin/export/masters")]
+    [Authorize(Policy = "SuperAdmin")]
+    public IActionResult ExportMasters([FromServices] ERP.Persistence.ERPDbContext db)
+    {
+        static string Camel(string s) => string.IsNullOrEmpty(s) ? s : char.ToLowerInvariant(s[0]) + s[1..];
+        return Ok(ERP.API.Masters.MasterRegistry.Defs.OrderBy(kv => kv.Key).Select(kv =>
+        {
+            var def = kv.Value;
+            var et = db.Model.FindEntityType(def.EntityType)!;
+            var table = et.GetTableName()!;
+            var store = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, et.GetSchema());
+            string Col(string prop) => et.FindProperty(prop)!.GetColumnName(store)!;
+            return new
+            {
+                key = kv.Key,
+                table,
+                menuId = def.MenuId,
+                keyColumns = def.KeyProps.Select(Col),
+                keyFields = def.KeyProps.Select(Camel),
+                displayField = Camel(def.DisplayProp),
+                generatedKeyColumn = def.GeneratedKeyProp is null ? null : Col(def.GeneratedKeyProp),
+                requiredFields = def.RequiredProps.Select(Camel),
+                listFields = def.ListProps?.Select(Camel),
+                freezeField = def.FreezeProp is null ? null : Camel(def.FreezeProp),
+                fields = def.Fields.Select(f => new
+                {
+                    id = Camel(f.Prop), column = Col(f.Prop), f.Editable, f.IsYnFlag, f.IsNumeric, f.IsDate,
+                    mirrorFrom = f.DefaultFromProp is null ? null : Camel(f.DefaultFromProp),
+                    f.DefaultValue, f.Label, f.LookupMaster,
+                }),
+            };
+        }));
     }
 
     /// <summary>Reload now instead of waiting for the next poll (e.g. after publishing from SQL).</summary>

@@ -185,7 +185,7 @@ public sealed class UiResolver
             hasRules ? new ClientRules(f.VisibleRule, f.ReadOnlyRule, f.RequiredRule) : null,
             f.Calc,
             f.FlagValues is { Count: 2 } fv ? new ClientFlag(fv[0], fv[1]) : null,
-            f.InList ? new ClientList(f.ListSeq ?? f.Seq, f.ListWidth, f.ListKind, f.Secondary) : null,
+            f.InList ? new ClientList(f.ListSeq ?? f.Seq, f.ListWidth, f.ListKind, f.Secondary, f.ListLabel) : null,
             f.Searchable, f.Total);
     }
 }
@@ -211,7 +211,7 @@ internal sealed record ClientRules(JsonElement? Visible, JsonElement? ReadOnly, 
 
 internal sealed record ClientFlag(string On, string Off);
 
-internal sealed record ClientList(int Seq, int? Width, string? Kind, bool Secondary);
+internal sealed record ClientList(int Seq, int? Width, string? Kind, bool Secondary, LocalText? Label);
 
 internal sealed record ClientAction(string Id, LocalText? Label, string? Icon, string Place, string Type, string? Target,
     LocalText? Confirm, JsonElement? EnableRule, string Perm, int Seq, bool Hidden);

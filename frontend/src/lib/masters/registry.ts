@@ -58,6 +58,19 @@ export interface MasterFieldConfig {
   /** Render the field read-only. Used for fields whose value comes from app-wide
    *  context (e.g. the active company code) and must not be changed inline. */
   disabled?: boolean;
+
+  // ── Set by metadata screens (lib/ui/adapter.ts) ──
+  /** Kept in the form state and saved, but never rendered (e.g. a column mirrored from another). */
+  hidden?: boolean;
+  /** Editable on create, read-only once the record exists (UI_FIELD.FLD_READONLY = NEW_ONLY). */
+  readonlyOnEdit?: boolean;
+  /**
+   * Options loaded from a metadata lookup. Re-loaded whenever a `deps` field changes, and
+   * the field is cleared then, like optionsFrom's filterBy.
+   */
+  lookup?: { load: (form: Record<string, unknown>) => Promise<{ value: string; label: string }[]>; deps: string[] };
+  /** JSON-Logic rules evaluated against the form (lib/ui/logic.ts); the server applies the same ones. */
+  rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
 }
 
 export interface MasterColumnConfig {
@@ -114,6 +127,14 @@ export interface MasterConfig {
   renderExtra?: ComponentType<MasterExtraProps>;
   /** Shown on create too? Default false — most panels need a saved key. */
   extraOnCreate?: boolean;
+
+  // ── Set by metadata screens (lib/ui/adapter.ts) ──
+  /** Where rows are read/written. Default: the /api/master endpoints. */
+  api?: import('../master').MasterApi;
+  /** Screen URLs. Default: /m/<key>, /m/<key>/new, /m/<key>/<id>/edit. */
+  routes?: { list: string; create: string; edit: (id: string) => string };
+  /** Resolves "$ctx.x" in rules (e.g. $ctx.compCode). */
+  ruleContext?: Record<string, unknown>;
 }
 
 export const MASTERS: Record<string, MasterConfig> = {
@@ -169,7 +190,7 @@ export const MASTERS: Record<string, MasterConfig> = {
     ],
     fields: [
       { name: 'currCode', label: 'Currency Code', type: 'text', required: true, maxLength: 3, upper: true, placeholder: 'e.g. AED', section: 'Identity' },
-      { name: 'currName', label: 'Currency Name', type: 'text', required: true, maxLength: 25, placeholder: 'e.g. UAE Dirham', section: 'Identity' },
+      { name: 'currName', label: 'Currency Name', type: 'text', required: true, maxLength: 15, placeholder: 'e.g. UAE Dirham', section: 'Identity' },
       { name: 'currUnitName', label: 'Minor Unit Name', type: 'text', maxLength: 15, placeholder: 'e.g. Fils', section: 'Identity' },
       // NUMBER(1) in Oracle — a single digit, so 0-9 is the whole valid range.
       { name: 'currDecimal', label: 'Decimals', type: 'number', section: 'Precision' },

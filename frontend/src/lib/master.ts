@@ -18,7 +18,8 @@ export class ApiError extends Error {
   }
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+/** Authenticated JSON fetch against the API; failures throw ApiError with the server's message. */
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
@@ -120,4 +121,21 @@ export const updateMaster = async (key: string, id: string, body: MasterRow) => 
 export const deleteMaster = async (key: string, id: string) => {
   await api<void>(`/api/master/${enc(key)}/${enc(id)}`, { method: 'DELETE' });
   invalidateMaster(key);
+};
+
+/**
+ * Where a master screen reads and writes its rows. MasterPage / MasterForm default to the
+ * hand-registered /api/master endpoints; metadata screens plug in /api/ui/data instead
+ * (lib/ui/api.ts → screenApi), with the same shapes.
+ */
+export interface MasterApi {
+  page(key: string, opts?: { search?: string; offset?: number; limit?: number }): Promise<MasterPage>;
+  get(key: string, id: string): Promise<MasterRow>;
+  create(key: string, body: MasterRow): Promise<MasterRow>;
+  update(key: string, id: string, body: MasterRow): Promise<MasterRow>;
+  remove(key: string, id: string): Promise<void>;
+}
+
+export const masterApi: MasterApi = {
+  page: listMasterPage, get: getMaster, create: createMaster, update: updateMaster, remove: deleteMaster,
 };

@@ -4,7 +4,7 @@
 lookups, rules, buttons and whole new screens should change by editing rows and pressing
 **Publish**, with no code change and no redeploy. The ERP must stay **as fast as today or faster**.
 
-Status: **Phase 0 delivered (2026-10-18)** — see §10 for what shipped and what was measured. Phase 1 is next.
+Status: **Phases 0, 1 and 2 delivered (2026-10-18)** — every master screen now runs from the database, and the **Screen Designer** (sidebar → Screens) changes them without code. See §10 for what shipped, what was measured, and what is still open. Phase 3 (documents) is next.
 
 ---
 
@@ -319,9 +319,50 @@ Phase 3 will measure saves against a test company/transaction set up for that.
 - Then the remaining legacy master menus are generated from their tables.
 - **Exit:** every master runs on metadata with identical behaviour and speed at or above baseline. `registry.ts` / `MasterRegistry.cs` are retired after parity.
 
+**✅ Delivered 2026-10-18**
+
+| Piece | Where |
+|---|---|
+| Generic data engine: page (with exact total in the same query), get, create, update, delete, lookups; Y/N ↔ bool, dates, defaults, mirrors, required/max-length/pattern/min/max, JSON-Logic rules, key generation (`MAX+1`, `SEQ:`), duplicate check, Oracle errors → the right field | `src/ERP.API/Metadata/UiDataEngine.cs`, `Controllers/UiDataController.cs` (`/api/ui/data/*`, `/api/ui/lookup/*`) |
+| JSON-Logic evaluator, identical on both sides | `Metadata/UiLogic.cs`, `frontend/src/lib/ui/logic.ts` |
+| Server hooks (`IScreenHook`); first one: item code may not contain spaces | `Metadata/UiHooks.cs` |
+| Importer: `registry.ts` + `MasterRegistry` → `UI_*` rows (19 screens, 16 lookups, 19 menu links) | `tools/ui-import/extract-registry.mjs`, `generate.mjs` → `db/ui/seed/masters.sql` |
+| Frontend: metadata screens render through the existing `MasterPage` / `MasterForm` (same look, same custom panels) via an adapter; definitions cached per version (no request when the menu says it's current) | `frontend/src/lib/ui/*`, `components/MetaScreen.tsx`, routes `/ui/:scr` |
+| Menus open metadata screens: `my-menus` carries `scrId` / `scrVersion`; `routeForMenu` checks it first | `MenuController.cs`, `lib/ui/menuLinks.ts`, `lib/menuRoutes.ts` |
+| List-column headers that differ from form labels | `db/ui/13_UI_FIELD_LIST_LABEL.sql` |
+
+Verified: 13/13 write-path checks against `OM_REASON` (create, duplicate → 409, missing/too-long → field errors in 2–5 ms, update, freeze, search, delete → 404, static and parameterised lookups); list pages at **~87–95 ms** (one round trip, = today's ~85 ms baseline) **with exact totals** even for Item (6,518 rows, where `/api/master` returns none); Company, Supplier (3 tabs, dependent Country → City lookups, its custom panel) render in the real app. The compiler found a real bug while importing: `registry.ts` let Currency Name take 25 characters, but `FM_CURRENCY.CURR_NAME` holds 15 — fixed.
+
+Still open from this phase:
+- **Child grids as data** — the hand-written child panels still render (via `SEC_COMPONENT`); turning them into `CHILD` sources is next.
+- **Per-operation permissions** from `ADM_GROUP_MENU` are not enforced by the engine yet (same as `/api/master` today).
+- **Arabic / RTL rendering** — Arabic labels are stored, published and edited; the UI still renders English.
+- The old `/m/:key` screens and `registry.ts` stay until each screen is signed off; set `UI_MENU_SCREEN.MS_ACTIVE = 'N'` to send a menu back to its old screen.
+
 ### Phase 2 — Screen Designer (M)
 - §7 in full: editor, preview, publish, history, rollback, generate-from-table, overrides.
 - **Exit:** a non-developer can add a field or build a new master screen from a table and publish it, with no deploy.
+
+**✅ Delivered 2026-10-18** — sidebar → **Screens** (SuperAdmin), `/admin/screens`.
+
+| Tab | What you change |
+|---|---|
+| **Fields** | order (↑ ↓), label EN / AR, widget, section, required, editable (always / on create / never), hidden, list column + header, searchable; ▸ for placeholder, help, max length, lookup, defaults, options, and show-when / read-only-when / required-when rules; add any column of the table; remove a field |
+| **Layout** | sections and tabs: title EN / AR, order, which tab, custom panel, shown on create, switched off |
+| **Variants** | per company / user group / menu / txn code: hide, relabel, make required … (`{"hidden":true}`, `{"label":{"en":"Client"}}`) |
+| **Menus** | which ADM_MENU entries open the screen; switch a link off to fall back to the old screen |
+| **Settings** | title, subtitle, icon, row headline field, page size, freeze; **Delete screen** (unpublishes it at once) |
+| **History** | every published version, by whom, with its note; **Make live** rolls back |
+
+**Validate** compiles the draft and lists errors (block publishing) and warnings; **Publish** saves and goes live
+(~15 s on every server). **New** generates a working screen from any table or view: keys, NOT NULL → required,
+`Y/N` checks and one-character `…_FLAG` / `…_YN` columns → toggles, DATE → date, long text → textarea, foreign keys →
+lookups, audit columns stamped automatically.
+
+Verified in the browser: changed Customer's Name label (EN + Arabic) in the designer → Save & publish → v2 live →
+the live Customer form showed "Customer Name"; then reverted (v1 live again). Generated a screen from `ERP_FM_BANK`
+→ 0 errors / 0 warnings → published → served the 5 real banks → deleted (unpublished at once). Backend:
+`Controllers/UiDesignerController.cs` (`/api/ui/designer/*`); frontend: `components/ScreenDesigner.tsx`, `lib/ui/designer.ts`.
 
 ### Phase 3 — Documents: header + lines (L)
 - `LINE`/`CHILD` sources, `MetaGrid`, client-side calc formulas, hooks for tax/price/stock, `DOCNO` numbering via `O_GEN_DOC_NO`, and "pull from" (SO → Invoice) as an action.

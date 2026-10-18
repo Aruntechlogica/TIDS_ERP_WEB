@@ -1,5 +1,5 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { Home, Settings, Users, LogOut, Menu, ChevronDown, ChevronRight, Star, X } from 'lucide-react';
+import { Home, Settings, Users, LogOut, Menu, ChevronDown, ChevronRight, Star, X, LayoutTemplate } from 'lucide-react';
 import { iconForMenu } from '../lib/menuIcons';
 import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from '../lib/auth';
@@ -196,6 +196,7 @@ export default function MainLayout() {
     if (path === '/') return undefined;
     if (path === '/users') return 'User Management';
     if (path === '/menus') return 'Menu Permissions';
+    if (path.startsWith('/admin/screens')) return 'Screen Designer';
     const hit = menus.find(m => hrefFor(m) === path);
     return hit?.menuScrName;
   }, [menus]);
@@ -395,6 +396,7 @@ export default function MainLayout() {
           {superAdmin && [
             { to: '/users', label: 'Users', Icon: Users },
             { to: '/menus', label: 'Menus', Icon: Settings },
+            { to: '/admin/screens', label: 'Screens', Icon: LayoutTemplate },
           ].map(({ to, label, Icon }) => {
             const isActive = activeKey === to;
             return (
