@@ -164,7 +164,7 @@ public sealed class UiResolver
                 s.OnCreate, s.Collapsed, s.VisibleRule, s.Hidden)).ToList(),
             def.Fields.Select(f => ToClient(def, f)).ToList(),
             def.Actions.Select(a => new ClientAction(a.Id, a.Label, a.Icon, a.Place, a.Type,
-                a.Type is "BUILTIN" or "NAVIGATE" ? a.Target : null,   // PROC / HOOK targets stay on the server
+                a.Type is "BUILTIN" or "NAVIGATE" or "REPORT" ? a.Target : null,   // PROC / HOOK targets stay on the server
                 a.Confirm, a.EnableRule, a.Perm, a.Seq, a.Hidden)).ToList(),
             menu is null ? null : new ClientMenu(menu.MenuId, menu.Params));
     }

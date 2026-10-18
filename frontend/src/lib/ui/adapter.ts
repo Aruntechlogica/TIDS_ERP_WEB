@@ -3,11 +3,11 @@
 // master — same list, same form, same custom panels — while every label, field, section,
 // rule and lookup comes from the database.
 import { Database } from 'lucide-react';
-import type { GridConfig, MasterColumnConfig, MasterConfig, MasterFieldConfig, FieldType } from '../masters/registry';
+import type { FormAction, GridConfig, MasterColumnConfig, MasterConfig, MasterFieldConfig, FieldType } from '../masters/registry';
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
-import { lookup, screenApi } from './api';
+import { lookup, openReport, screenApi } from './api';
 import { PANELS } from './panels';
 import { t, type UiField, type UiScreen } from './types';
 
@@ -45,7 +45,8 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
   const isDocNo = (f: UiField) => f.default?.docNo !== undefined || f.default?.docNoOrMax !== undefined;
   const byId = new Map(main.map(f => [f.id, f]));
   const typed = (f: UiField | undefined, raw: string | undefined) =>
-    f?.dataType === 'number' ? (raw ? Number(raw) : null) : (raw ?? '');
+    f?.widget === 'toggle' ? raw === (f.flag?.on ?? 'Y')
+      : f?.dataType === 'number' ? (raw ? Number(raw) : null) : (raw ?? '');
   const optionLabel = (r: { value: string; label: string }) => (r.label && r.label !== r.value ? `${r.value} - ${r.label}` : r.value);
 
   const fields: MasterFieldConfig[] = ordered.map(f => {
@@ -153,6 +154,24 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
     }];
   });
   const mainSrc = screen.sources.find(x => x.role === 'MAIN');
+  const dataApi = screenApi(menu);
+  const rowKey = (row: Record<string, unknown>) => screen.keys.map(k => String(row[k] ?? '')).join('~');
+
+  // Buttons on a saved record: PROC actions run on the server, REPORT actions open what their
+  // API path returns ({field} placeholders take the record's values).
+  const formActions: FormAction[] = screen.actions
+    .filter(a => a.place === 'FORM' && !a.hidden && (a.type === 'PROC' || (a.type === 'REPORT' && a.target)))
+    .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    .map(a => ({
+      id: a.id,
+      label: t(a.label) || a.id,
+      icon: a.icon ? ICON_LIBRARY[a.icon] : undefined,
+      confirm: t(a.confirm) || undefined,
+      enable: a.enableRule,
+      run: a.type === 'PROC'
+        ? row => dataApi.runAction!(screen.id, rowKey(row), a.id)
+        : row => openReport(a.target!.replace(/\{(\w+)\}/g, (_, fld: string) => encodeURIComponent(String(row[fld] ?? '')))),
+    }));
 
   return {
     key: screen.id,
@@ -166,7 +185,8 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
     searchKeys: main.filter(f => f.searchable).map(f => f.id),
     renderExtra: panel?.component ? PANELS[panel.component] : undefined,
     extraOnCreate: panel?.onCreate,
-    api: screenApi(menu),
+    api: dataApi,
+    formActions: formActions.length ? formActions : undefined,
     routes: {
       list: `${base}${q}`,
       create: `${base}/new${q}`,

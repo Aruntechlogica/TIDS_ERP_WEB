@@ -43,6 +43,14 @@ public sealed partial class UiCompiler
     [GeneratedRegex("^[a-z][A-Za-z0-9]*$")]
     private static partial Regex CamelRx();
 
+    // A procedure argument name, bound as ARG => :value.
+    [GeneratedRegex("^[A-Z][A-Z0-9_]{0,29}$")]
+    private static partial Regex ArgRx();
+
+    // A REPORT target: an API path with {field} placeholders and nothing else.
+    [GeneratedRegex(@"^/api/[A-Za-z0-9_\-/{}]+$")]
+    private static partial Regex ReportRx();
+
     // A field above this many rows is "big": its searchable columns should be indexed.
     private const long BigTableRows = 10_000;
 
@@ -499,11 +507,20 @@ public sealed partial class UiCompiler
                     issues.Error(where, $"hook '{target}' is not registered"); break;
                 case "NAVIGATE" when !screens.Contains(target):
                     issues.Error(where, $"screen '{target}' does not exist"); break;
+                // An API path that returns the document (e.g. a PDF); {field} placeholders take the row's values.
                 case "REPORT":
-                    issues.Warn(where, "REPORT targets are not validated yet"); break;
+                    if (!ReportRx().IsMatch(target)) issues.Error(where, "a REPORT target is an API path like /api/invoices/{invhSysId}/print");
+                    else foreach (var ph in Regex.Matches(target, @"\{([A-Za-z0-9]+)\}").Select(m => m.Groups[1].Value)
+                                     .Where(ph => !(fieldIds.GetValueOrDefault("main") ?? []).Contains(ph)))
+                        issues.Error(where, $"REPORT target names '{ph}', which is not a field of main");
+                    break;
             }
             var prm = Json(issues, $"{where} params", a.ParamsJson);
             if (prm is { } pj) CheckActionParams(issues, where, pj, fieldIds.GetValueOrDefault("main") ?? []);
+            // PROC params are bound by name (ARG => :value), so each key must be a plain argument name.
+            if (a.ActType == "PROC" && prm is { ValueKind: JsonValueKind.Object } pn)
+                foreach (var p in pn.EnumerateObject().Where(p => !ArgRx().IsMatch(p.Name)))
+                    issues.Error(where, $"'{p.Name}' is not a procedure argument name");
             var enable = Json(issues, $"{where} enable rule", a.EnableRule);
             CheckLogic(issues, $"{where} enable rule", enable, "main", srcs, fieldIds);
             actions.Add(new UiActionDef

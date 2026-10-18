@@ -43,6 +43,8 @@ public sealed class UiDocument
 {
     public required Dictionary<string, object?> Header { get; init; }
     public required Dictionary<string, List<Dictionary<string, object?>>> Lines { get; init; }
+    /// <summary>The whole header as it stands in this save: stored values overlaid with what was sent and computed.</summary>
+    public IReadOnlyDictionary<string, object?>? Current { get; init; }
 }
 
 /// <summary>
@@ -295,6 +297,14 @@ public sealed partial class UiDataEngine
                 }
             }
 
+            if (hook is not null && lines.Count > 0)
+            {
+                var current = new Dictionary<string, object?>(full, StringComparer.Ordinal);
+                foreach (var (k, v) in header) current[k] = v;
+                if (await hook.BeforeLinesAsync(hctx, new UiDocument { Header = header, Lines = lines, Current = current }) is { } linesErr)
+                    return UiDataResult.Bad(linesErr);
+            }
+
             // Lines: drop the old set, insert the new one (as the hand-built document screens do).
             var parentRaw = main.Fields.ToDictionary(f => f.Column!, f => (stored ?? new()).GetValueOrDefault(f.Id), StringComparer.Ordinal);
             foreach (var (fid, v) in header) if (main.ById.TryGetValue(fid, out var hf)) parentRaw[hf.Column!] = v;
@@ -327,6 +337,59 @@ public sealed partial class UiDataEngine
             return UiDataResult.Ok(saved);
         }
         catch (Exception ex) when (OracleError(screen, ex) is { } oraErr) { return UiDataResult.Bad(oraErr); }
+    }
+
+    /// <summary>
+    /// Runs a FORM / ROW action of type PROC on one stored row: the procedure the definition names
+    /// (checked against USER_PROCEDURES at publish), with its ACT_PARAMS bound by name from the row's
+    /// fields, the context or constants — e.g. Confirm → PROC_TIDS_OPR_CONFIRM(TRAN_CODE, SYS_ID). The
+    /// action's enable rule is checked again here against the stored row. Procedures like the confirm
+    /// routines manage their own commit, so no transaction is opened around them.
+    /// </summary>
+    public async Task<UiDataResult> RunActionAsync(UiScreenDef def, UiRequestCtx ctx, string id, string actionId, CancellationToken ct)
+    {
+        var action = def.Actions.FirstOrDefault(a => a.Id == actionId && !a.Hidden && a.Place is "FORM" or "ROW");
+        if (action is null || action.Type != "PROC") return UiDataResult.NotFound($"'{actionId}' is not an action of {def.Title.En} that runs on the server.");
+        var screen = Plan(def);
+        var main = screen.Main;
+        if (!TryKeys(main, id, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var raw = await LoadRawAsync(main, ctx, keys, ct);
+        if (raw is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var stored = main.Fields.ToDictionary(f => f.Id, f => raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, StringComparer.Ordinal);
+        if (action.EnableRule is { } rule && !UiLogic.Truthy(UiLogic.Eval(rule, Vars(main, stored, ctx))))
+            return UiDataResult.Bad(new UiFieldError(null, $"{action.Label?.En ?? action.Id} is not available for this record."));
+
+        var args = new List<string>();
+        var p = new DynamicParameters();
+        var i = 0;
+        foreach (var prm in action.Params is { ValueKind: JsonValueKind.Object } ap ? ap.EnumerateObject() : default)
+        {
+            var spec = prm.Value.EnumerateObject().First();
+            object? value = spec.Name switch
+            {
+                "field" => stored.GetValueOrDefault(spec.Value.GetString()!),
+                "ctx" => ctx.Get(spec.Value.GetString()!),
+                "menu" => ctx.Menu(spec.Value.GetString()!),
+                "today" => DateTime.Today,
+                "now" => DateTime.Now,
+                _ => spec.Value.ValueKind switch
+                {
+                    JsonValueKind.Number => spec.Value.GetDecimal(),
+                    JsonValueKind.String => spec.Value.GetString(),
+                    JsonValueKind.True => "Y",
+                    JsonValueKind.False => "N",
+                    _ => null,
+                },
+            };
+            args.Add($"{Ident(prm.Name)} => :a{i}");
+            p.Add($"a{i++}", value);
+        }
+        try
+        {
+            await _sql.ExecuteAsync($"BEGIN {action.Target}({string.Join(", ", args)}); END;", p, ct);
+        }
+        catch (Exception ex) when (OracleError(screen, ex) is { } err) { return UiDataResult.Bad(err); }
+        return await GetAsync(def, ctx, id, ct);
     }
 
     /// <summary>Physical delete, like MasterController; a document's lines go first. Locked rows and referenced rows are refused.</summary>
@@ -885,6 +948,9 @@ public sealed partial class UiDataEngine
         if (msg.Contains("ORA-00001")) return new UiFieldError(null, $"That record already exists{name}.");
         if (msg.Contains("ORA-02291")) return new UiFieldError(null, $"A referenced record does not exist{name}.");
         if (msg.Contains("ORA-02292")) return new UiFieldError(null, $"This record is still referenced elsewhere{name}.");
+        // A CHECK constraint — possibly on another table a trigger updated (e.g. invoicing more than a sales order line has left).
+        var check = Regex.Match(msg, @"ORA-02290:[^(]*\(([^)]*)\)");
+        if (check.Success) return new UiFieldError(null, $"The database refused a value (check constraint {check.Groups[1].Value}).");
         // Anything a legacy trigger raised (RAISE_APPLICATION_ERROR) is meant for the user.
         var app = Regex.Match(msg, @"ORA-20\d{3}: (.+?)(?:\r?\nORA-|$)", RegexOptions.Singleline);
         return app.Success ? new UiFieldError(null, app.Groups[1].Value.Trim()) : null;

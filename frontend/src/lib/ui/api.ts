@@ -71,10 +71,21 @@ export function screenApi(menu?: string | null): MasterApi {
     create: (id, body) => api<MasterRow>(`/api/ui/data/${enc(id)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(body) }),
     update: (id, rowId, body) => api<MasterRow>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`, { method: 'PUT', body: JSON.stringify(body) }),
     remove: (id, rowId) => api<void>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`, { method: 'DELETE' }),
+    runAction: (id, rowId, actionId) => api<MasterRow>(
+      `/api/ui/data/${enc(id)}/${enc(rowId)}/actions/${enc(actionId)}${menuQuery(menu)}`, { method: 'POST' }),
     dryRun: (id, rowId, body) => api<MasterRow>(
       `/api/ui/data/${enc(id)}${rowId ? `/${enc(rowId)}` : ''}?dryRun=true${menuQuery(menu, '&')}`,
       { method: rowId ? 'PUT' : 'POST', body: JSON.stringify(body) }),
   };
+}
+
+/** Opens what an API path returns (e.g. a PDF) in a new tab — fetched with the user's token. */
+export async function openReport(path: string) {
+  const res = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error((await res.text()) || `Report failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export interface UiOption { value: string; label: string; extras?: string[] | null }

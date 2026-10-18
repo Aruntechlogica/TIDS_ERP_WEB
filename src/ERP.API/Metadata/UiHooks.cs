@@ -30,6 +30,13 @@ public interface IScreenHook
     /// </summary>
     Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc) => Task.FromResult<UiFieldError?>(null);
 
+    /// <summary>
+    /// Called once the header row is written (its key known) and before the lines are, when lines
+    /// were sent: for line values the database derives from the stored header (an invoice's tax).
+    /// <see cref="UiDocument.Current"/> holds the whole header as it now stands.
+    /// </summary>
+    Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc) => Task.FromResult<UiFieldError?>(null);
+
     /// <summary>Add values the form shows that don't live in the screen's table.</summary>
     Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row) => Task.CompletedTask;
 
@@ -54,12 +61,26 @@ public static class LineValues
     public sealed record Fields(string Item, string Uom, string Qty, string QtyLs, string Rate, string DiscPerc, string DiscVal,
         string Value, string? QtyBu);
 
-    public static async Task ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f)
+    /// <summary>
+    /// A line's tax from TIDS_TAX_CALCULATE, with the header context InvoiceController.CalcLineTaxAsync
+    /// passed; stored in line field <see cref="Field"/>. The header row must already be written — the
+    /// tax engine reads it by <see cref="DocSysId"/> (e.g. the delivery country, FUNC_WP_GINVCOU).
+    /// </summary>
+    public sealed record Tax(string Field, string CustCode, decimal DocSysId, string TxnType, string TxnCode, string RefFrom,
+        string CompCode, DateTime Dt, string CurrCode, decimal ExgeRate, string UserId);
+
+    public static async Task ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f, Tax? tax = null)
     {
         if (lines.Count == 0) return;
         static decimal D(object? v) => v is decimal d ? d : 0m;
         var block = new System.Text.StringBuilder("BEGIN\n");
         var p = new Dapper.DynamicParameters();
+        if (tax is not null)
+            p.AddDynamicParams(new
+            {
+                tc_cust = tax.CustCode, tc_doc = tax.DocSysId, tc_type = tax.TxnType, tc_txn = tax.TxnCode, tc_ref = tax.RefFrom,
+                tc_comp = tax.CompCode, tc_dt = tax.Dt, tc_curr = tax.CurrCode, tc_rate = tax.ExgeRate, tc_uid = tax.UserId,
+            });
         for (var i = 0; i < lines.Count; i++)
         {
             var l = lines[i];
@@ -70,8 +91,23 @@ public static class LineValues
             p.Add($"r{i}", D(l.GetValueOrDefault(f.Rate)));
             p.Add($"bu{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
             p.Add($"g{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
-            block.Append($"  BEGIN :bu{i} := FN_GET_QTY_BU(:i{i}, :u{i}, :q{i}, :l{i}); EXCEPTION WHEN OTHERS THEN :bu{i} := NULL; END;\n");
-            block.Append($"  BEGIN PROC_CALC_VALUE(:i{i}, :u{i}, :q{i}, :l{i}, :r{i}, :g{i}); EXCEPTION WHEN OTHERS THEN :g{i} := NULL; END;\n");
+            block.Append("  DECLARE bu NUMBER; g NUMBER; d NUMBER; BEGIN\n");
+            block.Append($"    BEGIN bu := FN_GET_QTY_BU(:i{i}, :u{i}, :q{i}, :l{i}); EXCEPTION WHEN OTHERS THEN bu := NULL; END;\n");
+            block.Append($"    BEGIN PROC_CALC_VALUE(:i{i}, :u{i}, :q{i}, :l{i}, :r{i}, g); EXCEPTION WHEN OTHERS THEN g := NULL; END;\n");
+            block.Append($"    :bu{i} := bu; :g{i} := g;\n");
+            if (tax is not null)
+            {
+                // Taxed on exactly the gross / discount / value settled below (Oracle ROUND is half away from zero too).
+                p.Add($"dv{i}", l.GetValueOrDefault(f.DiscVal) as decimal?, System.Data.DbType.Decimal);
+                p.Add($"dp{i}", D(l.GetValueOrDefault(f.DiscPerc)));
+                p.Add($"t{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
+                block.Append($"    g := ROUND(NVL(g, :q{i} * :r{i}), 3);\n");
+                block.Append($"    d := CASE WHEN :dv{i} > 0 THEN ROUND(:dv{i}, 3) ELSE ROUND(g * :dp{i} / 100, 3) END;\n");
+                block.Append($"    BEGIN :t{i} := NVL(TIDS_TAX_CALCULATE(:tc_cust, NULL, :tc_doc, 'I', 'INSERT', :tc_type, :tc_txn, :i{i},\n");
+                block.Append($"        NVL(bu, :q{i}), g, d, g - d, 0, 0, :tc_uid, :tc_ref, 0, 0, :tc_comp, :tc_dt, :tc_curr, :tc_rate), 0);\n");
+                block.Append($"    EXCEPTION WHEN OTHERS THEN :t{i} := 0; END;\n");
+            }
+            block.Append("  END;\n");
         }
         block.Append("END;");
         await ctx.Sql.ExecuteAsync(block.ToString(), p);
@@ -88,6 +124,7 @@ public static class LineValues
             if (f.QtyBu is not null) l[f.QtyBu] = p.Get<decimal?>($"bu{i}") ?? qty;
             l[f.DiscVal] = discVal;
             l[f.Value] = gross - discVal;
+            if (tax is not null) l[tax.Field] = Math.Round(p.Get<decimal?>($"t{i}") ?? 0m, 3, MidpointRounding.AwayFromZero);
         }
     }
 }
@@ -177,6 +214,56 @@ public sealed class SalesReturnHook : IScreenHook
         await LineValues.ApplyAsync(ctx, lines, Cols);
         foreach (var l in lines)
             if (l.GetValueOrDefault("csriItemDesc1") is null or "") l["csriItemDesc1"] = l.GetValueOrDefault("csriItemCode");
+        return null;
+    }
+}
+
+/// <summary>
+/// Sales Invoice (OT_INVOICE_HEAD / OT_INVOICE_ITEM) — InvoiceController.BuildLinesAsync behind the
+/// metadata screen. Lines are priced once the header row exists, because the tax engine reads it:
+/// value through the shared <see cref="LineValues"/> and tax through TIDS_TAX_CALCULATE, all lines in
+/// one PL/SQL round trip; then the header's net / tax / inclusive totals, which no trigger keeps.
+/// The tax rows themselves are written by OT_WP_TAX_INV, and a line pulled from a sales order moves
+/// that order's invoiced quantity through OT_INVOICE_ITEM_TRG01 — both the database's.
+/// </summary>
+public sealed class InvoiceHook : IScreenHook
+{
+    public string Name => "inv";
+    public IReadOnlySet<string> Fills { get; } = new HashSet<string>(StringComparer.Ordinal) { "inviItemDesc1" };
+
+    private static readonly LineValues.Fields Cols = new("inviItemCode", "inviUomCode", "inviQty", "inviQtyLs", "inviRate", "inviDiscPerc",
+        "inviFcDiscVal", "inviFcVal", "inviQtyBu");
+
+    public async Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines)) return null;
+        var h = doc.Current ?? doc.Header;
+        string S(string id) => h.GetValueOrDefault(id) as string ?? "";
+        var id = h.GetValueOrDefault("invhSysId") as decimal? ?? 0m;
+        var tax = new LineValues.Tax("inviFcTaxVal", S("invhCustCode"), id, "INV", S("invhTxnCode"),
+            S("invhRefFrom") is { Length: > 0 } rf ? rf : "D", S("invhCompCode"), h.GetValueOrDefault("invhDt") as DateTime? ?? DateTime.Today,
+            S("invhCurrCode"), h.GetValueOrDefault("invhExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
+        await LineValues.ApplyAsync(ctx, lines, Cols, tax);
+
+        decimal net = 0, taxTotal = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            var (value, lineTax) = ((decimal)l["inviFcVal"]!, (decimal)l["inviFcTaxVal"]!);
+            l["inviLcTaxVal"] = lineTax;
+            l["inviFcValIncTax"] = value + lineTax;
+            l["inviSlNo"] = (decimal)(i + 1);
+            // INVI_ITEM_DESC_1 is NOT NULL; InvoiceController saved '0' for a blank description.
+            if (l.GetValueOrDefault("inviItemDesc1") is null or "") l["inviItemDesc1"] = "0";
+            net += value;
+            taxTotal += lineTax;
+        }
+        doc.Header["invhDocTotal"] = net;
+        doc.Header["invhTotTax"] = taxTotal;
+        doc.Header["invhTotIncTax"] = net + taxTotal;
+        await ctx.Sql.ExecuteAsync(
+            "UPDATE OT_INVOICE_HEAD SET INVH_DOC_TOTAL = :net, INVH_TOT_TAX = :tax, INVH_TOT_INC_TAX = :inc WHERE INVH_SYS_ID = :id",
+            new { net, tax = taxTotal, inc = net + taxTotal, id });
         return null;
     }
 }

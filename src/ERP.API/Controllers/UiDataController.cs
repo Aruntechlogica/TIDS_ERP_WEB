@@ -48,6 +48,11 @@ public class UiDataController : ControllerBase
 
     private bool DryRun(bool asked) => asked && User.FindFirstValue("IsSuperAdmin") == "true";
 
+    /// <summary>Runs a server action (UI_ACTION type PROC) on one stored row; returns the row as it now is.</summary>
+    [HttpPost("data/{scrId}/{id}/actions/{actionId}")]
+    public Task<IActionResult> RunAction(string scrId, string id, string actionId, [FromQuery] string? menu, CancellationToken ct) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.RunActionAsync(def, ctx, id, actionId, ct), ct);
+
     [HttpDelete("data/{scrId}/{id}")]
     public Task<IActionResult> Delete(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.DeleteAsync(def, ctx, id, ct), ct);

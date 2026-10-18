@@ -138,6 +138,19 @@ export interface MasterExtraProps {
   isNew: boolean;
 }
 
+/** A button on a saved record (UI_ACTION, place FORM): e.g. Confirm (a server procedure) or Print (a PDF). */
+export interface FormAction {
+  id: string;
+  label: string;
+  icon?: LucideIcon;
+  /** Asked before running. */
+  confirm?: string;
+  /** JSON-Logic on the form: the button is enabled while it holds. */
+  enable?: unknown;
+  /** Runs the action; a returned row is the record as it now is (the form reloads with it). */
+  run: (row: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
+}
+
 export interface MasterConfig {
   key: string;
   title: string;
@@ -179,6 +192,8 @@ export interface MasterConfig {
   grids?: GridConfig[];
   /** A stored record matching this rule is read-only (e.g. a confirmed document). */
   lock?: { rule: unknown; message: string };
+  /** Buttons on a saved record (Confirm, Print …). */
+  formActions?: FormAction[];
 }
 
 export const MASTERS: Record<string, MasterConfig> = {

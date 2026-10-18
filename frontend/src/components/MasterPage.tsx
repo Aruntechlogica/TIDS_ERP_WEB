@@ -4,7 +4,7 @@ import {
   Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
-import type { LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
+import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
 import { getActiveCompCode } from '../lib/companies';
 import SearchableSelect from './SearchableSelect';
 import { evaluate, truthy } from '../lib/ui/logic';
@@ -482,6 +482,22 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     finally { setTrying(false); }
   };
 
+  /** A record action (Confirm, Print …): asks first when it should, then reloads with what the server returns. */
+  const [acting, setActing] = useState('');
+  const runAction = async (a: FormAction) => {
+    if (a.confirm && !window.confirm(a.confirm)) return;
+    setActing(a.id); setErr('');
+    try {
+      const row = await a.run(form);
+      if (row) {
+        setForm({ ...emptyForm(config), ...row });
+        setOk(`${a.label} done.`);
+        setTimeout(() => setOk(''), 4000);
+      }
+    } catch (e) { showSaveError(e); }
+    finally { setActing(''); }
+  };
+
   const submit = async () => {
     if (!validate()) return;
     setSaving(true); setErr('');
@@ -754,6 +770,20 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         )}
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
+          {/* Record actions sit on the left; they act on the saved record, so only once it exists. */}
+          {isEdit && !loading && config.formActions && (
+            <div className="mr-auto flex flex-wrap gap-2">
+              {config.formActions.map(a => {
+                const Icon = a.icon;
+                return (
+                  <button key={a.id} onClick={() => runAction(a)} disabled={!!acting || saving || (a.enable !== undefined && !rule(a.enable))}
+                    className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50">
+                    {acting === a.id ? <Loader2 size={15} className="animate-spin" /> : Icon && <Icon size={15} />} {a.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">{locked ? 'Close' : 'Cancel'}</button>
           {!locked && api.dryRun && isSuperAdmin() && (
             <button onClick={dryRun} disabled={trying || saving || loading} title="Run the whole save on the server — triggers included — then roll it back"

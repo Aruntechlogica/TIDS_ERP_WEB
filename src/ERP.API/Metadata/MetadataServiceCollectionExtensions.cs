@@ -20,6 +20,7 @@ public static class MetadataServiceCollectionExtensions
         services.AddSingleton<IScreenHook, MrvHook>();
         services.AddSingleton<IScreenHook, SalesOrderHook>();
         services.AddSingleton<IScreenHook, SalesReturnHook>();
+        services.AddSingleton<IScreenHook, InvoiceHook>();
         if (config.GetValue("Metadata:Enabled", true))
             services.AddHostedService<MetadataPoller>();
         return services;

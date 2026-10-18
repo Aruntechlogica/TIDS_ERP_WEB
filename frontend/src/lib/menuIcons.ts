@@ -9,6 +9,7 @@
 //   3. ICON_RULES — the first matching name pattern wins, so ORDER MATTERS:
 //      "Internal Stock Transfer" must hit the transfer rule before the stock one.
 import {
+  CheckCircle2,
   Home, Settings, Users, LayoutGrid, FileText, ShoppingCart, Boxes, ShieldCheck,
   Landmark, HandCoins, Banknote, ShoppingBag, Cog, ArrowLeftRight, Database,
   BarChart3, Truck, Wrench, Receipt, Percent, Building2, Wallet, ClipboardList,
@@ -31,6 +32,7 @@ import {
  * erroring, which keeps a typo in the data harmless.
  */
 export const ICON_LIBRARY: Record<string, LucideIcon> = {
+  CheckCircle2,
   Home, Settings, Users, LayoutGrid, FileText, ShoppingCart, Boxes, ShieldCheck,
   Landmark, HandCoins, Banknote, ShoppingBag, Cog, ArrowLeftRight, Database,
   BarChart3, Truck, Wrench, Receipt, Percent, Building2, Wallet, ClipboardList,

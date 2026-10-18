@@ -21,7 +21,8 @@ SELECT x.TXN_CODE, d.DIVN_COMP_CODE, d.DIVN_CODE, d.DIVN_NAME
                       AND md.DIVN_FRZ_FLAG = 'N' AND md.DIVN_COMP_CODE = d.DIVN_COMP_CODE);
 
 -- Customers attached to a company division (OM_CUST_COMP_DIVN), with the snapshot a sales document
--- copies onto its header when one is picked (SalesOrder.tsx onCustomer). The phone also comes as a
+-- copies onto its header when one is picked (SalesOrder.tsx onCustomer) — the delivery country too,
+-- which the tax engine reads for VAT (FUNC_WP_GINVCOU). The phone also comes as a
 -- number for headers that store it in a NUMBER column (SOH_CUST_PHON_NO).
 CREATE OR REPLACE VIEW UI_V_DIVN_CUSTOMER AS
 SELECT d.CCDO_COMP_CODE AS COMP_CODE, d.CCDO_DIVN_CODE AS DIVN_CODE, d.CCDO_PAY_TYPE AS PAY_TYPE,
@@ -29,7 +30,8 @@ SELECT d.CCDO_COMP_CODE AS COMP_CODE, d.CCDO_DIVN_CODE AS DIVN_CODE, d.CCDO_PAY_
        CASE WHEN REGEXP_LIKE(TRIM(c.CUST_PHONE), '^[0-9]{1,15}$') THEN TO_NUMBER(TRIM(c.CUST_PHONE)) END AS CUST_PHONE_NO,
        c.CUST_INV_ADD_1, c.CUST_INV_ADD_2, c.CUST_INV_ADD_3,
        c.CUST_COU_CODE, c.CUST_CIT_CODE, c.CUST_ARE_CODE,
-       c.CUST_DEL_ADD_1, c.CUST_DEL_ADD_2, c.CUST_DEL_ADD_3
+       c.CUST_DEL_ADD_1, c.CUST_DEL_ADD_2, c.CUST_DEL_ADD_3,
+       c.CUST_DEL_COU_CODE, c.CUST_DEL_CIT_CODE, c.CUST_DEL_ARE_CODE
   FROM OM_CUST_COMP_DIVN d
   JOIN OM_CUSTOMER c ON c.CUST_CODE = d.CCDO_CUST_CODE
  WHERE d.CCDO_FRZ_FLAG = 'N' AND c.CUST_FRZ_FLAG = 'N';

@@ -84,7 +84,13 @@ export interface UiScreen {
   }[];
   sections: UiSection[];
   fields: UiField[];
-  actions: { id: string; label?: LocalText; icon?: string; place: string; type: string; target?: string; perm: string; seq?: number; hidden?: boolean }[];
+  actions: {
+    id: string; label?: LocalText; icon?: string; place: string; type: string; target?: string; perm: string; seq?: number; hidden?: boolean;
+    /** Asked before the action runs. */
+    confirm?: LocalText;
+    /** JSON-Logic on the record: false = the button is disabled (the server checks it again). */
+    enableRule?: unknown;
+  }[];
   menu?: { id: string; params?: Record<string, unknown> };
 }
 
