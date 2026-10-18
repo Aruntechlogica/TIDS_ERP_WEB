@@ -58,7 +58,8 @@ public sealed record UiColumnInfo(string DataType, int? Length, int? Precision, 
     };
 }
 
-public sealed record UiFilterDef(string Column, string Op, string? Value, string? Ctx, string? Param);
+/// <summary>One condition: the value comes from a constant, the user context, a lookup param, or the menu's params ({"txnCode":…}).</summary>
+public sealed record UiFilterDef(string Column, string Op, string? Value, string? Ctx, string? Param, string? Menu = null);
 
 public sealed record UiLinkDef(string Column, string ParentColumn);
 
@@ -85,6 +86,11 @@ public sealed record UiSourceDef
     public required IReadOnlyDictionary<string, UiColumnInfo> Columns { get; init; }
     /// <summary>Approximate row count (USER_TABLES.NUM_ROWS) — picks paging/search strategy.</summary>
     public long? RowEstimate { get; init; }
+    /// <summary>JSON-Logic on the stored row: true = the row can no longer be changed or deleted.</summary>
+    public JsonElement? LockRule { get; init; }
+    public LocalText? LockMessage { get; init; }
+    /// <summary>LINE sources: how many lines a save needs.</summary>
+    public int? MinRows { get; init; }
 }
 
 public sealed record UiSectionDef

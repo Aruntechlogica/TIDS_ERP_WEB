@@ -159,7 +159,7 @@ public sealed class UiResolver
             def.Id, version, def.Kind, def.Title, def.Subtitle, def.Icon, def.Component, def.DisplayField, def.PageSize,
             main.KeyColumns.Select(k => FieldFor(main, k)!).ToList(),
             def.Sources.Select(s => new ClientSource(s.Id, s.Role, s.ParentSource,
-                s.KeyColumns.Select(k => FieldFor(s, k)!).ToList(), s.ReadOnly)).ToList(),
+                s.KeyColumns.Select(k => FieldFor(s, k)!).ToList(), s.ReadOnly, s.LockRule, s.LockMessage, s.MinRows)).ToList(),
             def.Sections.Select(s => new ClientSection(s.Id, s.Kind, s.Parent, s.Title, s.Seq, s.Cols, s.Source, s.Component,
                 s.OnCreate, s.Collapsed, s.VisibleRule, s.Hidden)).ToList(),
             def.Fields.Select(f => ToClient(def, f)).ToList(),
@@ -186,7 +186,8 @@ public sealed class UiResolver
             f.Calc,
             f.FlagValues is { Count: 2 } fv ? new ClientFlag(fv[0], fv[1]) : null,
             f.InList ? new ClientList(f.ListSeq ?? f.Seq, f.ListWidth, f.ListKind, f.Secondary, f.ListLabel) : null,
-            f.Searchable, f.Total);
+            f.Searchable, f.Total,
+            lookup is null ? f.LookupDeps : null);   // dependencies of a picker without a lookup (item / UOM / item name)
     }
 }
 
@@ -195,7 +196,8 @@ internal sealed record ClientScreen(string Id, int Version, string Kind, LocalTe
     string? Component, string DisplayField, int PageSize, IReadOnlyList<string> Keys, IReadOnlyList<ClientSource> Sources,
     IReadOnlyList<ClientSection> Sections, IReadOnlyList<ClientField> Fields, IReadOnlyList<ClientAction> Actions, ClientMenu? Menu);
 
-internal sealed record ClientSource(string Id, string Role, string? Parent, IReadOnlyList<string> Keys, bool ReadOnly);
+internal sealed record ClientSource(string Id, string Role, string? Parent, IReadOnlyList<string> Keys, bool ReadOnly,
+    JsonElement? LockRule, LocalText? LockMessage, int? MinRows);
 
 internal sealed record ClientSection(string Id, string Kind, string? Parent, LocalText? Title, int Seq, int Cols, string? Source,
     string? Component, bool OnCreate, bool Collapsed, JsonElement? VisibleRule, bool Hidden);
@@ -203,7 +205,8 @@ internal sealed record ClientSection(string Id, string Kind, string? Parent, Loc
 internal sealed record ClientField(string Id, string Source, LocalText Label, string Widget, string DataType, string? Section, int Seq,
     int Span, bool Required, object? ReadOnly, bool Hidden, bool Upper, int? MaxLength, decimal? Min, decimal? Max, string? Pattern,
     string? Format, LocalText? Placeholder, LocalText? Help, JsonElement? Default, string? MirrorFrom, ClientLookup? Lookup,
-    JsonElement? Options, ClientRules? Rules, JsonElement? Calc, ClientFlag? Flag, ClientList? List, bool Searchable, string? Total);
+    JsonElement? Options, ClientRules? Rules, JsonElement? Calc, ClientFlag? Flag, ClientList? List, bool Searchable, string? Total,
+    JsonElement? Deps);
 
 internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps);
 

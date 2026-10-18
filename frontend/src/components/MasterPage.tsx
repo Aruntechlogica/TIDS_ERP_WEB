@@ -1,13 +1,16 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
-  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
+  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
 import type { MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
 import { getActiveCompCode } from '../lib/companies';
 import SearchableSelect from './SearchableSelect';
 import { evaluate, truthy } from '../lib/ui/logic';
+import { isSuperAdmin } from '../lib/auth';
+import MetaGrid from './MetaGrid';
+import { cellValue, columnTotal } from '../lib/ui/grid';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -49,8 +52,12 @@ function emptyForm(cfg: MasterConfig): MasterRow {
       : field.type === 'select' ? (field.options?.[0]?.value ?? '')
       : '';
   }
+  // A document starts with the lines it must have (e.g. one empty item row).
+  if (cfg.grids) f._lines = Object.fromEntries(cfg.grids.map(g => [g.source, g.minRows > 0 ? [g.newRow()] : []]));
   return f;
 }
+
+type Lines = Record<string, MasterRow[]>;
 
 // ═══════════════════════ List page (/m/:key) ═══════════════════════
 export default function MasterPage({ config }: { config: MasterConfig }) {
@@ -354,6 +361,12 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const showSaveError = (e: unknown) => {
     const err = e as ApiError;
     const field = err?.field;
+    const line = field?.match(/^(\w+)\.(\d+)\.(\w+)$/);
+    if (line) {
+      setGridErr(prev => ({ ...prev, [line[1]]: { [`${line[2]}.${line[3]}`]: err.message } }));
+      setErr(err.message);
+      return;
+    }
     if (field && config.fields.some(f => f.name === field)) {
       const label = config.fields.find(f => f.name === field)!.label;
       const msg = err.message.replace(new RegExp(`^${field}\b`), label);
@@ -365,17 +378,59 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     }
   };
 
-  // Metadata rules (visible / readOnly / required), judged on the live form. "$ctx.x"
-  // reads the screen's context (active company, user). The server applies the same rules.
-  const rule = (r: unknown) => truthy(evaluate(r, n =>
-    n.startsWith('$ctx.') ? config.ruleContext?.[n.slice(5)] : form[n]));
+  // Metadata rules and formulas, judged on the live form. "$ctx.x" reads the screen's context
+  // (active company, user); "$sum:src.field" totals a line grid. The server applies the same ones.
+  const lines = (form._lines ?? {}) as Lines;
+  const vars = (n: string): unknown => {
+    if (n.startsWith('$ctx.')) return config.ruleContext?.[n.slice(5)];
+    if (n.startsWith('$sum:')) {
+      const [src, fld] = n.slice(5).split('.');
+      const g = config.grids?.find(x => x.source === src);
+      return g ? columnTotal(g, fld, lines[src] ?? [], form) : 0;
+    }
+    return form[n];
+  };
+  const rule = (r: unknown) => { try { return truthy(evaluate(r, vars)); } catch { return false; } };
+  const calcValue = (f: MasterFieldConfig) => { try { return evaluate(f.calc, vars); } catch { return null; } };
+  // A stored record its lock rule matches (e.g. a confirmed document) is read-only.
+  const locked = isEdit && !loading && !!config.lock && rule(config.lock.rule);
   const isVisible = (f: MasterFieldConfig) => !f.hidden && (f.rules?.visible === undefined || rule(f.rules.visible));
   const isRequired = (f: MasterFieldConfig) => !!f.required || (f.rules?.required !== undefined && rule(f.rules.required));
   const isDisabled = (f: MasterFieldConfig) =>
-    f.disabled === true || (isEdit && (config.keyFields.includes(f.name) || !!f.readonlyOnEdit))
+    locked || f.disabled === true || (isEdit && (config.keyFields.includes(f.name) || !!f.readonlyOnEdit))
     || (f.rules?.readOnly !== undefined && rule(f.rules.readOnly));
 
-  const submit = async () => {
+  // Line problems, per grid: "rowIndex.field" → message.
+  const [gridErr, setGridErr] = useState<Record<string, Record<string, string>>>({});
+  const setLines = (src: string, rows: MasterRow[]) => {
+    setForm(prev => ({ ...prev, _lines: { ...((prev._lines ?? {}) as Lines), [src]: rows } }));
+    setGridErr(prev => (prev[src] ? { ...prev, [src]: {} } : prev));
+  };
+
+  /** Checks lines before a save; returns the first problem (also marked on its cell). */
+  const checkLines = (): string | null => {
+    const errs: Record<string, Record<string, string>> = {};
+    let first: string | null = null;
+    for (const g of config.grids ?? []) {
+      const rows = lines[g.source] ?? [];
+      if (rows.length < g.minRows) { first ??= g.minRows === 1 ? 'At least one line is required.' : `At least ${g.minRows} lines are required.`; continue; }
+      rows.forEach((row, i) => {
+        for (const c of g.columns) {
+          const v = c.calc !== undefined ? cellValue(c, row, form) : row[c.name];
+          const msg = c.required && asStr(v).trim() === '' ? `${c.label} is required.`
+            : c.min !== undefined && v !== null && v !== '' && Number(v) < c.min ? `${c.label} must be at least ${c.min}.`
+            : c.max !== undefined && v !== null && v !== '' && Number(v) > c.max ? `${c.label} must be at most ${c.max}.`
+            : null;
+          if (msg) { (errs[g.source] ??= {})[`${i}.${c.name}`] = msg; first ??= `Line ${i + 1}: ${msg}`; }
+        }
+      });
+    }
+    setGridErr(errs);
+    return first;
+  };
+
+  /** Client-side checks before any save (or dry run). False = something is shown to fix. */
+  const validate = (): boolean => {
     const fe: Record<string, string> = {};
     for (const field of config.fields) {
       if (!isVisible(field)) continue;   // a field the user can't see is one they can't fix
@@ -391,9 +446,29 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       // The form scrolls inside a fixed-height card, so an invalid field can sit
       // off-screen. Bring the first one into view and focus it.
       revealField(bad[0]);
-      return;
+      return false;
     }
+    const lineProblem = checkLines();
+    if (lineProblem) { setErr(lineProblem); return false; }
+    return true;
+  };
 
+  /** SuperAdmin: run the whole save on the server — triggers included — and roll it back. */
+  const [trying, setTrying] = useState(false);
+  const dryRun = async () => {
+    if (!api.dryRun || !validate()) return;
+    setTrying(true); setErr('');
+    try {
+      const r = await api.dryRun(config.key, isEdit ? routeId : null, form);
+      const shown = asStr(r[config.displayField]);
+      setOk(`Dry run passed — the database accepted it${shown ? ` (${config.displayField} would be ${shown})` : ''}. Nothing was saved.`);
+      setTimeout(() => setOk(''), 6000);
+    } catch (e) { showSaveError(e); }
+    finally { setTrying(false); }
+  };
+
+  const submit = async () => {
+    if (!validate()) return;
     setSaving(true); setErr('');
     try {
       if (isEdit) {
@@ -411,7 +486,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         // A master with a child panel continues straight to its edit page — children
         // can only be added once the parent exists, so bouncing to the list would
         // force the user to find and reopen the record they just created.
-        if (config.renderExtra) {
+        if (config.renderExtra || config.grids?.length) {
           const id = rowId(saved ?? form, config.keyFields);
           navigate(routes.edit(id),
             { replace: true, state: { flash: `${config.title} created.` } });
@@ -504,7 +579,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         <div key={f.name} data-field={f.name}>
           <FieldInput
             f={isRequired(f) === !!f.required ? f : { ...f, required: isRequired(f) }}
-            value={form[f.name]}
+            value={f.calc !== undefined ? calcValue(f) : form[f.name]}
             disabled={isDisabled(f)}
             invalid={!!fieldErr[f.name]}
             onChange={v => set(f.name, v)}
@@ -522,6 +597,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   const formBody = (
     <div className="flex-1 min-h-0 overflow-auto px-6 py-6">
+      {locked && (
+        <div className="flex items-center gap-2 mb-5 px-4 py-2.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
+          <AlertTriangle size={15} className="shrink-0" /> {config.lock!.message}
+        </div>
+      )}
       {/* ONE uniform grid for every field, so each input is exactly one column wide
           regardless of which section it belongs to. Section titles are full-width
           separator rows inside the same grid rather than nested cards — nesting was
@@ -573,6 +653,19 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           </div>
         </>
       )}
+
+      {/* Document lines (metadata LINE sources), full width under the header fields. */}
+      {config.grids?.map(g => (
+        <Fragment key={g.source}>
+          <div className="flex items-center gap-3 mt-6 mb-3">
+            <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>{g.title}</span>
+            <span className="text-xs text-slate-400">{(lines[g.source] ?? []).length} line{(lines[g.source] ?? []).length === 1 ? '' : 's'}</span>
+            <span className="flex-1 h-px bg-slate-100" />
+          </div>
+          <MetaGrid grid={g} rows={lines[g.source] ?? []} parent={form} disabled={locked} errors={gridErr[g.source]}
+            onChange={rows => setLines(g.source, rows)} />
+        </Fragment>
+      ))}
     </div>
   );
 
@@ -636,11 +729,19 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         )}
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
-          <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">Cancel</button>
-          <button onClick={submit} disabled={saving || loading} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
-            {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-            {isEdit ? 'Save Changes' : `Create ${config.title}`}
-          </button>
+          <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">{locked ? 'Close' : 'Cancel'}</button>
+          {!locked && api.dryRun && isSuperAdmin() && (
+            <button onClick={dryRun} disabled={trying || saving || loading} title="Run the whole save on the server — triggers included — then roll it back"
+              className="px-4 py-2 rounded-lg text-sm font-medium text-[#2a54c0] border border-[#6a96f7]/60 bg-white hover:bg-[#6a96f7]/[0.06] flex items-center gap-2 disabled:opacity-60">
+              {trying ? <Loader2 size={15} className="animate-spin" /> : <FlaskConical size={15} />} Dry run
+            </button>
+          )}
+          {!locked && (
+            <button onClick={submit} disabled={saving || loading} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
+              {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+              {isEdit ? 'Save Changes' : `Create ${config.title}`}
+            </button>
+          )}
         </div>
       </div>
     </div>

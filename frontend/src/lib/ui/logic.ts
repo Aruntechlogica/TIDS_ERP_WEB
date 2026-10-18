@@ -66,6 +66,17 @@ export function evaluate(rule: unknown, vars: Vars): unknown {
     case '-': return args.length === 1 ? -num(a(0)) : num(a(0)) - num(a(1));
     case '/': return num(a(0)) / num(a(1));
     case '%': return num(a(0)) % num(a(1));
+    // ERP additions (same in UiLogic.cs)
+    case 'monthStart': {
+      const d = str(a(0));
+      return /^\d{4}-\d{2}/.test(d) ? `${d.slice(0, 7)}-01` : null;
+    }
+    case 'round': {
+      const p = 10 ** Math.min(15, Math.max(0, Math.trunc(num(a(1)))));
+      const x = num(a(0));
+      return (Math.sign(x) * Math.round(Math.abs(x) * p)) / p;   // half away from zero, like Oracle ROUND
+    }
+    case 'sumOf': return num(vars(`$sum:${str(a(0))}.${str(a(1))}`));
     case 'min': return args.length ? Math.min(...args.map((_, i) => num(a(i)))) : null;
     case 'max': return args.length ? Math.max(...args.map((_, i) => num(a(i)))) : null;
     default: throw new Error(`Unsupported JSON-Logic operator '${op}'`);

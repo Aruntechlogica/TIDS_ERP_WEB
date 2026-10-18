@@ -71,6 +71,39 @@ export interface MasterFieldConfig {
   lookup?: { load: (form: Record<string, unknown>) => Promise<{ value: string; label: string }[]>; deps: string[] };
   /** JSON-Logic rules evaluated against the form (lib/ui/logic.ts); the server applies the same ones. */
   rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
+  /** A formula (JSON-Logic): the field shows its result live; the server computes it again on save. */
+  calc?: unknown;
+}
+
+/** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */
+export interface GridColumn {
+  name: string;
+  label: string;
+  widget: string;
+  required?: boolean;
+  readOnly?: boolean;
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  upper?: boolean;
+  width?: number;
+  options?: { value: string; label: string }[];
+  /** item ← $parent.<location field>; uom ← itemCode; description ← itemName. */
+  deps?: { param: string; field: string }[];
+  calc?: unknown;
+  total?: string;
+  flag?: { on: string; off: string };
+  help?: string;
+}
+
+/** A document's line source, edited as a grid on the form. Rows live in form._lines[source]. */
+export interface GridConfig {
+  source: string;
+  title: string;
+  columns: GridColumn[];
+  minRows: number;
+  /** A fresh row with its defaults. */
+  newRow: () => Record<string, unknown>;
 }
 
 export interface MasterColumnConfig {
@@ -135,6 +168,10 @@ export interface MasterConfig {
   routes?: { list: string; create: string; edit: (id: string) => string };
   /** Resolves "$ctx.x" in rules (e.g. $ctx.compCode). */
   ruleContext?: Record<string, unknown>;
+  /** Document line grids (metadata LINE sources). */
+  grids?: GridConfig[];
+  /** A stored record matching this rule is read-only (e.g. a confirmed document). */
+  lock?: { rule: unknown; message: string };
 }
 
 export const MASTERS: Record<string, MasterConfig> = {

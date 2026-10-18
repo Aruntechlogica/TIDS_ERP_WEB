@@ -71,6 +71,9 @@ export function screenApi(menu?: string | null): MasterApi {
     create: (id, body) => api<MasterRow>(`/api/ui/data/${enc(id)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(body) }),
     update: (id, rowId, body) => api<MasterRow>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`, { method: 'PUT', body: JSON.stringify(body) }),
     remove: (id, rowId) => api<void>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`, { method: 'DELETE' }),
+    dryRun: (id, rowId, body) => api<MasterRow>(
+      `/api/ui/data/${enc(id)}${rowId ? `/${enc(rowId)}` : ''}?dryRun=true${menuQuery(menu, '&')}`,
+      { method: rowId ? 'PUT' : 'POST', body: JSON.stringify(body) }),
   };
 }
 

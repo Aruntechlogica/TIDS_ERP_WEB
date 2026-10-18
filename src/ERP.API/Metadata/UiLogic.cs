@@ -15,6 +15,10 @@ public static class UiLogic
     {
         "==", "===", "!=", "!==", ">", ">=", "<", "<=", "!", "!!", "and", "or", "if", "?:",
         "in", "cat", "+", "-", "*", "/", "%", "min", "max", "var", "missing",
+        // ERP additions (same in logic.ts):
+        "monthStart",   // {"monthStart":[{"var":"ghDt"}]} → first day of that month
+        "round",        // {"round":[x, 3]} → x rounded half away from zero (Oracle ROUND)
+        "sumOf",        // {"sumOf":["items","giFcVal"]} → total of a field over a line source
     };
 
     /// <param name="vars">Resolves a {"var":…} name (field id, "$ctx.x", "$parent.x") to its value.</param>
@@ -84,6 +88,19 @@ public static class UiLogic
             case "-": return args.Count == 1 ? -Num(A(0)) : Num(A(0)) - Num(A(1));
             case "/": return Num(A(0)) / Num(A(1));
             case "%": return Num(A(0)) % Num(A(1));
+            case "monthStart":
+                return A(0) switch
+                {
+                    DateTime d => new DateTime(d.Year, d.Month, 1),
+                    string s when DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) => new DateTime(d.Year, d.Month, 1),
+                    _ => null,
+                };
+            case "round":
+                var digits = args.Count > 1 ? (int)Num(A(1)) : 0;
+                return Math.Round(Num(A(0)), Math.Clamp(digits, 0, 15), MidpointRounding.AwayFromZero);
+            case "sumOf":
+                // The engine resolves "$sum:<source>.<field>" over the document's lines.
+                return Num(vars($"$sum:{A(0)}.{A(1)}"));
             case "min": return args.Count == 0 ? null : args.Select((_, i) => Num(A(i))).Min();
             case "max": return args.Count == 0 ? null : args.Select((_, i) => Num(A(i))).Max();
             default:

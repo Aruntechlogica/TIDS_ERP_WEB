@@ -138,6 +138,10 @@ public sealed partial class UiCompiler
                 if (sb.Keys.Count != 1 || sb.TableCols![sb.Keys[0]].Kind != "number")
                     issues.Error(sb.Where, "MAX+1 key generation needs a single numeric key column");
             }
+            else if (keyGen.StartsWith("SEQ:", StringComparison.Ordinal) && sb.Keys.Count != 1)
+            {
+                issues.Error(sb.Where, "sequence key generation needs a single key column");
+            }
             else if (keyGen.StartsWith("SEQ:", StringComparison.Ordinal))
             {
                 var seq = keyGen[4..];
@@ -145,9 +149,7 @@ public sealed partial class UiCompiler
                 else seqNames.Add(seq);
             }
             else if (keyGen == "DOCNO")
-            {
-                if (r.Role != "MAIN") issues.Error(sb.Where, "DOCNO numbering is only for the MAIN source");
-            }
+                issues.Error(sb.Where, "number documents with a {\"docNo\":\"<txn code field>\"} default on the number field; keys use SEQ:<name> or MAX+1");
             else if (keyGen != "NONE") issues.Error(sb.Where, $"unknown SRC_KEY_GEN '{r.KeyGen}' (NONE | MAX+1 | SEQ:<name> | DOCNO)");
 
             if (!string.IsNullOrWhiteSpace(r.CompCol))
@@ -162,6 +164,10 @@ public sealed partial class UiCompiler
 
             sb.Filter = ParseFilter(issues, $"{sb.Where} filter", Json(issues, $"{sb.Where} filter", r.FilterJson),
                 allowParams: false, col => sb.Use(col, issues, "filter column"));
+            sb.LockRule = Json(issues, $"{sb.Where} lock rule", r.LockRule);
+            if (r.MinRows is not null && r.Role == "MAIN") issues.Warn(sb.Where, "SRC_MIN_ROWS only applies to LINE / CHILD sources");
+            if (r.Role != "MAIN" && keyGen == "NONE")
+                issues.Warn(sb.Where, "lines are saved as a set — give them generated keys (SEQ:<name> or MAX+1)");
         }
 
         if (seqNames.Count > 0)
@@ -196,6 +202,8 @@ public sealed partial class UiCompiler
                 c => Col(c, "filter column"));
             if (l.CacheMode == "STATIC" && (comp is not null || filter.Any(f => f.Ctx is not null)))
                 issues.Error(where, "a company/context-filtered lookup can't be cached STATIC (every company would share one list) — use COMPANY or NONE");
+            if (l.CacheMode == "COMPANY" && filter.Any(f => f.Ctx is not null && f.Ctx != "compCode"))
+                issues.Error(where, "a lookup filtered per user can't be cached per company (one user's list would be shown to another) — use NONE");
             if (l.CacheMode == "STATIC" && filter.Any(f => f.Param is not null))
                 issues.Error(where, "a lookup with field-driven params can't be cached STATIC — use NONE");
             if (l.CacheMode == "NONE" && l.MinChars == 0 && rowEstimates.GetValueOrDefault(table) > 5_000)
@@ -315,8 +323,17 @@ public sealed partial class UiCompiler
             {
                 var own = ids.GetValueOrDefault(src) ?? [];
                 if (f.MirrorFrom is not null && !own.Contains(f.MirrorFrom)) issues.Error(where, $"mirrors unknown field '{f.MirrorFrom}'");
-                if (dflt is { } d) CheckDefault(issues, $"{where} default", d, own);
-                if (deps is { } dp) CheckDeps(issues, where, dp, own, f.Lookup is null ? null : lookupParams.GetValueOrDefault(f.Lookup));
+                var parentFields = srcs.TryGetValue(src, out var fs) && fs.Row.ParentSrc is { } ps ? ids.GetValueOrDefault(ps) : null;
+                if (dflt is { } d) CheckDefault(issues, $"{where} default", d, own, parentFields);
+                if (deps is { } dp)
+                {
+                    // The item / UOM pickers take their dependencies by fixed names (itemCode, locn); a
+                    // text field may take the picked item's name ({"param":"itemName","field":"<item field>"}).
+                    var allowed = f.Widget is "item" or "uom" ? new HashSet<string>(StringComparer.Ordinal) { "itemCode", "locn" }
+                        : f.Lookup is null && f.Widget is "text" or "textarea" ? new HashSet<string>(StringComparer.Ordinal) { "itemName" }
+                        : f.Lookup is null ? null : lookupParams.GetValueOrDefault(f.Lookup);
+                    CheckDeps(issues, where, dp, own, allowed, parentFields);
+                }
                 CheckLogic(issues, $"{where} visible rule", visible, src, srcs, ids);
                 CheckLogic(issues, $"{where} readonly rule", ro, src, srcs, ids);
                 CheckLogic(issues, $"{where} required rule", req, src, srcs, ids);
@@ -325,7 +342,8 @@ public sealed partial class UiCompiler
 
             var required = f.ReqYn == "Y";
             // A mirror copies another field's value; a toggle always saves on or off.
-            var hasValueSource = dflt is not null || f.MirrorFrom is not null || f.Widget == "toggle";
+            var hasValueSource = dflt is not null || f.MirrorFrom is not null || f.Widget == "toggle" || calc is not null
+                || (scr.Hook is not null && f.HiddenYn == "Y");   // a hidden field on a hooked screen is the hook's to fill
             if (col is { Nullable: false, HasDefault: false } && !required && column is not null && !sb.IsSystemColumn(column) && !hasValueSource)
                 issues.Warn(where, $"{column} is NOT NULL with no default — mark it required or give it a default");
             if (f.HiddenYn == "Y" && required && !hasValueSource)
@@ -353,6 +371,10 @@ public sealed partial class UiCompiler
         // ── Sources (pass 2: what needs the fields) ────────────────────────────
         foreach (var sb in srcs.Values.Where(s => s.TableCols is not null))
         {
+            CheckLogic(issues, $"{sb.Where} lock rule", sb.LockRule, sb.Row.Id, srcs, fieldIds);
+            if (sb.Row.ParentSrc is { } parentId)
+                foreach (var link in sb.Links.Where(l => !fields.Any(f => f.Source == parentId && f.Column == l.ParentColumn)))
+                    issues.Error(sb.Where, $"link column {link.ParentColumn} must be a field of '{parentId}' so its value is known when lines are saved");
             var own = fields.Where(f => f.Source == sb.Row.Id).ToList();
             var byColumn = own.Where(f => f.Column is not null).GroupBy(f => f.Column!).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
             foreach (var k in sb.Keys.Where(k => !byColumn.ContainsKey(k)))
@@ -528,16 +550,18 @@ public sealed partial class UiCompiler
             }
             var ctxVar = Str(e, "ctx");
             var param = Str(e, "param");
+            var menu = Str(e, "menu");
             if (!IdentRx().IsMatch(col)) { issues.Error(where, $"'{col}' is not a valid column name"); continue; }
             if (!columnOk(col)) continue;
             if (!UiRegistry.FilterOps.Contains(op)) { issues.Error(where, $"operator '{op}' is not allowed"); continue; }
-            var given = (value is null ? 0 : 1) + (ctxVar is null ? 0 : 1) + (param is null ? 0 : 1);
+            var given = (value is null ? 0 : 1) + (ctxVar is null ? 0 : 1) + (param is null ? 0 : 1) + (menu is null ? 0 : 1);
             var nullTest = op is "IS NULL" or "IS NOT NULL";
-            if (nullTest ? given != 0 : given != 1) { issues.Error(where, $"{col} {op} needs {(nullTest ? "no" : "exactly one")} value / ctx / param"); continue; }
+            if (nullTest ? given != 0 : given != 1) { issues.Error(where, $"{col} {op} needs {(nullTest ? "no" : "exactly one")} value / ctx / param / menu"); continue; }
+            if (menu is not null && !CamelRx().IsMatch(menu)) { issues.Error(where, $"menu param '{menu}' must be camelCase (e.g. txnCode)"); continue; }
             if (ctxVar is not null && !UiRegistry.ContextVars.Contains(ctxVar)) { issues.Error(where, $"unknown ctx '{ctxVar}'"); continue; }
             if (param is not null && (!allowParams || !CamelRx().IsMatch(param)))
             { issues.Error(where, allowParams ? $"param '{param}' must be camelCase" : "params are only allowed on lookups"); continue; }
-            list.Add(new UiFilterDef(col, op, value, ctxVar, param));
+            list.Add(new UiFilterDef(col, op, value, ctxVar, param, menu));
         }
         return list;
     }
@@ -552,23 +576,34 @@ public sealed partial class UiCompiler
             { issues.Error(where, "every option needs a string or number \"value\""); return; }
     }
 
-    private static void CheckDefault(Issues issues, string where, JsonElement d, IReadOnlySet<string> ownFields)
+    /// <summary>
+    /// {"const":…} {"ctx":"compCode"} {"field":"x"} {"today":true} {"now":true}
+    /// {"menu":"txnCode"} — a param of the menu the screen was opened from
+    /// {"parent":"x"}     — a field of the header (line sources only)
+    /// {"docNo":"x"}      — the next document number (O_GEN_DOC_NO) for the txn code in field x
+    /// </summary>
+    private static void CheckDefault(Issues issues, string where, JsonElement d, IReadOnlySet<string> ownFields, IReadOnlySet<string>? parentFields = null)
     {
         if (d.ValueKind != JsonValueKind.Object || d.EnumerateObject().Count() != 1)
-        { issues.Error(where, "must be one of {\"const\":…} {\"ctx\":…} {\"field\":…} {\"today\":true}"); return; }
+        { issues.Error(where, "must be one of {\"const\":…} {\"ctx\":…} {\"field\":…} {\"today\":true} {\"now\":true} {\"menu\":…} {\"parent\":…} {\"docNo\":…}"); return; }
         var p = d.EnumerateObject().First();
+        var text = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()! : null;
         var ok = p.Name switch
         {
             "const" => p.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False,
-            "ctx" => p.Value.ValueKind == JsonValueKind.String && UiRegistry.ContextVars.Contains(p.Value.GetString()!),
-            "field" => p.Value.ValueKind == JsonValueKind.String && ownFields.Contains(p.Value.GetString()!),
-            "today" => p.Value.ValueKind == JsonValueKind.True,
+            "ctx" => text is not null && UiRegistry.ContextVars.Contains(text),
+            "field" => text is not null && ownFields.Contains(text),
+            "today" or "now" => p.Value.ValueKind == JsonValueKind.True,
+            "menu" => text is not null && CamelRx().IsMatch(text),
+            "parent" => text is not null && parentFields?.Contains(text) == true,
+            "docNo" => text is not null && ownFields.Contains(text),
             _ => false,
         };
         if (!ok) issues.Error(where, $"invalid default {d.GetRawText()}");
     }
 
-    private static void CheckDeps(Issues issues, string where, JsonElement deps, IReadOnlySet<string> ownFields, IReadOnlySet<string>? lookupParams)
+    private static void CheckDeps(Issues issues, string where, JsonElement deps, IReadOnlySet<string> ownFields, IReadOnlySet<string>? lookupParams,
+        IReadOnlySet<string>? parentFields = null)
     {
         if (lookupParams is null) { issues.Error(where, "FLD_LOOKUP_DEPS without FLD_LOOKUP"); return; }
         if (deps.ValueKind != JsonValueKind.Array) { issues.Error(where, "FLD_LOOKUP_DEPS must be an array of {param, field}"); return; }
@@ -577,7 +612,10 @@ public sealed partial class UiCompiler
             var param = Str(d, "param");
             var field = Str(d, "field");
             if (param is null || !lookupParams.Contains(param)) issues.Error(where, $"lookup has no param '{param}'");
-            if (field is null || !ownFields.Contains(field)) issues.Error(where, $"lookup dep field '{field}' does not exist");
+            // A line's dependency may come from its header: "$parent.ghLocnCode".
+            var exists = field is not null && (ownFields.Contains(field)
+                || (field.StartsWith("$parent.", StringComparison.Ordinal) && parentFields?.Contains(field[8..]) == true));
+            if (!exists) issues.Error(where, $"lookup dep field '{field}' does not exist");
         }
     }
 
@@ -716,6 +754,7 @@ public sealed partial class UiCompiler
         public string KeyGen { get; set; } = "NONE";
         public string? Comp { get; set; }
         public UiAuditCols Audit { get; set; } = new(null, null, null, null);
+        public JsonElement? LockRule { get; set; }
 
         public bool Use(string column, Issues issues, string what)
         {
@@ -739,6 +778,7 @@ public sealed partial class UiCompiler
             Id = Row.Id, Role = Row.Role, Table = Table, KeyColumns = Keys, ParentSource = Row.ParentSrc, Links = Links, KeyGen = KeyGen,
             CompanyColumn = Comp, Filter = Filter, OrderBy = Order, ReadOnly = Row.ReadOnlyYn == "Y", Audit = Audit,
             Columns = Used.OrderBy(c => c.Key, StringComparer.Ordinal).ToDictionary(c => c.Key, c => c.Value), RowEstimate = Rows,
+            LockRule = LockRule, LockMessage = LocalText.Of(Row.LockMsgEn, Row.LockMsgAr), MinRows = Row.MinRows,
         };
     }
 
@@ -778,6 +818,10 @@ public sealed partial class UiCompiler
         public string? CrDtCol { get; set; }
         public string? UpdUidCol { get; set; }
         public string? UpdDtCol { get; set; }
+        public string? LockRule { get; set; }
+        public string? LockMsgEn { get; set; }
+        public string? LockMsgAr { get; set; }
+        public int? MinRows { get; set; }
     }
 
     private sealed class SectionRow
@@ -929,7 +973,8 @@ public sealed partial class UiCompiler
         SELECT SRC_ID AS Id, SRC_ROLE AS Role, SRC_SEQ AS Seq, SRC_TABLE AS TableName, SRC_KEY_COLS AS KeyCols,
                SRC_PARENT_SRC AS ParentSrc, SRC_LINK_COLS AS LinkCols, SRC_KEY_GEN AS KeyGen, SRC_COMP_COL AS CompCol,
                SRC_FILTER AS FilterJson, SRC_ORDER_BY AS OrderBy, SRC_READONLY AS ReadOnlyYn,
-               SRC_CR_UID_COL AS CrUidCol, SRC_CR_DT_COL AS CrDtCol, SRC_UPD_UID_COL AS UpdUidCol, SRC_UPD_DT_COL AS UpdDtCol
+               SRC_CR_UID_COL AS CrUidCol, SRC_CR_DT_COL AS CrDtCol, SRC_UPD_UID_COL AS UpdUidCol, SRC_UPD_DT_COL AS UpdDtCol,
+               SRC_LOCK_RULE AS LockRule, SRC_LOCK_MSG_EN AS LockMsgEn, SRC_LOCK_MSG_AR AS LockMsgAr, SRC_MIN_ROWS AS MinRows
           FROM UI_SOURCE WHERE SRC_SCR_ID = :id ORDER BY SRC_SEQ, SRC_ID
         """;
 

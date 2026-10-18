@@ -32,7 +32,7 @@ export interface UiField {
   format?: string;
   placeholder?: LocalText;
   help?: LocalText;
-  default?: { const?: string | number | boolean; ctx?: string; field?: string; today?: boolean };
+  default?: { const?: string | number | boolean; ctx?: string; field?: string; today?: boolean; menu?: string; parent?: string; docNo?: string; now?: boolean };
   mirrorFrom?: string;
   lookup?: UiLookupRef;
   options?: { value: string | number; en?: string; ar?: string }[];
@@ -42,6 +42,8 @@ export interface UiField {
   list?: { seq: number; width?: number; kind?: 'text' | 'flag' | 'color' | 'money' | 'date'; secondary?: boolean; label?: LocalText };
   searchable?: boolean;
   total?: string;
+  /** Picker dependencies without a lookup: item → its UOMs / name, item ← the document's location. */
+  deps?: { param: string; field: string }[];
 }
 
 export interface UiSection {
@@ -70,7 +72,11 @@ export interface UiScreen {
   displayField: string;
   pageSize: number;
   keys: string[];
-  sources: { id: string; role: string; parent?: string; keys: string[]; readOnly?: boolean }[];
+  sources: {
+    id: string; role: string; parent?: string; keys: string[]; readOnly?: boolean;
+    /** JSON-Logic on the stored row: true = locked (e.g. a confirmed document). */
+    lockRule?: unknown; lockMessage?: LocalText; minRows?: number;
+  }[];
   sections: UiSection[];
   fields: UiField[];
   actions: { id: string; label?: LocalText; icon?: string; place: string; type: string; target?: string; perm: string; seq?: number; hidden?: boolean }[];

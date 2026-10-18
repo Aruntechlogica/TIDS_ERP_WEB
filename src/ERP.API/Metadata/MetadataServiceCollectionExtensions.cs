@@ -17,6 +17,7 @@ public static class MetadataServiceCollectionExtensions
         services.AddScoped<UiDataEngine>();
         // Server hooks a screen may name in SCR_HOOK. Register new ones here.
         services.AddSingleton<IScreenHook, ItemCodeHook>();
+        services.AddSingleton<IScreenHook, MrvHook>();
         if (config.GetValue("Metadata:Enabled", true))
             services.AddHostedService<MetadataPoller>();
         return services;

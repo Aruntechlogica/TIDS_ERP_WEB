@@ -3,7 +3,7 @@
 // master — same list, same form, same custom panels — while every label, field, section,
 // rule and lookup comes from the database.
 import { Database } from 'lucide-react';
-import type { MasterColumnConfig, MasterConfig, MasterFieldConfig, FieldType } from '../masters/registry';
+import type { GridConfig, MasterColumnConfig, MasterConfig, MasterFieldConfig, FieldType } from '../masters/registry';
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
@@ -50,9 +50,10 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       required: f.required,
       maxLength: f.maxLength,
       options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
-      placeholder: t(f.placeholder) || undefined,
+      placeholder: t(f.placeholder) || (f.default?.docNo !== undefined ? 'Assigned on save' : undefined),
       upper: f.upper,
-      defaultValue: seed(f),
+      // A document number exists only once saved: blank until then, not 0.
+      defaultValue: f.default?.docNo !== undefined ? '' : seed(f),
       mirrorFrom: f.mirrorFrom ?? f.default?.field,
       section: f.section ? t(sections.get(f.section)?.title) || undefined : undefined,
       description: t(f.help) || undefined,
@@ -60,6 +61,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       readonlyOnEdit: f.readOnly === 'newOnly',
       hidden: f.hidden,
       rules: f.rules,
+      calc: f.calc,
       lookup: f.lookup && {
         deps: deps.map(d => d.field),
         load: async form => {
@@ -86,6 +88,43 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
 
   const panel = screen.sections.find(s => s.component && !s.hidden);
 
+  // Document line sources become grids, in the order of the sections that place them.
+  const gridSections = screen.sections.filter(s => s.source && !s.hidden).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  const grids: GridConfig[] = gridSections.flatMap(sec => {
+    const src = screen.sources.find(x => x.id === sec.source);
+    if (!src) return [];
+    const lineFields = screen.fields.filter(f => f.source === src.id).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    return [{
+      source: src.id,
+      title: t(sec.title) || src.id,
+      minRows: src.minRows ?? 0,
+      columns: lineFields.filter(f => !f.hidden).map(f => ({
+        name: f.id,
+        label: t(f.label),
+        widget: f.widget,
+        required: f.required,
+        readOnly: f.readOnly === true,
+        min: f.min,
+        max: f.max,
+        maxLength: f.maxLength,
+        upper: f.upper,
+        width: f.list?.width,
+        options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
+        deps: f.deps ?? f.lookup?.deps,
+        calc: f.calc,
+        total: f.total,
+        flag: f.flag,
+        help: t(f.help) || undefined,
+      })),
+      // Hidden line fields are filled by the server (header copies, the hook); only seed what the user sees.
+      newRow: () => Object.fromEntries(lineFields.filter(f => !f.hidden).flatMap(f => {
+        const v = seed(f);
+        return v === undefined ? (f.widget === 'toggle' ? [[f.id, false]] : []) : [[f.id, v]];
+      })),
+    }];
+  });
+  const mainSrc = screen.sources.find(x => x.role === 'MAIN');
+
   return {
     key: screen.id,
     title: t(screen.title),
@@ -105,5 +144,9 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       edit: id => `${base}/${encodeURIComponent(id)}/edit${q}`,
     },
     ruleContext: { compCode: getActiveCompCode(), userId: getUserId() },
+    grids: grids.length ? grids : undefined,
+    lock: mainSrc?.lockRule !== undefined
+      ? { rule: mainSrc.lockRule, message: t(mainSrc.lockMessage) || 'This record is locked and can no longer be changed.' }
+      : undefined,
   };
 }

@@ -134,6 +134,8 @@ export interface MasterApi {
   create(key: string, body: MasterRow): Promise<MasterRow>;
   update(key: string, id: string, body: MasterRow): Promise<MasterRow>;
   remove(key: string, id: string): Promise<void>;
+  /** SuperAdmin test: run the whole save (triggers included) and roll it back. id null = create. */
+  dryRun?(key: string, id: string | null, body: MasterRow): Promise<MasterRow>;
 }
 
 export const masterApi: MasterApi = {

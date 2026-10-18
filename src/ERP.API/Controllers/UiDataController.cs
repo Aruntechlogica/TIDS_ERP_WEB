@@ -35,13 +35,18 @@ public class UiDataController : ControllerBase
     public Task<IActionResult> Get(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.GetAsync(def, ctx, id, ct), ct);
 
+    /// <param name="dryRun">SuperAdmin only: run the whole save — triggers included — then roll it back.</param>
     [HttpPost("data/{scrId}")]
-    public Task<IActionResult> Create(string scrId, [FromQuery] string? menu, [FromBody] Dictionary<string, JsonElement> body, CancellationToken ct) =>
-        Run(scrId, menu, (def, _, ctx) => _engine.CreateAsync(def, ctx, body, ct), ct);
+    public Task<IActionResult> Create(string scrId, [FromQuery] string? menu, [FromBody] Dictionary<string, JsonElement> body,
+        [FromQuery] bool dryRun = false, CancellationToken ct = default) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.CreateAsync(def, ctx, body, DryRun(dryRun), ct), ct);
 
     [HttpPut("data/{scrId}/{id}")]
-    public Task<IActionResult> Update(string scrId, string id, [FromQuery] string? menu, [FromBody] Dictionary<string, JsonElement> body, CancellationToken ct) =>
-        Run(scrId, menu, (def, _, ctx) => _engine.UpdateAsync(def, ctx, id, body, ct), ct);
+    public Task<IActionResult> Update(string scrId, string id, [FromQuery] string? menu, [FromBody] Dictionary<string, JsonElement> body,
+        [FromQuery] bool dryRun = false, CancellationToken ct = default) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.UpdateAsync(def, ctx, id, body, DryRun(dryRun), ct), ct);
+
+    private bool DryRun(bool asked) => asked && User.FindFirstValue("IsSuperAdmin") == "true";
 
     [HttpDelete("data/{scrId}/{id}")]
     public Task<IActionResult> Delete(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
@@ -67,7 +72,11 @@ public class UiDataController : ControllerBase
         var comp = User.FindFirstValue("CompCode");
         var group = User.FindFirstValue("GroupId");
         var resolved = _resolver.Resolve(screen, link, comp, group);
-        var ctx = new UiRequestCtx(User.FindFirstValue(ClaimTypes.NameIdentifier), comp, group, User.FindFirstValue("ClientId"));
+        // The menu's params (e.g. {"txnCode":"MRI"}) come from the published link, never from the client.
+        var menuParams = link?.Params is { ValueKind: JsonValueKind.Object } mp
+            ? mp.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.GetRawText(), StringComparer.Ordinal)
+            : null;
+        var ctx = new UiRequestCtx(User.FindFirstValue(ClaimTypes.NameIdentifier), comp, group, User.FindFirstValue("ClientId"), menuParams);
 
         var result = await op(resolved.Def, resolved.ETag, ctx);
         return result.Status switch
