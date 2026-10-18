@@ -1,0 +1,189 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ERP.API.Metadata;
+
+// The compiled, validated, server-side definition of one screen — what Publish stores in
+// UI_PUBLISHED.PUB_JSON and what MetadataStore keeps in memory. It is self-contained (the
+// lookups and menu links it uses are snapshotted in), so a published screen can never be
+// broken by a later draft edit. It DOES carry table/column names: only UiResolver's client
+// projection is ever sent to a browser.
+//
+// JSON-valued settings (rules, defaults, options) are JsonElement, not JsonNode: the store
+// shares one instance across concurrent requests, and JsonElement is safe to read from
+// many threads (JsonNode's lazy initialisation is not).
+
+/// <summary>A label in the two UI languages.</summary>
+public sealed record LocalText(string? En, string? Ar)
+{
+    public static LocalText? Of(string? en, string? ar) =>
+        string.IsNullOrWhiteSpace(en) && string.IsNullOrWhiteSpace(ar) ? null : new(en, ar);
+}
+
+public sealed record UiScreenDef
+{
+    /// <summary>Format of this document, so a later engine can recognise old publishes.</summary>
+    public int Schema { get; init; } = 1;
+    public required string Id { get; init; }
+    public required string Kind { get; init; }
+    public required LocalText Title { get; init; }
+    public LocalText? Subtitle { get; init; }
+    public string? Icon { get; init; }
+    public string? Component { get; init; }
+    public string? Hook { get; init; }
+    public required string DisplayField { get; init; }
+    public int PageSize { get; init; }
+    public required IReadOnlyList<UiSourceDef> Sources { get; init; }
+    public required IReadOnlyList<UiSectionDef> Sections { get; init; }
+    public required IReadOnlyList<UiFieldDef> Fields { get; init; }
+    public required IReadOnlyList<UiActionDef> Actions { get; init; }
+    public required IReadOnlyList<UiLookupDef> Lookups { get; init; }
+    public required IReadOnlyList<UiOverrideDef> Overrides { get; init; }
+    public required IReadOnlyList<UiMenuLink> Menus { get; init; }
+}
+
+/// <summary>Oracle data-dictionary facts about one column, captured at Publish.</summary>
+public sealed record UiColumnInfo(string DataType, int? Length, int? Precision, int? Scale, bool Nullable, bool HasDefault)
+{
+    /// <summary>string | number | date | lob | other — what the client and engine care about.</summary>
+    [JsonIgnore]
+    public string Kind => DataType switch
+    {
+        "VARCHAR2" or "NVARCHAR2" or "CHAR" or "NCHAR" => "string",
+        "NUMBER" or "FLOAT" or "BINARY_FLOAT" or "BINARY_DOUBLE" or "INTEGER" => "number",
+        "DATE" => "date",
+        _ when DataType.StartsWith("TIMESTAMP", StringComparison.Ordinal) => "date",
+        "CLOB" or "NCLOB" or "BLOB" => "lob",
+        _ => "other",
+    };
+}
+
+public sealed record UiFilterDef(string Column, string Op, string? Value, string? Ctx, string? Param);
+
+public sealed record UiLinkDef(string Column, string ParentColumn);
+
+public sealed record UiOrderDef(string Field, bool Desc);
+
+public sealed record UiAuditCols(string? CreatedBy, string? CreatedAt, string? UpdatedBy, string? UpdatedAt);
+
+public sealed record UiSourceDef
+{
+    public required string Id { get; init; }
+    public required string Role { get; init; }
+    public required string Table { get; init; }
+    public required IReadOnlyList<string> KeyColumns { get; init; }
+    public string? ParentSource { get; init; }
+    public IReadOnlyList<UiLinkDef> Links { get; init; } = [];
+    /// <summary>NONE | MAX+1 | SEQ:&lt;name&gt; | DOCNO</summary>
+    public required string KeyGen { get; init; }
+    public string? CompanyColumn { get; init; }
+    public IReadOnlyList<UiFilterDef> Filter { get; init; } = [];
+    public IReadOnlyList<UiOrderDef> OrderBy { get; init; } = [];
+    public bool ReadOnly { get; init; }
+    public required UiAuditCols Audit { get; init; }
+    /// <summary>Every column this source touches (keys, fields, links, audit, filter), by name.</summary>
+    public required IReadOnlyDictionary<string, UiColumnInfo> Columns { get; init; }
+    /// <summary>Approximate row count (USER_TABLES.NUM_ROWS) — picks paging/search strategy.</summary>
+    public long? RowEstimate { get; init; }
+}
+
+public sealed record UiSectionDef
+{
+    public required string Id { get; init; }
+    public required string Kind { get; init; }
+    public string? Parent { get; init; }
+    public LocalText? Title { get; init; }
+    public int Seq { get; init; }
+    public int Cols { get; init; }
+    public string? Source { get; init; }
+    public string? Component { get; init; }
+    public bool OnCreate { get; init; }
+    public bool Collapsed { get; init; }
+    public JsonElement? VisibleRule { get; init; }
+    public bool Hidden { get; init; }
+}
+
+public sealed record UiFieldDef
+{
+    public required string Id { get; init; }
+    public required string Source { get; init; }
+    public string? Column { get; init; }
+    public required LocalText Label { get; init; }
+    public required string Widget { get; init; }
+    public string? Section { get; init; }
+    public int Seq { get; init; }
+    public int Span { get; init; }
+    public bool Required { get; init; }
+    /// <summary>N | Y | NEW_ONLY</summary>
+    public required string ReadOnly { get; init; }
+    public bool Hidden { get; init; }
+    public bool Upper { get; init; }
+    public int? MaxLength { get; init; }
+    public decimal? Min { get; init; }
+    public decimal? Max { get; init; }
+    public string? Pattern { get; init; }
+    public string? Format { get; init; }
+    public LocalText? Placeholder { get; init; }
+    public LocalText? Help { get; init; }
+    public JsonElement? Default { get; init; }
+    public string? MirrorFrom { get; init; }
+    public string? Lookup { get; init; }
+    public JsonElement? LookupDeps { get; init; }
+    public JsonElement? Options { get; init; }
+    public JsonElement? VisibleRule { get; init; }
+    public JsonElement? ReadOnlyRule { get; init; }
+    public JsonElement? RequiredRule { get; init; }
+    public JsonElement? Calc { get; init; }
+    /// <summary>Stored values for a toggle's on / off state (default Y / N).</summary>
+    public IReadOnlyList<string>? FlagValues { get; init; }
+    public bool InList { get; init; }
+    public int? ListSeq { get; init; }
+    public int? ListWidth { get; init; }
+    public string? ListKind { get; init; }
+    public bool Secondary { get; init; }
+    public bool Searchable { get; init; }
+    public string? Total { get; init; }
+}
+
+public sealed record UiActionDef
+{
+    public required string Id { get; init; }
+    public LocalText? Label { get; init; }
+    public string? Icon { get; init; }
+    public required string Place { get; init; }
+    public required string Type { get; init; }
+    public required string Target { get; init; }
+    public JsonElement? Params { get; init; }
+    public LocalText? Confirm { get; init; }
+    public JsonElement? EnableRule { get; init; }
+    public required string Perm { get; init; }
+    public int Seq { get; init; }
+    public bool Hidden { get; init; }
+}
+
+public sealed record UiLookupDef
+{
+    public required string Id { get; init; }
+    public required string Source { get; init; }
+    public required string ValueColumn { get; init; }
+    public required string LabelColumn { get; init; }
+    public IReadOnlyList<string> ExtraColumns { get; init; } = [];
+    public string? CompanyColumn { get; init; }
+    public IReadOnlyList<UiFilterDef> Filter { get; init; } = [];
+    public string? OrderColumn { get; init; }
+    public required string Cache { get; init; }
+    public int MinChars { get; init; }
+    public int MaxRows { get; init; }
+}
+
+public sealed record UiOverrideDef(string TargetType, string? TargetId, string Scope, string ScopeValue, JsonElement Props);
+
+public sealed record UiMenuLink(string MenuId, JsonElement? Params)
+{
+    /// <summary>The transaction code this menu runs the screen for, if any ({"txnCode":"CDI"}).</summary>
+    [JsonIgnore]
+    public string? TxnCode =>
+        Params is { ValueKind: JsonValueKind.Object } p && p.TryGetProperty("txnCode", out var t) && t.ValueKind == JsonValueKind.String
+            ? t.GetString()
+            : null;
+}

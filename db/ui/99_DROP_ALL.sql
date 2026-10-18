@@ -1,0 +1,17 @@
+-- Removes every metadata-UI object (reverse dependency order). Nothing outside UI_*
+-- is touched. Only for a clean reinstall in a dev/test schema: this deletes all screen
+-- definitions and their publish history.
+
+DROP TABLE UI_META_VERSION PURGE;
+DROP TABLE UI_PUBLISHED PURGE;
+DROP TABLE UI_USER_PREF PURGE;
+DROP TABLE UI_THEME PURGE;
+DROP TABLE UI_OVERRIDE PURGE;
+DROP SEQUENCE UI_OVERRIDE_SEQ;
+DROP TABLE UI_MENU_SCREEN PURGE;
+DROP TABLE UI_ACTION PURGE;
+DROP TABLE UI_FIELD PURGE;
+DROP TABLE UI_LOOKUP PURGE;
+DROP TABLE UI_SECTION PURGE;
+DROP TABLE UI_SOURCE PURGE;
+DROP TABLE UI_SCREEN PURGE;

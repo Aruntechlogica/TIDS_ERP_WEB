@@ -1,0 +1,21 @@
+namespace ERP.API.Metadata;
+
+public static class MetadataServiceCollectionExtensions
+{
+    /// <summary>
+    /// Metadata-driven UI: the in-memory published-screen store (+ its poller), the override
+    /// resolver, and the admin-time compiler / publisher. Metadata:Enabled = false skips the
+    /// poller (e.g. a schema without the UI_* tables); the store then loads on first request.
+    /// </summary>
+    public static IServiceCollection AddUiMetadata(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddMemoryCache();
+        services.AddSingleton<MetadataStore>();
+        services.AddSingleton<UiResolver>();
+        services.AddScoped<UiCompiler>();
+        services.AddScoped<UiPublisher>();
+        if (config.GetValue("Metadata:Enabled", true))
+            services.AddHostedService<MetadataPoller>();
+        return services;
+    }
+}

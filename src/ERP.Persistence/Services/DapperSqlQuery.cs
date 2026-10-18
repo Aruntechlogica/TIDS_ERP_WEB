@@ -1,5 +1,7 @@
 using System.Data;
+using System.Data.Common;
 using Dapper;
+using Oracle.ManagedDataAccess.Client;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
@@ -34,6 +36,36 @@ public class DapperSqlQuery : ISqlQuery
     public async Task<IReadOnlyList<T>> QueryAsync<T>(string sql, object? param = null, CancellationToken ct = default)
         => await RunAsync(async (conn, tx) =>
             (IReadOnlyList<T>)(await conn.QueryAsync<T>(Cmd(sql, param, tx, ct))).AsList(), ct);
+
+    public Task<IReadOnlyList<T>> QueryWithLobsAsync<T>(string sql, IReadOnlyDictionary<string, object?>? param = null, CancellationToken ct = default)
+        => RunAsync(async (conn, tx) =>
+        {
+            // Dapper can't set provider-specific command options, so build the command
+            // ourselves and let Dapper only map the rows.
+            using var cmd = ((DbConnection)conn).CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Transaction = tx as DbTransaction;
+            if (cmd is OracleCommand oracle)
+            {
+                oracle.BindByName = true;
+                oracle.InitialLOBFetchSize = -1;   // whole LOB with its row: no per-LOB round trip
+            }
+            foreach (var (name, value) in param ?? new Dictionary<string, object?>())
+            {
+                var p = cmd.CreateParameter();
+                p.ParameterName = name;
+                p.Value = value ?? DBNull.Value;
+                cmd.Parameters.Add(p);
+            }
+
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            // Untyped parser + cast: the typed GetRowParser<T> throws InvalidCastException for
+            // scalar T (e.g. a single string column); this form works for classes and scalars.
+            var parse = reader.GetRowParser(typeof(T));
+            var rows = new List<T>();
+            while (await reader.ReadAsync(ct)) rows.Add((T)parse(reader));
+            return (IReadOnlyList<T>)rows;
+        }, ct);
 
     public Task<T?> QueryFirstOrDefaultAsync<T>(string sql, object? param = null, CancellationToken ct = default)
         => RunAsync((conn, tx) => conn.QueryFirstOrDefaultAsync<T>(Cmd(sql, param, tx, ct)), ct);
