@@ -44,6 +44,9 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
   // A document number exists only once saved: blank until then, not 0.
   const isDocNo = (f: UiField) => f.default?.docNo !== undefined || f.default?.docNoOrMax !== undefined;
   const byId = new Map(main.map(f => [f.id, f]));
+  const typed = (f: UiField | undefined, raw: string | undefined) =>
+    f?.dataType === 'number' ? (raw ? Number(raw) : null) : (raw ?? '');
+  const optionLabel = (r: { value: string; label: string }) => (r.label && r.label !== r.value ? `${r.value} - ${r.label}` : r.value);
 
   const fields: MasterFieldConfig[] = ordered.map(f => {
     const deps = f.lookup?.deps ?? [];
@@ -69,6 +72,17 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       hidden: f.hidden,
       rules: f.rules,
       calc: f.calc,
+      pull: f.pull && (() => {
+        const { into, param, map } = f.pull;
+        const lineFields = new Map(screen.fields.filter(x => x.source === into).map(x => [x.id, x]));
+        return {
+          into,
+          load: async (value: string) => {
+            const rows = await lookup(screen.id, f.id, { [param]: value }, menu, undefined, { pull: 'true' });
+            return rows.map(r => Object.fromEntries(Object.entries(map).map(([target, i]) => [target, typed(lineFields.get(target), r.extras?.[i])])));
+          },
+        };
+      })(),
       lookup: f.lookup && {
         deps: deps.map(d => d.field),
         load: async form => {
@@ -79,7 +93,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
           const rows = await lookup(screen.id, f.id, params, menu);
           return rows.map(r => ({
             value: r.value,
-            label: r.label && r.label !== r.value ? `${r.value} - ${r.label}` : r.value,
+            label: optionLabel(r),
             fill: fill.length ? Object.fromEntries(fill.map(([target, i]) => [target, fillValue(target, r.extras?.[i])])) : undefined,
           }));
         },
@@ -121,6 +135,10 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
         upper: f.upper,
         width: f.list?.width,
         options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
+        // A line lookup without dependencies (the return reason) is one list for every row.
+        lookup: f.lookup && !f.lookup.deps?.length
+          ? { load: () => lookup(screen.id, f.id, {}, menu, undefined, { src: src.id }).then(rows => rows.map(r => ({ value: r.value, label: optionLabel(r) }))) }
+          : undefined,
         deps: f.deps ?? f.lookup?.deps,
         calc: f.calc,
         total: f.total,

@@ -17,6 +17,9 @@ public interface IScreenHook
 {
     string Name { get; }
 
+    /// <summary>Visible fields the hook fills when the user leaves them blank (so a NOT NULL column there is fine).</summary>
+    IReadOnlySet<string> Fills => new HashSet<string>();
+
     /// <summary>Reject the save before anything is written. Return null to allow it.</summary>
     Task<UiFieldError?> ValidateAsync(UiHookContext ctx, IReadOnlyDictionary<string, JsonElement> body) => Task.FromResult<UiFieldError?>(null);
 
@@ -146,6 +149,34 @@ public sealed class SalesOrderHook : IScreenHook
             // SOI_ITEM_DESC_1 is NOT NULL with DEFAULT '0' — what SalesOrderController saved for a blank description.
             if (l.GetValueOrDefault("soiItemDesc1") is null or "") l["soiItemDesc1"] = "0";
         }
+        return null;
+    }
+}
+
+/// <summary>
+/// Sales Return (OT_CUST_SALE_RET_HEAD / OT_CUST_SALE_RET_ITEM) — SalesReturnController.BuildLinesAsync
+/// through the shared <see cref="LineValues"/>. A line pulled from an invoice carries base-unit
+/// quantity already (the invoice's remaining INVI_QTY_BU), so its loose qty is forced to 0 —
+/// otherwise FN_GET_QTY_BU would fold a stale loose qty in and the return trigger would reject
+/// the line (ORA-20351 "Returning quantity exceeds…"). The returned-qty bookkeeping on the invoice
+/// line and the tax rows are the database's (OT_CUST_SALE_RET_ITEM_TRG01, OT_WP_TAX_SARTN).
+/// </summary>
+public sealed class SalesReturnHook : IScreenHook
+{
+    public string Name => "sr";
+    public IReadOnlySet<string> Fills { get; } = new HashSet<string>(StringComparer.Ordinal) { "csriItemDesc1" };
+
+    private static readonly LineValues.Fields Cols = new("csriItemCode", "csriUomCode", "csriQty", "csriQtyLs", "csriRate", "csriDiscPerc",
+        "csriFcDiscVal", "csriFcVal", "csriQtyBu");
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        foreach (var l in lines.Where(l => l.GetValueOrDefault("csriInviSysId") is not null)) l["csriQtyLs"] = 0m;
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        foreach (var l in lines)
+            if (l.GetValueOrDefault("csriItemDesc1") is null or "") l["csriItemDesc1"] = l.GetValueOrDefault("csriItemCode");
         return null;
     }
 }

@@ -76,6 +76,8 @@ export interface MasterFieldConfig {
   rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
   /** A formula (JSON-Logic): the field shows its result live; the server computes it again on save. */
   calc?: unknown;
+  /** Picking a value replaces the rows of grid `into` with what `load` returns for it (a return's invoice lines). */
+  pull?: { into: string; load: (value: string) => Promise<Record<string, unknown>[]> };
 }
 
 /** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */
@@ -91,6 +93,8 @@ export interface GridColumn {
   upper?: boolean;
   width?: number;
   options?: { value: string; label: string }[];
+  /** Options loaded from the server once per form (a line field's lookup, e.g. the return reason). */
+  lookup?: { load: () => Promise<{ value: string; label: string }[]> };
   /** item ← $parent.<location field>; uom ← itemCode; description ← itemName. */
   deps?: { param: string; field: string }[];
   calc?: unknown;

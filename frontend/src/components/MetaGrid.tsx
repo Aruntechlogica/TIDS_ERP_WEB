@@ -2,6 +2,7 @@
 // widgets, formulas and totals come from the definition; rows live in the form's
 // _lines[source]. Formula columns show their result as the user types — the server
 // recomputes every one on save (and a hook may replace it, e.g. with PROC_CALC_VALUE).
+import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import ItemPicker from './ItemPicker';
 import ItemUomPicker from './ItemUomPicker';
@@ -30,6 +31,15 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
   errors?: Record<string, string>;
   onChange: (rows: Row[]) => void;
 }) {
+  // Line lookups (e.g. the return reason) load once per form; static options need nothing.
+  const [loaded, setLoaded] = useState<Record<string, { value: string; label: string }[]>>({});
+  useEffect(() => {
+    let live = true;
+    for (const c of grid.columns.filter(x => x.lookup))
+      c.lookup!.load().then(opts => { if (live) setLoaded(prev => ({ ...prev, [c.name]: opts })); }).catch(() => { /* the select stays empty */ });
+    return () => { live = false; };
+  }, [grid.columns]);
+
   const set = (i: number, patch: Row) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const add = () => onChange([...rows, grid.newRow()]);
   const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
@@ -77,7 +87,7 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
         return (
           <select className={cell + bad} value={asStr(v)} disabled={off} onChange={e => set(i, { [col.name]: e.target.value })}>
             <option value=""></option>
-            {(col.options ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {(col.options ?? loaded[col.name] ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         );
       case 'number': case 'money': case 'qty':

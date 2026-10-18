@@ -366,12 +366,14 @@ public sealed partial class UiDataEngine
     // ── Lookups ─────────────────────────────────────────────────────────────
 
     /// <param name="args">Query-string values; the lookup's params are read from here by name.</param>
+    /// <param name="pull">Rows of the field's line pull (FLD_PULL) instead of its own options; the pull's param comes from <paramref name="args"/>.</param>
     public async Task<UiDataResult> LookupAsync(UiScreenDef def, string etag, UiRequestCtx ctx, string source, string fieldId,
-        string? q, IReadOnlyDictionary<string, string?> args, CancellationToken ct)
+        string? q, IReadOnlyDictionary<string, string?> args, CancellationToken ct, bool pull = false)
     {
-        var field = def.Fields.FirstOrDefault(f => f.Source == source && f.Id == fieldId && f.Lookup is not null);
-        var lkp = field is null ? null : def.Lookups.FirstOrDefault(l => l.Id == field.Lookup);
-        if (lkp is null) return UiDataResult.NotFound($"'{fieldId}' has no lookup.");
+        var field = def.Fields.FirstOrDefault(f => f.Source == source && f.Id == fieldId);
+        var lookupId = pull ? field?.Pull?.Lookup : field?.Lookup;
+        var lkp = lookupId is null ? null : def.Lookups.FirstOrDefault(l => l.Id == lookupId);
+        if (lkp is null) return UiDataResult.NotFound(pull ? $"'{fieldId}' has no pull." : $"'{fieldId}' has no lookup.");
 
         var where = new List<string>();
         var p = new DynamicParameters();

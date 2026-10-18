@@ -149,10 +149,11 @@ export default function SearchableSelect({
           disabled:opacity-60 disabled:cursor-not-allowed
           ${open ? 'bg-white border-[#6a96f7] ring-4 ring-[#6a96f7]/10' : 'border-slate-200 hover:border-slate-300'}`}
       >
-        <span className={`min-w-0 flex-1 truncate ${selected ? 'text-slate-700' : 'text-slate-400'}`}>
+        {/* A stored value the list no longer offers (e.g. an invoice already fully returned) shows as its code, not as empty. */}
+        <span className={`min-w-0 flex-1 truncate ${selected || value ? 'text-slate-700' : 'text-slate-400'}`}>
           {selected
             ? <>{selected.label}{selected.hint && <span className="text-slate-400"> · {selected.hint}</span>}</>
-            : placeholder}
+            : value || placeholder}
         </span>
         <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>

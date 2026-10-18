@@ -318,6 +318,16 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   /** `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options. */
   const set = (name: string, v: unknown, picked?: LookupOption) => {
     const fill = (picked ?? lookupOptsRef.current[name]?.find(o => o.value === v))?.fill;
+    // A reference pick (a return's invoice) reloads its grid with the reference's lines.
+    const pull = config.fields.find(f => f.name === name)?.pull;
+    if (pull && asStr(v)) {
+      pull.load(asStr(v))
+        .then(rows => {
+          const g = config.grids?.find(x => x.source === pull.into);
+          setLines(pull.into, rows.map(r => ({ ...(g?.newRow() ?? {}), ...r })));
+        })
+        .catch(e => setErr((e as Error).message));
+    }
     setForm(prev => {
       const next = { ...prev, [name]: v };
       // Clear dependents: a sub account valid for the old main account is not

@@ -79,9 +79,13 @@ export function screenApi(menu?: string | null): MasterApi {
 
 export interface UiOption { value: string; label: string; extras?: string[] | null }
 
-/** Lookup options. `params` are the lookup's dependency values (e.g. { citCouCode: 'UAE' }). */
-export function lookup(screen: string, field: string, params: Record<string, string>, menu?: string | null, q?: string) {
-  const p = new URLSearchParams(params);
+/**
+ * Lookup options. `params` are the lookup's dependency values (e.g. { citCouCode: 'UAE' });
+ * `extra` picks a line field's lookup ({ src: 'items' }) or a field's line pull ({ pull: 'true' }).
+ */
+export function lookup(screen: string, field: string, params: Record<string, string>, menu?: string | null, q?: string,
+  extra?: Record<string, string>) {
+  const p = new URLSearchParams({ ...params, ...extra });
   if (q) p.set('q', q);
   if (menu) p.set('menu', menu);
   return api<UiOption[]>(`/api/ui/lookup/${enc(screen)}/${enc(field)}?${p.toString()}`);

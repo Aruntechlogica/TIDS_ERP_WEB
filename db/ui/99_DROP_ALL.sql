@@ -2,6 +2,9 @@
 -- is touched. Only for a clean reinstall in a dev/test schema: this deletes all screen
 -- definitions and their publish history.
 
+DROP VIEW UI_V_INV_RETURN_LINES;
+DROP VIEW UI_V_INV_RETURNABLE;
+DROP VIEW UI_V_TXN_PREV;
 DROP VIEW UI_V_CUST_SALESMAN;
 DROP VIEW UI_V_CUST_CURRENCY;
 DROP VIEW UI_V_CUST_TERM;

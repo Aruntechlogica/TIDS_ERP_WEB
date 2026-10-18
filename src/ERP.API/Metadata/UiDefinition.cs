@@ -63,6 +63,10 @@ public sealed record UiFilterDef(string Column, string Op, string? Value, string
 
 public sealed record UiLinkDef(string Column, string ParentColumn);
 
+/// <summary>A header field's line pull: the picked value is <see cref="Param"/> of <see cref="Lookup"/>, whose rows become
+/// the rows of line source <see cref="Into"/> (line field id → lookup column).</summary>
+public sealed record UiPullDef(string Into, string Lookup, string Param, IReadOnlyDictionary<string, string> Map);
+
 public sealed record UiOrderDef(string Field, bool Desc);
 
 public sealed record UiAuditCols(string? CreatedBy, string? CreatedAt, string? UpdatedBy, string? UpdatedAt);
@@ -137,6 +141,8 @@ public sealed record UiFieldDef
     public JsonElement? LookupDeps { get; init; }
     /// <summary>Picking an option copies these lookup columns into fields of the same row: target field id → column.</summary>
     public IReadOnlyDictionary<string, string>? LookupFill { get; init; }
+    /// <summary>Picking a value loads a line grid from a reference (a return's invoice lines).</summary>
+    public UiPullDef? Pull { get; init; }
     public JsonElement? Options { get; init; }
     public JsonElement? VisibleRule { get; init; }
     public JsonElement? ReadOnlyRule { get; init; }

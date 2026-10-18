@@ -46,6 +46,9 @@ export interface UiField {
   total?: string;
   /** Picker dependencies without a lookup: item → its UOMs / name, item ← the document's location. */
   deps?: { param: string; field: string }[];
+  /** Picking a value loads line source `into` from the field's pull lookup (value passed as `param`);
+   *  map: line field id → index into each row's extras. */
+  pull?: { into: string; param: string; map: Record<string, number> };
 }
 
 export interface UiSection {

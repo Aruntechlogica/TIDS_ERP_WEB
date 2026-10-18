@@ -188,7 +188,10 @@ public sealed class UiResolver
             f.FlagValues is { Count: 2 } fv ? new ClientFlag(fv[0], fv[1]) : null,
             f.InList ? new ClientList(f.ListSeq ?? f.Seq, f.ListWidth, f.ListKind, f.Secondary, f.ListLabel) : null,
             f.Searchable, f.Total,
-            lookup is null ? f.LookupDeps : null);   // dependencies of a picker without a lookup (item / UOM / item name)
+            lookup is null ? f.LookupDeps : null,   // dependencies of a picker without a lookup (item / UOM / item name)
+            f.Pull is { } p && def.Lookups.FirstOrDefault(l => l.Id == p.Lookup) is { } pl
+                ? new ClientPull(p.Into, p.Param, p.Map.ToDictionary(kv => kv.Key, kv => pl.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal))
+                : null);
     }
 }
 
@@ -207,7 +210,10 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
     int Span, bool Required, object? ReadOnly, bool Hidden, bool Upper, int? MaxLength, decimal? Min, decimal? Max, string? Pattern,
     string? Format, LocalText? Placeholder, LocalText? Help, JsonElement? Default, string? MirrorFrom, ClientLookup? Lookup,
     JsonElement? Options, ClientRules? Rules, JsonElement? Calc, ClientFlag? Flag, ClientList? List, bool Searchable, string? Total,
-    JsonElement? Deps);
+    JsonElement? Deps, ClientPull? Pull);
+
+/// <summary>Rows come from GET /api/ui/lookup/{screen}/{field}?pull=true&amp;{param}=value; map: line field → extras index.</summary>
+internal sealed record ClientPull(string Into, string Param, IReadOnlyDictionary<string, int> Map);
 
 internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps, IReadOnlyDictionary<string, int>? Fill);
 

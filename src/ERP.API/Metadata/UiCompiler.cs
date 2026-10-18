@@ -23,11 +23,13 @@ public sealed partial class UiCompiler
 {
     private readonly ISqlQuery _sql;
     private readonly IReadOnlySet<string> _hooks;
+    private readonly IReadOnlyDictionary<string, IReadOnlySet<string>> _hookFills;
 
     public UiCompiler(ISqlQuery sql, IEnumerable<IScreenHook> hooks)
     {
         _sql = sql;
         _hooks = hooks.Select(h => h.Name).ToHashSet(StringComparer.Ordinal);
+        _hookFills = hooks.ToDictionary(h => h.Name, h => h.Fills, StringComparer.Ordinal);
     }
 
     // Unquoted Oracle identifiers — the only shape metadata may use for a table/column.
@@ -60,7 +62,15 @@ public sealed partial class UiCompiler
         var ovrRows = await _sql.QueryAsync<OverrideRow>(OverridesSql, id, ct);
         var menuRows = await _sql.QueryAsync<MenuRow>(MenusSql, id, ct);
 
-        var lookupIds = fldRows.Where(f => !string.IsNullOrWhiteSpace(f.Lookup)).Select(f => f.Lookup!).Distinct().ToList();
+        // Lookups the fields pick from, plus those their line pulls read (FLD_PULL.lookup).
+        static string? PullLookup(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try { using var d = JsonDocument.Parse(json); return Str(d.RootElement, "lookup"); }
+            catch (JsonException) { return null; }   // reported with the field below
+        }
+        var lookupIds = fldRows.Select(f => f.Lookup).Concat(fldRows.Select(f => PullLookup(f.Pull)))
+            .Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l!).Distinct().ToList();
         var lkpRows = lookupIds.Count == 0 ? [] : await _sql.QueryAsync<LookupRow>(LookupsSql, new { ids = lookupIds }, ct);
 
         // ── Data dictionary for every table/view this screen names ──────────────
@@ -331,6 +341,30 @@ public sealed partial class UiCompiler
                 }
             }
             var dflt = Json(issues, $"{where} default", f.DefaultJson);
+            var pullJson = Json(issues, $"{where} pull", f.Pull);
+            UiPullDef? pull = null;
+            if (pullJson is { } pj)
+            {
+                var (into, plk, prm) = (Str(pj, "into"), Str(pj, "lookup"), Str(pj, "param"));
+                if (pj.ValueKind != JsonValueKind.Object || into is null || plk is null || prm is null
+                    || !pj.TryGetProperty("map", out var pm) || pm.ValueKind != JsonValueKind.Object)
+                    issues.Error(where, "FLD_PULL must be {\"into\":…, \"lookup\":…, \"param\":…, \"map\":{\"<line field>\":\"<column>\"}}");
+                else if (!lookups.TryGetValue(plk, out var pl))
+                    issues.Error(where, $"pull lookup '{plk}' does not exist");
+                else
+                {
+                    if (pl.Cache != "NONE") issues.Error(where, $"pull lookup '{plk}' must not be cached (LKP_CACHE = NONE): its rows are live quantities");
+                    if (!lookupParams.GetValueOrDefault(plk, []).Contains(prm)) issues.Error(where, $"pull lookup '{plk}' has no param '{prm}'");
+                    var map = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var p in pm.EnumerateObject())
+                    {
+                        var c = p.Value.ValueKind == JsonValueKind.String ? Norm(p.Value.GetString()) : "";
+                        if (!pl.ExtraColumns.Contains(c)) issues.Error(where, $"pull column {c} must be one of lookup '{plk}' LKP_EXTRA_COLS");
+                        else map[p.Name] = c;
+                    }
+                    pull = new UiPullDef(into, plk, prm, map);
+                }
+            }
             var visible = Json(issues, $"{where} visible rule", f.VisibleRule);
             var ro = Json(issues, $"{where} readonly rule", f.ReadOnlyRule);
             var req = Json(issues, $"{where} required rule", f.RequiredRule);
@@ -342,6 +376,15 @@ public sealed partial class UiCompiler
                 if (f.MirrorFrom is not null && !own.Contains(f.MirrorFrom)) issues.Error(where, $"mirrors unknown field '{f.MirrorFrom}'");
                 var parentFields = srcs.TryGetValue(src, out var fs) && fs.Row.ParentSrc is { } ps ? ids.GetValueOrDefault(ps) : null;
                 if (dflt is { } d) CheckDefault(issues, $"{where} default", d, own, parentFields);
+                if (pull is not null)
+                {
+                    var intoSrc = srcs.TryGetValue(pull.Into, out var isrc) ? isrc.Row : null;
+                    if (intoSrc is null || intoSrc.Role != "LINE" || intoSrc.ParentSrc != src)
+                        issues.Error(where, $"pull into '{pull.Into}', which is not a line source of '{src}'");
+                    else
+                        foreach (var t in pull.Map.Keys.Where(t => !(ids.GetValueOrDefault(pull.Into) ?? []).Contains(t)))
+                            issues.Error(where, $"pull maps '{t}', which is not a field of '{pull.Into}'");
+                }
                 if (fill is { ValueKind: JsonValueKind.Object } fo)
                     foreach (var p in fo.EnumerateObject().Where(p => !own.Contains(p.Name) || p.Name == f.Id))
                         issues.Error(where, $"lookup fill targets '{p.Name}', which is not another field of this source");
@@ -363,7 +406,8 @@ public sealed partial class UiCompiler
             var required = f.ReqYn == "Y";
             // A mirror copies another field's value; a toggle always saves on or off.
             var hasValueSource = dflt is not null || f.MirrorFrom is not null || f.Widget == "toggle" || calc is not null
-                || (scr.Hook is not null && f.HiddenYn == "Y");   // a hidden field on a hooked screen is the hook's to fill
+                || (scr.Hook is not null && f.HiddenYn == "Y")   // a hidden field on a hooked screen is the hook's to fill
+                || (scr.Hook is not null && _hookFills.GetValueOrDefault(scr.Hook)?.Contains(f.Id) == true);   // …as is one it says it fills
             if (col is { Nullable: false, HasDefault: false } && !required && column is not null && !sb.IsSystemColumn(column) && !hasValueSource)
                 issues.Warn(where, $"{column} is NOT NULL with no default — mark it required or give it a default");
             if (f.HiddenYn == "Y" && required && !hasValueSource)
@@ -377,7 +421,7 @@ public sealed partial class UiCompiler
                 Hidden = f.HiddenYn == "Y", Upper = f.UpperYn == "Y" && col?.Kind != "number", MaxLength = maxLen,
                 Min = f.MinVal, Max = f.MaxVal, Pattern = f.Pattern, Format = f.Format,
                 Placeholder = LocalText.Of(f.PlaceholderEn, f.PlaceholderAr), Help = LocalText.Of(f.HelpEn, f.HelpAr),
-                Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, LookupFill = fillMap, Options = options,
+                Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, LookupFill = fillMap, Pull = pull, Options = options,
                 VisibleRule = visible, ReadOnlyRule = ro, RequiredRule = req, Calc = calc, FlagValues = flagValues,
                 InList = f.InListYn == "Y", ListSeq = f.InListYn == "Y" ? f.ListSeq ?? f.Seq : null, ListWidth = f.ListWidth,
                 ListKind = f.ListKind, ListLabel = LocalText.Of(f.ListLabelEn, f.ListLabelAr), Secondary = f.SecondaryYn == "Y", Searchable = f.SearchableYn == "Y", Total = f.Total,
@@ -891,6 +935,7 @@ public sealed partial class UiCompiler
         public string? Lookup { get; set; }
         public string? LookupDeps { get; set; }
         public string? LookupFill { get; set; }
+        public string? Pull { get; set; }
         public string? Options { get; set; }
         public string? VisibleRule { get; set; }
         public string? ReadOnlyRule { get; set; }
@@ -1013,7 +1058,7 @@ public sealed partial class UiCompiler
                FLD_READONLY AS RoFlag, FLD_HIDDEN AS HiddenYn, FLD_UPPER AS UpperYn, FLD_MAX_LEN AS MaxLen,
                FLD_MIN AS MinVal, FLD_MAX AS MaxVal, FLD_PATTERN AS Pattern, FLD_FORMAT AS Format,
                FLD_PLACEHOLDER_EN AS PlaceholderEn, FLD_PLACEHOLDER_AR AS PlaceholderAr, FLD_HELP_EN AS HelpEn, FLD_HELP_AR AS HelpAr,
-               FLD_DEFAULT AS DefaultJson, FLD_MIRROR_FROM AS MirrorFrom, FLD_LOOKUP AS Lookup, FLD_LOOKUP_DEPS AS LookupDeps, FLD_LOOKUP_FILL AS LookupFill,
+               FLD_DEFAULT AS DefaultJson, FLD_MIRROR_FROM AS MirrorFrom, FLD_LOOKUP AS Lookup, FLD_LOOKUP_DEPS AS LookupDeps, FLD_LOOKUP_FILL AS LookupFill, FLD_PULL AS Pull,
                FLD_OPTIONS AS Options, FLD_VISIBLE_RULE AS VisibleRule, FLD_READONLY_RULE AS ReadOnlyRule,
                FLD_REQUIRED_RULE AS RequiredRule, FLD_CALC AS Calc, FLD_FLAG_VALUES AS FlagValues, FLD_IN_LIST AS InListYn,
                FLD_LIST_SEQ AS ListSeq, FLD_LIST_WIDTH AS ListWidth, FLD_LIST_KIND AS ListKind, FLD_SECONDARY AS SecondaryYn,
