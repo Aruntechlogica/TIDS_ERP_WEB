@@ -371,6 +371,56 @@ the live Customer form showed "Customer Name"; then reverted (v1 live again). Ge
 - Txn variants via `UI_MENU_SCREEN.MS_PARAMS` + overrides: **55 menus from 5 definitions**.
 - **Exit:** those 55 menus run from metadata. Each hand-coded component is retired only after parity.
 
+**✅ Delivered 2026-10-18** — 40 menus run from 4 document definitions (`db/ui/seed/mrv.sql`, `so.sql`, `sr.sql`, `inv.sql`).
+
+| Screen | Tables | Menus (txn codes) | The hook does — the database's triggers do the rest |
+|---|---|---|---|
+| MRV | `OT_GR_HEAD` / `ITEM` | 7 (MRV, MRI, MRN, MRP, YSR, ISR) | line values, ship qty, accounting month |
+| Sales Order | `OT_SO_HEAD` / `ITEM` | 3 (SO, TSO) | line values, line numbers — triggers: qty-bu, tax rows, header totals |
+| Sales Return | `OT_CUST_SALE_RET_*` | 11 (CRN, CSV, ESR, DSC, WRN, YRV, YTR, CNT, CNE, CSC, STR) | line values — triggers: returned qty on the invoice, over-return check, tax rows, confirm lock |
+| Sales Invoice | `OT_INVOICE_*` | 19 (ISV, ESI, CDI, ISM, CRI, WGC, WGR, IST, NTI, WIN, YCI, YRI, YST, IWH, DNE, DNT, EXP, SIN, SIV) | value + tax of every line in one PL/SQL round trip, header totals — triggers: tax rows, sales-order invoiced qty, FOC / price list / item group / stock / print and confirm locks |
+
+Engine features, all data-driven and reusable by the next document:
+
+| Feature | Metadata |
+|---|---|
+| Line grids with live formulas and totals | `UI_SOURCE` role `LINE`, `FLD_CALC`, `FLD_TOTAL` |
+| Document numbers | `{"docNo":"<txn field>"}` (`O_GEN_DOC_NO`); `{"docNoOrMax":…}` falls back to MAX+1 when the txn has no range (Sales Order only — invoices and returns are tax documents) |
+| Confirmed documents are read-only | `SRC_LOCK_RULE`, `SRC_LOCK_MSG_*` |
+| Lookup fill: picking an option copies columns into other fields (customer → address and delivery country, currency → today's rate) | `FLD_LOOKUP_FILL` (`db/ui/16`) |
+| A required dependent list with one valid option is picked for the user (the customer's only term / salesman / currency) | automatic |
+| Line pull: picking a reference (the return's invoice, the invoice's sales order) loads its open lines | `FLD_PULL` (`db/ui/18`) |
+| Lookup selects inside grid cells (the return reason) | `FLD_LOOKUP` on a line field |
+| Record actions on a saved document: **Confirm** (a procedure, validated at publish, arguments bound by name) and **Print** (an API path, e.g. the PDF) | `UI_ACTION` place `FORM`, type `PROC` / `REPORT` |
+| Dependent and menu-filtered lookups cached per value (customers of a division: ~2 ms instead of ~95 ms) | `LKP_CACHE` = `COMPANY` / `STATIC` |
+| Hook stages: `ValidateAsync`, `BeforeSaveAsync`, `BeforeLinesAsync` (header written, key known — the invoice tax engine reads it), `AfterSaveAsync`; `Fills` declares the visible fields a hook fills | `Metadata/UiHooks.cs` |
+| Dry run (SuperAdmin): the whole save — numbering, triggers, tax — then rolled back | `?dryRun=true`, the flask button on the form |
+
+Lookup views (read-only, additive): `db/ui/15`, `17`, `19`, `20`.
+
+A save is: checks in memory → header insert → one PL/SQL block for all line values (and tax) → one
+`INSERT … SELECT … UNION ALL` for all lines (a multi-table `INSERT ALL` broke the stateful compound trigger
+`TRG_UPD_OT_SO_HEAD_TOT`) → the header totals. A 2-line invoice dry run takes ~1 s end to end at ~70 ms per
+round trip; the old invoice save made 2–3 round trips per line, plus app-side copies of trigger checks that
+were removed with Elsa (commit `c376f5a`).
+
+Verified with dry runs only — no test document was saved, and doc ranges, invoice / order counters and row
+counts were checked unchanged afterwards: MRV (2 lines, 29.4); Sales Order create (MAX+1 number, 18.9 + 10.5)
+and update; future date → the trigger's message; Sales Return direct and against invoice 1766 (only the
+still-returnable line is pulled), over-return → "Returning quantity exceeds the Issued quantity"; Invoice
+direct (30.6 + 1.53 tax = 32.13) and from sales order 7, which reproduces that order's stored total
+(40.5 + 2.03 = 42.53); over-invoicing → "Entered Or Resv. Quantity exceeds available Quantity in Sales
+Order"; Confirm on a confirmed invoice refused before the procedure runs. In the browser: customer fill,
+term / salesman / currency auto-pick, INR rate 0.044, the invoice and sales-order pulls, the reason select,
+lock banner, Confirm / Print buttons.
+
+Still open from this phase:
+- **Live tax per grid line** — the invoice grid shows tax after saving; the old page called `/tax-calc` per line as you typed.
+- The old pages' **"attach a customer / term / currency / salesman"** shortcuts and the **credit-limit** banner.
+- **Delivery-note (DN) references** on invoices; `ACT_PERM` / `ADM_GROUP_MENU` permissions on actions.
+- **Invoice Print** fails before this work too: `Reports/RptInvoice.frx` embeds an `OracleDataConnection` the FastReport build can't load.
+- The hand-coded pages and their controllers (`SalesOrder.tsx`, `SalesReturn.tsx`, `SalesInvoice.tsx`, the MRV page) stay until sign-off; `UI_MENU_SCREEN.MS_ACTIVE = 'N'` sends a menu back to its old page.
+
 ### Phase 4 — Views, reports, theming (M)
 - Read-only `VIEW` screens over Oracle views. These replace the 11 legacy `../Common/Page:<VIEW>` menus.
 - Report-parameter forms for the 384 `R` menus, from metadata, feeding the existing FastReport pipeline.
