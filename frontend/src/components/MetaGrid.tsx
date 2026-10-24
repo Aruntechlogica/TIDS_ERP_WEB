@@ -128,7 +128,7 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
     });
     if (added.length) onChange([...rows, ...added]);
   };
-  const tool = 'h-8 w-8 flex items-center justify-center rounded-full bg-slate-50 text-slate-500 hover:bg-[#6a96f7]/10 hover:text-[#2a54c0] disabled:opacity-40';
+  const tool = 'h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-[#6a96f7] hover:text-[#2a54c0] hover:shadow-sm disabled:opacity-40';
 
   const cell = 'w-full px-2 py-1.5 text-[13px] rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/15 disabled:bg-slate-50 disabled:text-slate-500';
 
@@ -187,7 +187,7 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
 
   return (
     <div className="rounded-xl border border-slate-200 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-slate-100 bg-white">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-3 border-b border-slate-100 bg-slate-50/60">
         <button type="button" onClick={add} disabled={disabled} title="Add line" className={tool}><Plus size={16} /></button>
         <button type="button" onClick={exportCsv} title="Export to Excel (CSV)" className={tool}><Sheet size={15} /></button>
         <button type="button" onClick={print} title="Print lines" className={tool}><Printer size={15} /></button>
