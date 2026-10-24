@@ -9,6 +9,8 @@ import SalesOrder from './components/SalesOrder'
 import SalesInvoice from './components/SalesInvoice'
 import SalesReturn from './components/SalesReturn'
 import MaterialReceipt from './components/MaterialReceipt'
+import { MetaListRoute, MetaFormRoute } from './components/MetaScreen'
+import ScreenDesigner from './components/ScreenDesigner'
 import { getMasterConfig } from './lib/masters/registry'
 import { useParams, Link } from 'react-router-dom'
 import { getToken, isSuperAdmin } from './lib/auth'
@@ -77,9 +79,15 @@ export default function App() {
             <Route path="/m/:key" element={<MasterRoute />} />
             <Route path="/m/:key/new" element={<MasterFormRoute mode="new" />} />
             <Route path="/m/:key/:id/edit" element={<MasterFormRoute mode="edit" />} />
+            {/* Metadata-driven screens (docs/METADATA_UI_PLAN.md) */}
+            <Route path="/ui/:scr" element={<MetaListRoute />} />
+            <Route path="/ui/:scr/new" element={<MetaFormRoute mode="new" />} />
+            <Route path="/ui/:scr/:id/edit" element={<MetaFormRoute mode="edit" />} />
             <Route element={<RequireSuperAdmin />}>
               <Route path="/users" element={<UserManagement />} />
               <Route path="/menus" element={<MenuManagement />} />
+              <Route path="/admin/screens" element={<ScreenDesigner />} />
+              <Route path="/admin/screens/:scr" element={<ScreenDesigner />} />
             </Route>
           </Route>
         </Route>

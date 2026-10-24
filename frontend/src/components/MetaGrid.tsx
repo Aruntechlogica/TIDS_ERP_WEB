@@ -1,0 +1,269 @@
+// Editable line grid for metadata documents (a LINE source of a published screen). Columns,
+// widgets, formulas and totals come from the definition; rows live in the form's
+// _lines[source]. Formula columns show their result as the user types — the server
+// recomputes every one on save (and a hook may replace it, e.g. with PROC_CALC_VALUE).
+import { useEffect, useRef, useState } from 'react';
+import { Filter, Plus, Printer, Search, Sheet, Trash2, Upload } from 'lucide-react';
+import ItemPicker from './ItemPicker';
+import ItemUomPicker from './ItemUomPicker';
+import type { GridColumn, GridConfig } from '../lib/masters/registry';
+import { cellValue, columnTotal } from '../lib/ui/grid';
+
+type Row = Record<string, unknown>;
+
+const asStr = (v: unknown) => (v == null ? '' : String(v));
+const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
+const fmt = (v: number, widget: string) =>
+  v.toLocaleString(undefined, widget === 'money' ? { minimumFractionDigits: 2, maximumFractionDigits: 3 } : { maximumFractionDigits: 3 });
+
+const depField = (col: GridColumn, param: string) => col.deps?.find(d => d.param === param)?.field;
+const NUMERIC = ['number', 'money', 'qty'];
+
+/** One CSV field, quoted when it has to be. */
+const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+
+/** Rows of a CSV text (quoted fields, doubled quotes, CRLF or LF). */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cur); cur = '';
+      if (row.some(c => c.trim())) rows.push(row);
+      row = [];
+    } else cur += ch;
+  }
+  row.push(cur);
+  if (row.some(c => c.trim())) rows.push(row);
+  return rows;
+}
+
+// Columns keep a usable width and the grid scrolls sideways, rather than squeezing inputs.
+const WIDTHS: Record<string, number> = { item: 170, uom: 100, text: 170, textarea: 200, select: 130, number: 90, qty: 90, money: 110, toggle: 56, date: 140 };
+const minWidth = (c: GridColumn) => c.width ?? WIDTHS[c.widget] ?? 120;
+
+export default function MetaGrid({ grid, rows, parent, disabled, errors, onChange }: {
+  grid: GridConfig;
+  rows: Row[];
+  parent: Row;
+  disabled?: boolean;
+  /** "rowIndex.field" → message, from the last save attempt. */
+  errors?: Record<string, string>;
+  onChange: (rows: Row[]) => void;
+}) {
+  // Line lookups (e.g. the return reason) load once per form; static options need nothing.
+  const [loaded, setLoaded] = useState<Record<string, { value: string; label: string }[]>>({});
+  useEffect(() => {
+    let live = true;
+    for (const c of grid.columns.filter(x => x.lookup))
+      c.lookup!.load().then(opts => { if (live) setLoaded(prev => ({ ...prev, [c.name]: opts })); }).catch(() => { /* the select stays empty */ });
+    return () => { live = false; };
+  }, [grid.columns]);
+
+  const set = (i: number, patch: Row) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const add = () => onChange([...rows, grid.newRow()]);
+  const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
+  const totals = grid.columns.filter(c => c.total === 'SUM');
+
+  // Toolbar: search over every column, an optional filter row (one box per column), Excel (CSV)
+  // export, print, and CSV import into new lines. Rows keep their real index for edits.
+  const [search, setSearch] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const fileRef = useRef<HTMLInputElement>(null);
+  const shownText = (c: GridColumn, row: Row) => {
+    const v = c.calc !== undefined ? cellValue(c, row, parent) : row[c.name];
+    if (c.widget === 'toggle') return v === true ? 'Y' : 'N';
+    if (v == null || v === '') return '';
+    return NUMERIC.includes(c.widget) || c.calc !== undefined ? fmt(num(v), c.widget) : String(v);
+  };
+  const needle = search.trim().toLowerCase();
+  const visible = rows.map((row, i) => ({ row, i })).filter(({ row }) =>
+    (!needle || grid.columns.some(c => shownText(c, row).toLowerCase().includes(needle)))
+    && grid.columns.every(c => !filters[c.name]?.trim() || shownText(c, row).toLowerCase().includes(filters[c.name].trim().toLowerCase())));
+
+  const exportCsv = () => {
+    const lines = [['Sl.No.', ...grid.columns.map(c => c.label)], ...rows.map((r, i) => [String(i + 1), ...grid.columns.map(c => shownText(c, r))])];
+    const blob = new Blob(['﻿' + lines.map(l => l.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${grid.title}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const print = () => {
+    const esc = (v: string) => v.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
+    const w = window.open('', '_blank');
+    if (!w) return;
+    w.document.write(`<!doctype html><title>${esc(grid.title)}</title><style>body{font:12px system-ui,sans-serif}table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left}th{background:#f1f5f9}</style>`
+      + `<h3>${esc(grid.title)}</h3><table><tr><th>Sl.No.</th>${grid.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr>`
+      + rows.map((r, i) => `<tr><td>${i + 1}</td>${grid.columns.map(c => `<td>${esc(shownText(c, r))}</td>`).join('')}</tr>`).join('') + '</table>');
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+  /** CSV with a header row; columns match by label or field id. Read-only and formula columns are left to the form. */
+  const importCsv = async (file: File) => {
+    const [head, ...data] = parseCsv(await file.text());
+    if (!head) return;
+    const key = (x: string) => x.trim().toLowerCase();
+    const cols = head.map(h => grid.columns.find(c => !c.readOnly && c.calc === undefined && (key(c.label) === key(h) || key(c.name) === key(h))));
+    const added = data.map(cells => {
+      const r = grid.newRow();
+      cells.forEach((v, k) => {
+        const c = cols[k];
+        if (!c || v.trim() === '') return;
+        r[c.name] = c.widget === 'toggle' ? ['y', 'yes', 'true', '1'].includes(key(v))
+          : NUMERIC.includes(c.widget) ? Number(v.replace(/,/g, '')) : v.trim();
+      });
+      return r;
+    });
+    if (added.length) onChange([...rows, ...added]);
+  };
+  const tool = 'h-8 w-8 flex items-center justify-center rounded-full bg-slate-50 text-slate-500 hover:bg-[#6a96f7]/10 hover:text-[#2a54c0] disabled:opacity-40';
+
+  const cell = 'w-full px-2 py-1.5 text-[13px] rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/15 disabled:bg-slate-50 disabled:text-slate-500';
+
+  const render = (col: GridColumn, row: Row, i: number) => {
+    const v = row[col.name];
+    const off = disabled || col.readOnly;
+    const bad = errors?.[`${i}.${col.name}`] ? ' border-red-400 bg-red-50/40' : '';
+    if (col.calc !== undefined && col.readOnly) {
+      const r = cellValue(col, row, parent);
+      return <div className="px-2 py-1.5 text-right text-[13px] tabular-nums text-slate-700">{r == null || r === '' ? '—' : fmt(num(r), col.widget)}</div>;
+    }
+    switch (col.widget) {
+      case 'item': {
+        const locnField = depField(col, 'locn');
+        const locn = locnField?.startsWith('$parent.') ? asStr(parent[locnField.slice(8)]) : asStr(row[locnField ?? '']);
+        return (
+          <ItemPicker className={cell + bad} value={asStr(v)} locn={locn}
+            onChange={code => set(i, { [col.name]: code })}
+            onPick={hit => {
+              // Fill the columns that follow this item while they're still blank (UOM, description).
+              const patch: Row = { [col.name]: hit.itemCode };
+              for (const c of grid.columns) {
+                if (depField(c, 'itemCode') === col.name && c.widget === 'uom' && !asStr(row[c.name]) && hit.uomCode) patch[c.name] = hit.uomCode;
+                if (depField(c, 'itemName') === col.name && !asStr(row[c.name])) patch[c.name] = hit.itemName;
+              }
+              set(i, patch);
+            }} />
+        );
+      }
+      case 'uom':
+        return <ItemUomPicker className={cell + bad} itemCode={asStr(row[depField(col, 'itemCode') ?? ''])} value={asStr(v)} disabled={off}
+          onChange={u => set(i, { [col.name]: u })} />;
+      case 'toggle':
+        return (
+          <div className="flex justify-center">
+            <input type="checkbox" checked={v === true} disabled={off} onChange={e => set(i, { [col.name]: e.target.checked })}
+              className="h-4 w-4 accent-[#2a54c0]" />
+          </div>
+        );
+      case 'select':
+        return (
+          <select className={cell + bad} value={asStr(v)} disabled={off} onChange={e => set(i, { [col.name]: e.target.value })}>
+            <option value=""></option>
+            {(col.options ?? loaded[col.name] ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        );
+      case 'number': case 'money': case 'qty':
+        return <input className={`${cell}${bad} text-right tabular-nums`} type="number" step="any" value={asStr(v)} disabled={off}
+          min={col.min} max={col.max}
+          onChange={e => set(i, { [col.name]: e.target.value === '' ? null : Number(e.target.value) })} />;
+      default:
+        return <input className={cell + bad} value={asStr(v)} disabled={off} maxLength={col.maxLength}
+          onChange={e => set(i, { [col.name]: col.upper ? e.target.value.toUpperCase() : e.target.value })} />;
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-slate-100 bg-white">
+        <button type="button" onClick={add} disabled={disabled} title="Add line" className={tool}><Plus size={16} /></button>
+        <button type="button" onClick={exportCsv} title="Export to Excel (CSV)" className={tool}><Sheet size={15} /></button>
+        <button type="button" onClick={print} title="Print lines" className={tool}><Printer size={15} /></button>
+        <button type="button" onClick={() => setShowFilters(v => !v)} title="Filter by column"
+          className={`${tool} ${showFilters ? 'text-[#2a54c0] bg-[#6a96f7]/10' : ''}`}><Filter size={15} /></button>
+        <button type="button" onClick={() => fileRef.current?.click()} disabled={disabled} title="Import lines from a CSV file (header row = column names)" className={tool}><Upload size={15} /></button>
+        <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
+          onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importCsv(f); }} />
+        <div className="ml-auto flex items-center rounded-full border border-slate-200 bg-white pl-3 pr-1 focus-within:border-[#6a96f7]">
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search"
+            className="w-40 sm:w-56 py-1.5 text-[13px] bg-transparent outline-none" />
+          <span className="h-6 w-px bg-slate-200 mx-1" />
+          <Search size={15} className="mx-1.5 text-slate-400" />
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-max text-[13px]">
+          <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400">
+            <tr>
+              <th className="px-2 py-2 w-14 text-right font-medium whitespace-nowrap">Sl.No.</th>
+              {grid.columns.map(c => (
+                <th key={c.name} title={c.help} className={`px-2 py-2 font-medium whitespace-nowrap ${['number', 'money', 'qty'].includes(c.widget) || c.calc !== undefined ? 'text-right' : c.widget === 'toggle' ? 'text-center' : 'text-left'}`}
+                  style={{ minWidth: minWidth(c) }}>
+                  {c.label}{c.required && ' *'}
+                </th>
+              ))}
+              <th className="w-8" />
+            </tr>
+            {showFilters && (
+              <tr className="bg-white normal-case tracking-normal">
+                <th />
+                {grid.columns.map(c => (
+                  <th key={c.name} className="px-1.5 py-1 font-normal">
+                    <input value={filters[c.name] ?? ''} onChange={e => setFilters(prev => ({ ...prev, [c.name]: e.target.value }))}
+                      placeholder="Filter" className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 outline-none focus:border-[#6a96f7]" />
+                  </th>
+                ))}
+                <th />
+              </tr>
+            )}
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {visible.map(({ row, i }) => (
+              <tr key={i} className="align-top">
+                <td className="px-2 py-2.5 text-xs text-right text-slate-400 tabular-nums">{i + 1}</td>
+                {grid.columns.map(c => <td key={c.name} className="px-1.5 py-1" style={{ minWidth: minWidth(c) }}>{render(c, row, i)}</td>)}
+                <td className="px-1 py-1.5 text-right">
+                  {!disabled && (
+                    <button type="button" onClick={() => remove(i)} title="Remove line" className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50">
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {visible.length === 0 && (
+              <tr><td colSpan={grid.columns.length + 2} className="px-3 py-6 text-left text-sm font-medium text-slate-500">
+                {rows.length === 0 ? 'No records to display' : 'No lines match the search.'}
+              </td></tr>
+            )}
+          </tbody>
+          {totals.length > 0 && rows.length > 0 && (
+            <tfoot className="bg-slate-50/80 border-t border-slate-200">
+              <tr>
+                <td />
+                {grid.columns.map(c => (
+                  <td key={c.name} className="px-2 py-2 text-right text-[13px] font-semibold tabular-nums text-slate-700">
+                    {c.total === 'SUM' ? fmt(columnTotal(grid, c.name, rows, parent), c.widget) : ''}
+                  </td>
+                ))}
+                <td />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+}

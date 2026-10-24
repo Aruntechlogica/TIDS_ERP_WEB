@@ -1,20 +1,31 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
-  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft,
+  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical, ChevronUp, ChevronDown, Save, RotateCcw,
 } from 'lucide-react';
-import {
-  listMaster, listMasterPage, getMaster, createMaster, updateMaster, deleteMaster, rowId, ApiError, type MasterRow,
-} from '../lib/master';
-import type { MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
+import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
+import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
 import { getActiveCompCode } from '../lib/companies';
 import SearchableSelect from './SearchableSelect';
+import { evaluate, truthy } from '../lib/ui/logic';
+import { isSuperAdmin } from '../lib/auth';
+import MetaGrid from './MetaGrid';
+import { cellValue, columnTotal } from '../lib/ui/grid';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
 const GRADIENT = `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})`;
+// Tabbed document forms (metadata TAB sections): the purple → pink pills of the document pages.
+const DOC_GRADIENT = 'linear-gradient(90deg, #6d3ba3, #e3297b)';
 
 const asStr = (v: unknown) => (v == null ? '' : String(v));
+
+/** Screen URLs: metadata screens pass their own (/ui/...); registered masters use /m/<key>. */
+const routesFor = (cfg: MasterConfig) => cfg.routes ?? {
+  list: `/m/${cfg.key}`,
+  create: `/m/${cfg.key}/new`,
+  edit: (id: string) => `/m/${cfg.key}/${encodeURIComponent(id)}/edit`,
+};
 
 /** Group fields by their `section`, preserving first-seen order. Unsectioned fields share one group. */
 function groupFields(fields: MasterFieldConfig[]): { name?: string; fields: MasterFieldConfig[] }[] {
@@ -43,13 +54,19 @@ function emptyForm(cfg: MasterConfig): MasterRow {
       : field.type === 'select' ? (field.options?.[0]?.value ?? '')
       : '';
   }
+  // A document starts with the lines it must have (e.g. one empty item row).
+  if (cfg.grids) f._lines = Object.fromEntries(cfg.grids.map(g => [g.source, g.minRows > 0 ? [g.newRow()] : []]));
   return f;
 }
+
+type Lines = Record<string, MasterRow[]>;
 
 // ═══════════════════════ List page (/m/:key) ═══════════════════════
 export default function MasterPage({ config }: { config: MasterConfig }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const api = config.api ?? masterApi;
+  const routes = routesFor(config);
   const PAGE = 30;
   const [rows, setRows] = useState<MasterRow[]>([]);
   const [total, setTotal] = useState<number | null>(0);   // null = unknown (large master)
@@ -69,23 +86,23 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
     const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      const p = await listMasterPage(config.key, { search: term, offset: 0, limit: PAGE });
+      const p = await api.page(config.key, { search: term, offset: 0, limit: PAGE });
       if (seq !== loadSeq.current) return;   // a newer request superseded this one
       setRows(p.rows); setTotal(p.total); setHasMore(p.hasMore);
     } catch (e) { if (seq === loadSeq.current) { flash('err', (e as Error).message); setRows([]); setTotal(0); setHasMore(false); } }
     finally { if (seq === loadSeq.current) setLoading(false); }
-  }, [config.key]);
+  }, [config.key, api]);
 
   // Next page — appended. Fired by the scroll handler when near the bottom.
   const loadMore = useCallback(async () => {
     if (loadingMore || loading || !hasMore) return;
     setLoadingMore(true);
     try {
-      const p = await listMasterPage(config.key, { search, offset: rows.length, limit: PAGE });
+      const p = await api.page(config.key, { search, offset: rows.length, limit: PAGE });
       setRows(prev => [...prev, ...p.rows]); setTotal(p.total); setHasMore(p.hasMore);
     } catch (e) { flash('err', (e as Error).message); }
     finally { setLoadingMore(false); }
-  }, [config.key, search, rows.length, hasMore, loading, loadingMore]);
+  }, [config.key, api, search, rows.length, hasMore, loading, loadingMore]);
 
   useEffect(() => { setSearch(''); setConfirmDel(null); }, [config.key]);
 
@@ -134,7 +151,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
     if (!confirmDel) return;
     setDeleting(true);
     try {
-      await deleteMaster(config.key, confirmDel.id);
+      await api.remove(config.key, confirmDel.id);
       setConfirmDel(null);
       flash('ok', `${confirmDel.label} deleted.`);
       loadFirst(search);
@@ -163,7 +180,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
             </button>
             <span className="w-px h-6 bg-slate-200" />
             <button
-              onClick={() => navigate(`/m/${config.key}/new`)}
+              onClick={() => navigate(routes.create)}
               className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm hover:shadow-md hover:-translate-y-px transition-all"
               style={{ background: GRADIENT }}
             >
@@ -193,7 +210,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
               <tbody className="divide-y divide-slate-100">
                 {visibleRows.map(r => {
                   const id = rowId(r, config.keyFields);
-                  const openEdit = () => navigate(`/m/${config.key}/${encodeURIComponent(id)}/edit`);
+                  const openEdit = () => navigate(routes.edit(id));
                   return (
                     <tr
                       key={id}
@@ -266,9 +283,13 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const navigate = useNavigate();
   const { id: routeId = '' } = useParams();
   const isEdit = mode === 'edit';
-  const backTo = `/m/${config.key}`;
+  const api = config.api ?? masterApi;
+  const routes = routesFor(config);
+  const backTo = routes.list;
 
   const [form, setForm] = useState<MasterRow>(emptyForm(config));
+  /** The form as loaded (or blank): what Cancel on a tabbed document form goes back to. */
+  const original = useRef<MasterRow>(form);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -277,7 +298,14 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   // Sectioned fields become tabs; unsectioned ones stay pinned above them, since
   // the key and name identify the record whichever tab you are on.
-  const groups = useMemo(() => groupFields(config.fields), [config.fields]);
+  // A tabbed document form (metadata TAB sections) places its fields by tab; the summary card's
+  // fields sit top right. Neither belongs to the generic section groups below.
+  const docTabs = config.tabs;
+  const pinned = useMemo(() => new Set(config.summary?.fields ?? []), [config.summary]);
+  const [docTab, setDocTab] = useState<string | undefined>(undefined);
+  const activeDocTab = docTab && docTabs?.includes(docTab) ? docTab : docTabs?.[0];
+  const [summaryOpen, setSummaryOpen] = useState(!config.summary?.collapsed);
+  const groups = useMemo(() => groupFields(config.fields.filter(f => !f.hidden && !f.tab && !pinned.has(f.name))), [config.fields, pinned]);
   const baseGroups = useMemo(() => groups.filter(g => !g.name), [groups]);
   const tabGroups = useMemo(() => groups.filter(g => !!g.name), [groups]);
   const [tab, setTab] = useState<string | undefined>(undefined);
@@ -286,19 +314,31 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   // Tabs earn their keep only on a form long enough to scroll. Roughly five rows of
   // the three-column grid fit without scrolling, so anything under this stays stacked
   // — today that is every master except Customer (49 fields) and Term (35).
-  const useTabs = tabGroups.length > 1 && config.fields.length > 16;
+  const useTabs = tabGroups.length > 1 && config.fields.filter(f => !f.hidden).length > 16;
 
   useEffect(() => {
     if (isEdit && routeId) {
-      getMaster(config.key, routeId)
-        .then(d => setForm({ ...emptyForm(config), ...d }))
+      api.get(config.key, routeId)
+        .then(d => { const loaded = { ...emptyForm(config), ...d }; original.current = loaded; setForm(loaded); })
         .catch(e => setErr((e as Error).message))
         .finally(() => setLoading(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.key, routeId, isEdit]);
 
-  const set = (name: string, v: unknown) => {
+  /** `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options. */
+  const set = (name: string, v: unknown, picked?: LookupOption) => {
+    const fill = (picked ?? lookupOptsRef.current[name]?.find(o => o.value === v))?.fill;
+    // A reference pick (a return's invoice) reloads its grid with the reference's lines.
+    const pull = config.fields.find(f => f.name === name)?.pull;
+    if (pull && asStr(v)) {
+      pull.load(asStr(v))
+        .then(rows => {
+          const g = config.grids?.find(x => x.source === pull.into);
+          setLines(pull.into, rows.map(r => ({ ...(g?.newRow() ?? {}), ...r })));
+        })
+        .catch(e => setErr((e as Error).message));
+    }
     setForm(prev => {
       const next = { ...prev, [name]: v };
       // Clear dependents: a sub account valid for the old main account is not
@@ -306,7 +346,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       for (const dep of config.fields) {
         const fb = dep.optionsFrom?.filterBy;
         const parents = fb ? (Array.isArray(fb) ? fb : [fb]) : [];
-        if (parents.some(c => c.field === name)) next[dep.name] = '';
+        if (parents.some(c => c.field === name) || dep.lookup?.deps.includes(name)) next[dep.name] = '';
         // Mirror the source into fields that track it, but only while the user
         // hasn't typed their own value (still blank or still equal to the old source).
         if (dep.mirrorFrom === name) {
@@ -314,6 +354,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           if (cur === undefined || cur === '' || cur === prev[name]) next[dep.name] = v;
         }
       }
+      // What picking the option copies (a customer's address, a currency's rate) — after the
+      // clearing above, so a filled field that also depends on this one keeps its new value.
+      if (fill) Object.assign(next, fill);
       return next;
     });
     setFieldErr(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
@@ -325,8 +368,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
    * would look like it failed for no reason.
    */
   const revealField = (name: string) => {
-    const section = config.fields.find(f => f.name === name)?.section;
-    if (section) setTab(section);
+    const target = config.fields.find(f => f.name === name);
+    if (target?.tab) setDocTab(target.tab);
+    else if (target?.section) setTab(target.section);
     // Two frames: the first lets React paint the newly selected tab, the second
     // runs once the field actually exists in the DOM.
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -344,6 +388,12 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const showSaveError = (e: unknown) => {
     const err = e as ApiError;
     const field = err?.field;
+    const line = field?.match(/^(\w+)\.(\d+)\.(\w+)$/);
+    if (line) {
+      setGridErr(prev => ({ ...prev, [line[1]]: { [`${line[2]}.${line[3]}`]: err.message } }));
+      setErr(err.message);
+      return;
+    }
     if (field && config.fields.some(f => f.name === field)) {
       const label = config.fields.find(f => f.name === field)!.label;
       const msg = err.message.replace(new RegExp(`^${field}\b`), label);
@@ -355,11 +405,64 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     }
   };
 
-  const submit = async () => {
+  // Metadata rules and formulas, judged on the live form. "$ctx.x" reads the screen's context
+  // (active company, user); "$sum:src.field" totals a line grid. The server applies the same ones.
+  const lines = (form._lines ?? {}) as Lines;
+  const vars = (n: string): unknown => {
+    if (n.startsWith('$ctx.')) return config.ruleContext?.[n.slice(5)];
+    if (n.startsWith('$sum:')) {
+      const [src, fld] = n.slice(5).split('.');
+      const g = config.grids?.find(x => x.source === src);
+      return g ? columnTotal(g, fld, lines[src] ?? [], form) : 0;
+    }
+    return form[n];
+  };
+  const rule = (r: unknown) => { try { return truthy(evaluate(r, vars)); } catch { return false; } };
+  const calcValue = (f: MasterFieldConfig) => { try { return evaluate(f.calc, vars); } catch { return null; } };
+  // A stored record its lock rule matches (e.g. a confirmed document) is read-only.
+  const locked = isEdit && !loading && !!config.lock && rule(config.lock.rule);
+  const isVisible = (f: MasterFieldConfig) => !f.hidden && (f.rules?.visible === undefined || rule(f.rules.visible));
+  const isRequired = (f: MasterFieldConfig) => !!f.required || (f.rules?.required !== undefined && rule(f.rules.required));
+  const isDisabled = (f: MasterFieldConfig) =>
+    locked || f.disabled === true || (isEdit && (config.keyFields.includes(f.name) || !!f.readonlyOnEdit))
+    || (f.rules?.readOnly !== undefined && rule(f.rules.readOnly));
+
+  // Line problems, per grid: "rowIndex.field" → message.
+  const [gridErr, setGridErr] = useState<Record<string, Record<string, string>>>({});
+  const setLines = (src: string, rows: MasterRow[]) => {
+    setForm(prev => ({ ...prev, _lines: { ...((prev._lines ?? {}) as Lines), [src]: rows } }));
+    setGridErr(prev => (prev[src] ? { ...prev, [src]: {} } : prev));
+  };
+
+  /** Checks lines before a save; returns the first problem (also marked on its cell). */
+  const checkLines = (): string | null => {
+    const errs: Record<string, Record<string, string>> = {};
+    let first: string | null = null;
+    for (const g of config.grids ?? []) {
+      const rows = lines[g.source] ?? [];
+      if (rows.length < g.minRows) { first ??= g.minRows === 1 ? 'At least one line is required.' : `At least ${g.minRows} lines are required.`; continue; }
+      rows.forEach((row, i) => {
+        for (const c of g.columns) {
+          const v = c.calc !== undefined ? cellValue(c, row, form) : row[c.name];
+          const msg = c.required && asStr(v).trim() === '' ? `${c.label} is required.`
+            : c.min !== undefined && v !== null && v !== '' && Number(v) < c.min ? `${c.label} must be at least ${c.min}.`
+            : c.max !== undefined && v !== null && v !== '' && Number(v) > c.max ? `${c.label} must be at most ${c.max}.`
+            : null;
+          if (msg) { (errs[g.source] ??= {})[`${i}.${c.name}`] = msg; first ??= `Line ${i + 1}: ${msg}`; }
+        }
+      });
+    }
+    setGridErr(errs);
+    return first;
+  };
+
+  /** Client-side checks before any save (or dry run). False = something is shown to fix. */
+  const validate = (): boolean => {
     const fe: Record<string, string> = {};
     for (const field of config.fields) {
+      if (!isVisible(field)) continue;   // a field the user can't see is one they can't fix
       const val = asStr(form[field.name]).trim();
-      if (field.required && !val) fe[field.name] = `${field.label} is required.`;
+      if (isRequired(field) && !val) fe[field.name] = `${field.label} is required.`;
       else if (field.maxLength && val.length > field.maxLength) fe[field.name] = `Maximum ${field.maxLength} characters.`;
     }
     setFieldErr(fe);
@@ -370,29 +473,69 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       // The form scrolls inside a fixed-height card, so an invalid field can sit
       // off-screen. Bring the first one into view and focus it.
       revealField(bad[0]);
-      return;
+      return false;
     }
+    const lineProblem = checkLines();
+    if (lineProblem) { setErr(lineProblem); return false; }
+    return true;
+  };
 
+  /** SuperAdmin: run the whole save on the server — triggers included — and roll it back. */
+  const [trying, setTrying] = useState(false);
+  const dryRun = async () => {
+    if (!api.dryRun || !validate()) return;
+    setTrying(true); setErr('');
+    try {
+      const r = await api.dryRun(config.key, isEdit ? routeId : null, form);
+      const shown = asStr(r[config.displayField]);
+      setOk(`Dry run passed — the database accepted it${shown ? ` (${config.displayField} would be ${shown})` : ''}. Nothing was saved.`);
+      setTimeout(() => setOk(''), 6000);
+    } catch (e) { showSaveError(e); }
+    finally { setTrying(false); }
+  };
+
+  /** A record action (Confirm, Print …): asks first when it should, then reloads with what the server returns. */
+  const [acting, setActing] = useState('');
+  const runAction = async (a: FormAction) => {
+    if (a.confirm && !window.confirm(a.confirm)) return;
+    setActing(a.id); setErr('');
+    try {
+      const row = await a.run(form);
+      if (row) {
+        setForm({ ...emptyForm(config), ...row });
+        setOk(`${a.label} done.`);
+        setTimeout(() => setOk(''), 4000);
+      }
+    } catch (e) { showSaveError(e); }
+    finally { setActing(''); }
+  };
+
+  const submit = async () => {
+    if (!validate()) return;
     setSaving(true); setErr('');
     try {
       if (isEdit) {
-        await updateMaster(config.key, routeId, form);
+        await api.update(config.key, routeId, form);
         // Stay on the edit form after saving; refresh from the server so any
         // DB-side changes (computed columns, trims) are reflected, and show an
         // in-place success toast instead of bouncing back to the list.
-        try { setForm({ ...emptyForm(config), ...(await getMaster(config.key, routeId)) }); } catch { /* keep current form */ }
+        try {
+          const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
+          original.current = fresh;
+          setForm(fresh);
+        } catch { /* keep current form */ }
         setSaving(false);
         const msg = `${config.title} updated.`;
         setOk(msg);
         setTimeout(() => setOk(''), 4000);
       } else {
-        const saved = await createMaster(config.key, form);
+        const saved = await api.create(config.key, form);
         // A master with a child panel continues straight to its edit page — children
         // can only be added once the parent exists, so bouncing to the list would
         // force the user to find and reopen the record they just created.
-        if (config.renderExtra) {
+        if (config.renderExtra || config.grids?.length) {
           const id = rowId(saved ?? form, config.keyFields);
-          navigate(`/m/${config.key}/${encodeURIComponent(id)}/edit`,
+          navigate(routes.edit(id),
             { replace: true, state: { flash: `${config.title} created.` } });
         } else {
           navigate(backTo, { state: { flash: `${config.title} created.` } });
@@ -419,8 +562,42 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     return () => { live = false; };
   }, [config.fields]);
 
+  // Metadata lookups load from the server, and again whenever a field they depend on changes
+  // (City reloads when Country changes). Keyed by the dependency values, so an unrelated
+  // keystroke never refetches.
+  const [lookupOpts, setLookupOpts] = useState<Record<string, LookupOption[]>>({});
+  const lookupOptsRef = useRef(lookupOpts);
+  lookupOptsRef.current = lookupOpts;
+  const formRef = useRef(form);
+  formRef.current = form;
+  const lookupKeys = useRef<Record<string, string>>({});
+  const lookupDepsKey = config.fields.filter(f => f.lookup)
+    .map(f => `${f.name}=${f.lookup!.deps.map(d => asStr(form[d])).join('|')}`).join(';');
+  useEffect(() => {
+    for (const f of config.fields) {
+      if (!f.lookup) continue;
+      const k = f.lookup.deps.map(d => asStr(form[d])).join('|');
+      if (lookupKeys.current[f.name] === k) continue;
+      lookupKeys.current[f.name] = k;
+      // Apply only if the parent values haven't moved on since — a slow answer for the old
+      // Country must not overwrite the cities of the new one.
+      const current = () => lookupKeys.current[f.name] === k;
+      f.lookup.load(form)
+        .then(opts => {
+          if (!current()) return;
+          setLookupOpts(prev => ({ ...prev, [f.name]: opts }));
+          // A required dependent list with exactly one valid choice (the customer's only term or
+          // currency) is picked for the user — through set(), so its fill applies too.
+          if (f.required && f.lookup!.deps.length > 0 && opts.length === 1 && !asStr(formRef.current[f.name])) set(f.name, opts[0].value, opts[0]);
+        })
+        .catch(e => { if (current()) setErr((e as Error).message); });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookupDepsKey, config.fields]);
+
   /** Options for a lookup field, narrowed by its `filterBy` parent when it has one. */
   const optionsFor = (f: MasterFieldConfig) => {
+    if (f.lookup) return lookupOpts[f.name] ?? [];
     const src = f.optionsFrom;
     if (!src) return undefined;
     let rows = lookupRows[f.name] ?? [];
@@ -453,14 +630,14 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
    */
   const renderFields = (fields: MasterFieldConfig[]) => (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-4">
-      {fields.map(f => (
+      {fields.filter(isVisible).map(f => (
         // Every field — textareas included — occupies one grid column, so the form
         // reads as a uniform grid rather than a mix of full-width and standard boxes.
         <div key={f.name} data-field={f.name}>
           <FieldInput
-            f={f}
-            value={form[f.name]}
-            disabled={f.disabled === true || (isEdit && config.keyFields.includes(f.name))}
+            f={isRequired(f) === !!f.required ? f : { ...f, required: isRequired(f) }}
+            value={f.calc !== undefined ? calcValue(f) : form[f.name]}
+            disabled={isDisabled(f)}
             invalid={!!fieldErr[f.name]}
             onChange={v => set(f.name, v)}
             labelCls={label}
@@ -477,11 +654,87 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   const formBody = (
     <div className="flex-1 min-h-0 overflow-auto px-6 py-6">
+      {locked && (
+        <div className="flex items-center gap-2 mb-5 px-4 py-2.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
+          <AlertTriangle size={15} className="shrink-0" /> {config.lock!.message}
+        </div>
+      )}
       {/* ONE uniform grid for every field, so each input is exactly one column wide
           regardless of which section it belongs to. Section titles are full-width
           separator rows inside the same grid rather than nested cards — nesting was
           what made some inputs twice the width of others. */}
       {renderFields(baseGroups.flatMap(g => g.fields))}
+
+      {/* Tabbed document form: pill tabs on the left, the summary card pinned on the right; the
+          active tab's sections below (a titled section gets a heading). A warning mark flags a tab
+          with an error, or a required field still empty, so nothing missing hides behind a tab. */}
+      {docTabs && (
+        <>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {docTabs.map(tb => {
+                const on = tb === activeDocTab;
+                const warn = config.fields.some(f => f.tab === tb && isVisible(f)
+                  && (!!fieldErr[f.name] || (isRequired(f) && !isDisabled(f) && !asStr(form[f.name]).trim())));
+                return (
+                  <button key={tb} type="button" onClick={() => setDocTab(tb)}
+                    className={`flex items-center gap-1.5 px-5 py-2 rounded-full text-sm whitespace-nowrap transition-all ${
+                      on ? 'text-white font-semibold shadow-md' : 'bg-white text-slate-700 shadow-[0_1px_6px_rgba(15,23,42,0.08)] hover:bg-slate-50'}`}
+                    style={on ? { background: DOC_GRADIENT } : undefined}>
+                    {tb}
+                    {warn && <AlertTriangle size={14} className={on ? 'text-amber-300' : 'text-amber-500'} />}
+                  </button>
+                );
+              })}
+            </div>
+            {config.summary && (() => {
+              const [head, ...rest] = config.summary.fields.map(n => config.fields.find(f => f.name === n)).filter((f): f is MasterFieldConfig => !!f);
+              if (!head) return null;
+              const shown = (f: MasterFieldConfig) => {
+                const v = f.calc !== undefined ? calcValue(f) : form[f.name];
+                const n = typeof v === 'number' ? v : Number(v);
+                return v == null || v === '' || Number.isNaN(n) ? asStr(v) || '0.00'
+                  : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+              };
+              return (
+                <div className="w-full sm:w-auto sm:min-w-[290px] rounded-lg border border-slate-200 bg-white shadow-sm">
+                  <button type="button" onClick={() => rest.length && setSummaryOpen(o => !o)}
+                    className="w-full flex items-center gap-6 px-4 py-3 text-left" title={config.summary.title}>
+                    <span className="text-sm font-semibold text-emerald-900">{head.label}</span>
+                    <span className="ml-auto text-sm font-semibold tabular-nums text-emerald-900">{shown(head)}</span>
+                    {rest.length > 0 && (summaryOpen
+                      ? <ChevronDown size={16} className="text-[#2a54c0]" />
+                      : <ChevronUp size={16} className="text-[#2a54c0]" />)}
+                  </button>
+                  {summaryOpen && rest.length > 0 && (
+                    <div className="px-4 pb-3 pt-1 border-t border-slate-100 space-y-1.5">
+                      {rest.map(f => (
+                        <div key={f.name} className="flex items-center text-xs text-slate-500" title={f.description}>
+                          <span>{f.label}</span>
+                          <span className="ml-auto tabular-nums text-slate-700">{shown(f)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+          <div className="pt-5">
+            {groupFields(config.fields.filter(f => f.tab === activeDocTab && !f.hidden)).map((g, i) => (
+              <Fragment key={g.name ?? `untitled-${i}`}>
+                {g.name && (
+                  <div className="flex items-center gap-3 mt-2 mb-4">
+                    <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: DOC_GRADIENT }}>{g.name}</span>
+                    <span className="flex-1 h-px bg-slate-100" />
+                  </div>
+                )}
+                {renderFields(g.fields)}
+              </Fragment>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* Short masters keep the stacked headings. Tabs exist to save scrolling, and
           on a form that already fits they only add a click and hide fields. */}
@@ -528,6 +781,20 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           </div>
         </>
       )}
+
+      {/* Document lines (metadata LINE sources), full width under the header fields. */}
+      {config.grids?.map(g => (
+        <Fragment key={g.source}>
+          <div className="flex items-center gap-3 mt-6 mb-3">
+            <span className={`px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm ${docTabs ? 'px-4 py-1.5 text-sm font-semibold' : ''}`}
+              style={{ background: docTabs ? DOC_GRADIENT : GRADIENT }}>{g.title}</span>
+            <span className="text-xs text-slate-400">{(lines[g.source] ?? []).length} line{(lines[g.source] ?? []).length === 1 ? '' : 's'}</span>
+            <span className="flex-1 h-px bg-slate-100" />
+          </div>
+          <MetaGrid grid={g} rows={lines[g.source] ?? []} parent={form} disabled={locked} errors={gridErr[g.source]}
+            onChange={rows => setLines(g.source, rows)} />
+        </Fragment>
+      ))}
     </div>
   );
 
@@ -562,7 +829,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           </button>
           <div className="min-w-0">
             <h1 className="text-base font-semibold text-slate-800 leading-tight tracking-tight">
-              {isEdit ? `Edit ${config.title}` : `New ${config.title}`}
+              {docTabs ? `${isEdit ? 'Edit' : 'Add New'} ${config.title} Details` : isEdit ? `Edit ${config.title}` : `New ${config.title}`}
             </h1>
             <p className="text-xs text-slate-400 truncate">
               <Link to={backTo} className="hover:text-[#2a54c0]">{config.title}</Link>
@@ -591,11 +858,56 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         )}
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
-          <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">Cancel</button>
-          <button onClick={submit} disabled={saving || loading} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
-            {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-            {isEdit ? 'Save Changes' : `Create ${config.title}`}
-          </button>
+          {/* Record actions sit on the left; they act on the saved record, so only once it exists. */}
+          {isEdit && !loading && config.formActions && (
+            <div className="mr-auto flex flex-wrap gap-2">
+              {config.formActions.map(a => {
+                const Icon = a.icon;
+                return (
+                  <button key={a.id} onClick={() => runAction(a)} disabled={!!acting || saving || (a.enable !== undefined && !rule(a.enable))}
+                    className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50">
+                    {acting === a.id ? <Loader2 size={15} className="animate-spin" /> : Icon && <Icon size={15} />} {a.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!docTabs && (
+            <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">{locked ? 'Close' : 'Cancel'}</button>
+          )}
+          {!locked && api.dryRun && isSuperAdmin() && (
+            <button onClick={dryRun} disabled={trying || saving || loading} title="Run the whole save on the server — triggers included — then roll it back"
+              className="px-4 py-2 rounded-lg text-sm font-medium text-[#2a54c0] border border-[#6a96f7]/60 bg-white hover:bg-[#6a96f7]/[0.06] flex items-center gap-2 disabled:opacity-60">
+              {trying ? <Loader2 size={15} className="animate-spin" /> : <FlaskConical size={15} />} Dry run
+            </button>
+          )}
+          {/* A tabbed document form ends Save · Cancel (back to the loaded values) · Close (back to the list). */}
+          {docTabs && (
+            <>
+              {!locked && (
+                <button onClick={submit} disabled={saving || loading}
+                  className="px-5 py-2 rounded-full text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 hover:bg-emerald-100 flex items-center gap-2 disabled:opacity-60 transition-all">
+                  {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save
+                </button>
+              )}
+              {!locked && (
+                <button onClick={() => { setForm(original.current); setFieldErr({}); setGridErr({}); setErr(''); }} disabled={saving || loading}
+                  className="px-5 py-2 rounded-full text-sm font-medium text-amber-700 bg-amber-50 border border-amber-100 hover:bg-amber-100 flex items-center gap-2 disabled:opacity-60 transition-all">
+                  <RotateCcw size={15} /> Cancel
+                </button>
+              )}
+              <button onClick={() => navigate(backTo)}
+                className="px-5 py-2 rounded-full text-sm font-medium text-rose-700 bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center gap-2 transition-all">
+                <X size={15} /> Close
+              </button>
+            </>
+          )}
+          {!locked && !docTabs && (
+            <button onClick={submit} disabled={saving || loading} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
+              {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+              {isEdit ? 'Save Changes' : `Create ${config.title}`}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -696,7 +1008,7 @@ function FieldInput({
             options={options ?? (f.options ?? []).map(o => ({ value: o.value, label: o.label }))}
             disabled={disabled}
             placeholder={f.placeholder ?? 'Select…'}
-            emptyText={f.optionsFrom ? 'Loading…' : 'No options'}
+            emptyText={f.optionsFrom || f.lookup ? 'Loading…' : 'No options'}
           />
         </div>
       </>

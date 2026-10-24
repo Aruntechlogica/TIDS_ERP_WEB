@@ -1,0 +1,958 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Dapper;
+using ERP.Application.Common.Interfaces;
+using ERP.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+
+namespace ERP.API.Metadata;
+
+/// <summary>
+/// The signed-in user's context from the JWT — what {"ctx":…} metadata refers to — plus the
+/// params of the menu the screen was opened from ({"txnCode":"MRI"}) — what {"menu":…} refers to.
+/// </summary>
+public sealed record UiRequestCtx(string? UserId, string? CompCode, string? GroupId, string? ClientId,
+    IReadOnlyDictionary<string, string?>? MenuParams = null)
+{
+    public object? Get(string name) => name switch
+    {
+        "compCode" => CompCode,
+        "userId" => UserId,
+        "groupId" => GroupId,
+        "clientId" => ClientId,
+        _ => null,
+    };
+
+    public string? Menu(string name) => MenuParams?.GetValueOrDefault(name);
+}
+
+/// <summary>HTTP status + body, so the controller stays a thin mapping.</summary>
+public sealed record UiDataResult(int Status, object? Body)
+{
+    public static UiDataResult Ok(object? body) => new(200, body);
+    public static UiDataResult NotFound(string msg) => new(404, msg);
+    public static UiDataResult Bad(UiFieldError e) => new(400, new { field = e.Field, message = e.Message });
+}
+
+/// <summary>A document being saved — header and lines by field id, in database types. What hooks see and may change.</summary>
+public sealed class UiDocument
+{
+    public required Dictionary<string, object?> Header { get; init; }
+    public required Dictionary<string, List<Dictionary<string, object?>>> Lines { get; init; }
+    /// <summary>The whole header as it stands in this save: stored values overlaid with what was sent and computed.</summary>
+    public IReadOnlyDictionary<string, object?>? Current { get; init; }
+}
+
+/// <summary>
+/// The generic data API behind every metadata screen: list/page, get, create, update, delete and
+/// lookups, for any table a published definition names — no entity class, no controller per
+/// screen. Masters are one row; documents are a header (MAIN source) plus LINE sources, read and
+/// saved together in one transaction. Response shapes match /api/master (camelCase field ids,
+/// Y/N as booleans, yyyy-MM-dd dates, {field, message} errors); a document's lines travel under
+/// "_lines": { "&lt;sourceId&gt;": [ rows ] }.
+///
+/// Safety: every identifier in the SQL comes from a published definition that UiCompiler checked
+/// against the data dictionary, re-checked by <see cref="IdentRx"/> when the plan is built; every
+/// value is a bind parameter. Speed: the SQL for a screen is built once per published version; a
+/// list page is one round trip (exact total via COUNT(*) OVER ()); a document save fetches all its
+/// line keys in one query and inserts all its lines in one INSERT … SELECT, so a 50-line document costs
+/// a handful of round trips, not 50+ (each is ~70 ms to the remote database).
+/// </summary>
+public sealed partial class UiDataEngine
+{
+    public const string LinesKey = "_lines";
+
+    private readonly ERPDbContext _db;
+    private readonly ISqlQuery _sql;
+    private readonly IMemoryCache _cache;
+    private readonly IReadOnlyDictionary<string, IScreenHook> _hooks;
+
+    // Tables up to this size get an exact total with their page; bigger ones use hasMore.
+    private const long CountTotalUpTo = 50_000;
+    // Cached lookups (STATIC / COMPANY) are loaded whole; searched ones (NONE) use LKP_MAX_ROWS.
+    private const int CachedLookupRows = 5_000;
+    private static readonly TimeSpan LookupTtl = TimeSpan.FromMinutes(5);
+    // Rows per INSERT statement — well inside Oracle's bind limit even for wide line tables.
+    private const int InsertChunk = 200;
+
+    private static readonly ConditionalWeakTable<UiScreenDef, ScreenPlan> Plans = new();
+
+    public UiDataEngine(ERPDbContext db, ISqlQuery sql, IMemoryCache cache, IEnumerable<IScreenHook> hooks)
+    {
+        _db = db;
+        _sql = sql;
+        _cache = cache;
+        _hooks = hooks.ToDictionary(h => h.Name, StringComparer.Ordinal);
+    }
+
+    [GeneratedRegex("^[A-Z][A-Z0-9_$#]{0,127}$")]
+    private static partial Regex IdentRx();
+
+    // ── Read ────────────────────────────────────────────────────────────────
+
+    public async Task<UiDataResult> PageAsync(UiScreenDef def, UiRequestCtx ctx, string? search, int offset, int limit, CancellationToken ct)
+    {
+        var plan = Plan(def).Main;
+        if (MissingMenu(plan, ctx) is { } needs) return UiDataResult.Bad(needs);
+        offset = Math.Max(0, offset);
+        limit = limit is <= 0 or > 500 ? def.PageSize : limit;
+
+        var (where, p) = BaseWhere(plan.Source, ctx);
+        var term = (search ?? "").Trim();
+        if (term.Length > 0 && plan.SearchCols.Count > 0)
+        {
+            where.Add("(" + string.Join(" OR ", plan.SearchCols.Select(c => $"UPPER({c}) LIKE :q")) + ")");
+            p.Add("q", "%" + term.ToUpperInvariant() + "%");
+        }
+        var count = plan.CountTotal ? ", COUNT(*) OVER () AS UI_TOTAL_ROWS" : "";
+        var sql = $"SELECT {plan.ListCols}{count} FROM {plan.Table}{Where(where)} ORDER BY {plan.OrderBy} OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY";
+        p.Add("off", offset);
+        p.Add("lim", plan.CountTotal ? limit : limit + 1);   // one extra row answers "is there more?"
+
+        var raw = await QueryRows(sql, p, ct);
+        int? total = plan.CountTotal ? (raw.Count > 0 ? Convert.ToInt32(raw[0]["UI_TOTAL_ROWS"]) : offset == 0 ? 0 : null) : null;
+        var hasMore = plan.CountTotal ? total is { } t && offset + raw.Count < t : raw.Count > limit;
+        var rows = raw.Take(limit).Select(r => ToClientRow(plan, plan.ListFields, r)).ToList();
+        return UiDataResult.Ok(new { rows, total, hasMore });
+    }
+
+    public async Task<UiDataResult> GetAsync(UiScreenDef def, UiRequestCtx ctx, string id, CancellationToken ct)
+    {
+        var screen = Plan(def);
+        var plan = screen.Main;
+        if (!TryKeys(plan, id, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var stored = await LoadRawAsync(plan, ctx, keys, ct);
+        if (stored is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+
+        var row = ToClientRow(plan, plan.Fields, stored);
+        if (screen.Lines.Count > 0)
+        {
+            var lines = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var lp in screen.Lines)
+            {
+                var (where, p) = LinkWhere(lp, stored);
+                var rows = await QueryRows($"SELECT {lp.SelectCols} FROM {lp.Table}{Where(where)} ORDER BY {lp.OrderBy}", p, ct);
+                lines[lp.Source.Id] = rows.Select(r => ToClientRow(lp, lp.Fields, r)).ToList();
+            }
+            row[LinesKey] = lines;
+        }
+        if (Hook(def) is { } hook) await hook.OnLoadAsync(new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, IsNew: false), row);
+        return UiDataResult.Ok(row);
+    }
+
+    // ── Write ───────────────────────────────────────────────────────────────
+
+    public Task<UiDataResult> CreateAsync(UiScreenDef def, UiRequestCtx ctx, Dictionary<string, JsonElement> body, bool dryRun, CancellationToken ct) =>
+        SaveAsync(def, ctx, null, body, dryRun, ct);
+
+    public Task<UiDataResult> UpdateAsync(UiScreenDef def, UiRequestCtx ctx, string id, Dictionary<string, JsonElement> body, bool dryRun, CancellationToken ct) =>
+        SaveAsync(def, ctx, id, body, dryRun, ct);
+
+    /// <summary>
+    /// Create (id null) or update one row — and, for a document, replace the lines of every line
+    /// source the body carries (a source left out of "_lines" keeps its lines). Order inside the
+    /// transaction: line formulas → hook (authoritative values, e.g. from DB procedures) → header
+    /// formulas (totals over the lines) → document number + keys → header → lines → after-save hook.
+    /// <paramref name="dryRun"/> does all of it, triggers included, then rolls back.
+    /// </summary>
+    private async Task<UiDataResult> SaveAsync(UiScreenDef def, UiRequestCtx ctx, string? id, Dictionary<string, JsonElement> body, bool dryRun, CancellationToken ct)
+    {
+        var screen = Plan(def);
+        var main = screen.Main;
+        var isNew = id is null;
+        if (main.Source.ReadOnly) return new UiDataResult(405, $"{def.Title.En} is read-only.");
+        if (MissingMenu(main, ctx) is { } needs) return UiDataResult.Bad(needs);
+        var keys = new List<object?>();
+        if (!isNew && !TryKeys(main, id!, out keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+
+        var hook = Hook(def);
+        var hctx = new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, isNew) { Body = body };
+        if (hook is not null && await hook.ValidateAsync(hctx, body) is { } hookErr) return UiDataResult.Bad(hookErr);
+
+        // What the row looks like now: for the lock rule, and for header values the lines copy.
+        Dictionary<string, object?>? stored = null;
+        if (!isNew && (main.Source.LockRule is not null || screen.Lines.Count > 0))
+        {
+            var raw = await LoadRawAsync(main, ctx, keys, ct);
+            if (raw is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+            stored = main.Fields.ToDictionary(f => f.Id, f => raw.TryGetValue(f.Column!, out var v) ? v is DBNull ? null : v : null, StringComparer.Ordinal);
+            if (main.Source.LockRule is { } lr && UiLogic.Truthy(UiLogic.Eval(lr, Vars(main, stored, ctx))))
+                return UiDataResult.Bad(new UiFieldError(null, main.Source.LockMessage?.En ?? $"This {def.Title.En} is locked and can no longer be changed."));
+        }
+
+        var (header, err) = ReadValues(main, body, ctx, isNew, null, null);
+        if (err is not null) return UiDataResult.Bad(err);
+        if (!isNew) for (var k = 0; k < main.KeyFields.Count; k++) header[main.KeyFields[k].Id] = keys[k];
+        // The company always comes from the signed-in context (lines copy it from here).
+        if (main.Source.CompanyColumn is { } compCol && main.ByColumn.TryGetValue(compCol, out var compField)) header[compField.Id] = ctx.CompCode;
+        var full = new Dictionary<string, object?>(stored ?? [], StringComparer.Ordinal);   // stored, overlaid with what was sent
+        foreach (var (k, v) in header) full[k] = v;
+
+        // Lines: every line source the body carries is replaced as a set.
+        var lines = new Dictionary<string, List<Dictionary<string, object?>>>(StringComparer.Ordinal);
+        var sent = body.TryGetValue(LinesKey, out var lj) && lj.ValueKind == JsonValueKind.Object ? lj : (JsonElement?)null;
+        foreach (var lp in screen.Lines)
+        {
+            if (sent is not { } all || !all.TryGetProperty(lp.Source.Id, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            {
+                if (isNew && (lp.Source.MinRows ?? 0) > 0) return UiDataResult.Bad(new UiFieldError(null, MinRowsMessage(lp)));
+                continue;
+            }
+            var rows = new List<Dictionary<string, object?>>();
+            var i = 0;
+            foreach (var el in arr.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) return UiDataResult.Bad(new UiFieldError(null, $"Line {i + 1} is not a row."));
+                var rowBody = el.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
+                var (rv, rerr) = ReadValues(lp, rowBody, ctx, isNew: true, main, full);
+                if (rerr is not null) return UiDataResult.Bad(LineError(lp, i, rerr));
+                rows.Add(rv);
+                i++;
+            }
+            if (rows.Count < (lp.Source.MinRows ?? 0)) return UiDataResult.Bad(new UiFieldError(null, MinRowsMessage(lp)));
+            lines[lp.Source.Id] = rows;
+        }
+
+        if (Validate(main, header, Vars(main, header, ctx), isNew) is { } valErr) return UiDataResult.Bad(valErr);
+        foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id)))
+            for (var i = 0; i < lines[lp.Source.Id].Count; i++)
+                if (Validate(lp, lines[lp.Source.Id][i], Vars(lp, lines[lp.Source.Id][i], ctx, main, full), isNew: true) is { } le)
+                    return UiDataResult.Bad(LineError(lp, i, le));
+
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id)))
+                foreach (var row in lines[lp.Source.Id])
+                    ApplyCalcs(lp, row, Vars(lp, row, ctx, main, full));
+
+            if (hook is not null && await hook.BeforeSaveAsync(hctx, new UiDocument { Header = header, Lines = lines }) is { } beforeErr)
+                return UiDataResult.Bad(beforeErr);
+
+            // Header formulas — but a total over lines that weren't sent stays as stored.
+            var skip = false;
+            var headerVars = Vars(main, header, ctx, null, null, lines, onMissingLines: () => skip = true);
+            foreach (var f in main.Fields.Where(f => f.Calc is not null))
+            {
+                skip = false;
+                var v = Calc(f, main, headerVars);
+                if (!skip) header[f.Id] = v;
+            }
+
+            if (isNew)
+            {
+                foreach (var f in main.Fields.Where(f => f.Default is { } d && IsDocNo(d) && header.GetValueOrDefault(f.Id) is null or ""))
+                {
+                    var spec = f.Default!.Value.EnumerateObject().First();
+                    var txnField = main.ById[spec.Value.GetString()!];
+                    var txn = header.GetValueOrDefault(txnField.Id) as string;
+                    if (string.IsNullOrEmpty(txn)) return UiDataResult.Bad(new UiFieldError(f.Id, $"{Label(f)} needs a transaction code."));
+                    try { header[f.Id] = (decimal)await _sql.GenDocNoAsync(ctx.CompCode ?? "", txn, ct); }
+                    catch (Exception ex) when (spec.Name == "docNoOrMax" && ex.GetBaseException().Message.Contains("ORA-20486"))
+                    {
+                        // No OM_TXN_DOC_RANGE row for this company + txn (ORA-20486): number after the highest
+                        // one used, as SalesOrderController did for the legacy SO codes.
+                        var (nw, np) = (new List<string> { $"{txnField.Column} = :txn" }, new DynamicParameters(new { txn }));
+                        if (main.Source.CompanyColumn is { } cc) { nw.Add($"{cc} = :comp"); np.Add("comp", ctx.CompCode); }
+                        header[f.Id] = await _sql.ExecuteScalarAsync<decimal>($"SELECT NVL(MAX({f.Column}), 0) + 1 FROM {main.Table}{Where(nw)}", np, ct);
+                    }
+                }
+
+                if (main.Source.KeyGen != "NONE")
+                    header[main.KeyFields[0].Id] = (await NextKeysAsync(main, 1, ct))[0];
+                else
+                {
+                    var (kw, kp) = (new List<string>(), new DynamicParameters());
+                    AddKeyWhere(main, main.KeyFields.Select(f => header[f.Id]).ToList(), kw, kp);
+                    if (await _sql.ExecuteScalarAsync<decimal>($"SELECT COUNT(*) FROM {main.Table}{Where(kw)}", kp, ct) > 0)
+                        return new UiDataResult(409, $"A record with key '{RowId(main, header)}' already exists.");
+                }
+                await InsertRowsAsync(main, [header], [], ctx, ct);
+            }
+            else
+            {
+                var sets = new List<string>();
+                var p = new DynamicParameters();
+                var i = 0;
+                foreach (var f in main.Fields)
+                {
+                    // Only what the client sent (or a formula set), and only what may change after create.
+                    if (!header.ContainsKey(f.Id) || main.KeyFields.Contains(f) || f.ReadOnly == "NEW_ONLY"
+                        || (f.ReadOnly == "Y" && f.Calc is null) || f.Column == main.Source.CompanyColumn) continue;
+                    sets.Add($"{f.Column} = :v{i}"); p.Add($"v{i++}", header[f.Id]);
+                }
+                if (main.Source.Audit.UpdatedBy is { } ub) { sets.Add($"{ub} = :p_uid"); p.Add("p_uid", Uid(ctx)); }
+                if (main.Source.Audit.UpdatedAt is { } ua) sets.Add($"{ua} = SYSDATE");
+                if (sets.Count > 0)
+                {
+                    var (where, wp) = BaseWhere(main.Source, ctx);
+                    p.AddDynamicParams(wp);
+                    AddKeyWhere(main, keys, where, p);
+                    if (await _sql.ExecuteAsync($"UPDATE {main.Table} SET {string.Join(", ", sets)}{Where(where)}", p, ct) == 0)
+                        return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+                }
+            }
+
+            if (hook is not null && lines.Count > 0)
+            {
+                var current = new Dictionary<string, object?>(full, StringComparer.Ordinal);
+                foreach (var (k, v) in header) current[k] = v;
+                if (await hook.BeforeLinesAsync(hctx, new UiDocument { Header = header, Lines = lines, Current = current }) is { } linesErr)
+                    return UiDataResult.Bad(linesErr);
+            }
+
+            // Lines: drop the old set, insert the new one (as the hand-built document screens do).
+            var parentRaw = main.Fields.ToDictionary(f => f.Column!, f => (stored ?? new()).GetValueOrDefault(f.Id), StringComparer.Ordinal);
+            foreach (var (fid, v) in header) if (main.ById.TryGetValue(fid, out var hf)) parentRaw[hf.Column!] = v;
+            foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id)))
+            {
+                var linkValues = lp.Links.Select(l => (l.Column, parentRaw.GetValueOrDefault(l.ParentField.Column!))).ToList();
+                if (!isNew)
+                {
+                    var (where, p) = LinkWhere(lp, parentRaw);
+                    await _sql.ExecuteAsync($"DELETE FROM {lp.Table}{Where(where)}", p, ct);
+                }
+                var rows = lines[lp.Source.Id];
+                if (rows.Count == 0) continue;
+                if (lp.Source.KeyGen != "NONE")
+                {
+                    var newKeys = await NextKeysAsync(lp, rows.Count, ct);
+                    for (var r = 0; r < rows.Count; r++) rows[r][lp.KeyFields[0].Id] = newKeys[r];
+                }
+                await InsertRowsAsync(lp, rows, linkValues, ctx, ct);
+            }
+
+            var saved = ToClientValues(main, header);
+            if (lines.Count > 0)
+                saved[LinesKey] = lines.ToDictionary(kv => kv.Key,
+                    kv => (object?)kv.Value.Select(r => ToClientValues(screen.Lines.First(l => l.Source.Id == kv.Key), r)).ToList());
+            if (hook is not null && await hook.AfterSaveAsync(hctx, saved) is { } afterErr) return UiDataResult.Bad(afterErr);
+
+            if (dryRun) saved["_dryRun"] = true;   // everything ran — triggers included — and now rolls back
+            else await tx.CommitAsync(ct);
+            return UiDataResult.Ok(saved);
+        }
+        catch (Exception ex) when (OracleError(screen, ex) is { } oraErr) { return UiDataResult.Bad(oraErr); }
+    }
+
+    /// <summary>
+    /// Runs a FORM / ROW action of type PROC on one stored row: the procedure the definition names
+    /// (checked against USER_PROCEDURES at publish), with its ACT_PARAMS bound by name from the row's
+    /// fields, the context or constants — e.g. Confirm → PROC_TIDS_OPR_CONFIRM(TRAN_CODE, SYS_ID). The
+    /// action's enable rule is checked again here against the stored row. Procedures like the confirm
+    /// routines manage their own commit, so no transaction is opened around them.
+    /// </summary>
+    public async Task<UiDataResult> RunActionAsync(UiScreenDef def, UiRequestCtx ctx, string id, string actionId, CancellationToken ct)
+    {
+        var action = def.Actions.FirstOrDefault(a => a.Id == actionId && !a.Hidden && a.Place is "FORM" or "ROW");
+        if (action is null || action.Type != "PROC") return UiDataResult.NotFound($"'{actionId}' is not an action of {def.Title.En} that runs on the server.");
+        var screen = Plan(def);
+        var main = screen.Main;
+        if (!TryKeys(main, id, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var raw = await LoadRawAsync(main, ctx, keys, ct);
+        if (raw is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var stored = main.Fields.ToDictionary(f => f.Id, f => raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, StringComparer.Ordinal);
+        if (action.EnableRule is { } rule && !UiLogic.Truthy(UiLogic.Eval(rule, Vars(main, stored, ctx))))
+            return UiDataResult.Bad(new UiFieldError(null, $"{action.Label?.En ?? action.Id} is not available for this record."));
+
+        var args = new List<string>();
+        var p = new DynamicParameters();
+        var i = 0;
+        foreach (var prm in action.Params is { ValueKind: JsonValueKind.Object } ap ? ap.EnumerateObject() : default)
+        {
+            var spec = prm.Value.EnumerateObject().First();
+            object? value = spec.Name switch
+            {
+                "field" => stored.GetValueOrDefault(spec.Value.GetString()!),
+                "ctx" => ctx.Get(spec.Value.GetString()!),
+                "menu" => ctx.Menu(spec.Value.GetString()!),
+                "today" => DateTime.Today,
+                "now" => DateTime.Now,
+                _ => spec.Value.ValueKind switch
+                {
+                    JsonValueKind.Number => spec.Value.GetDecimal(),
+                    JsonValueKind.String => spec.Value.GetString(),
+                    JsonValueKind.True => "Y",
+                    JsonValueKind.False => "N",
+                    _ => null,
+                },
+            };
+            args.Add($"{Ident(prm.Name)} => :a{i}");
+            p.Add($"a{i++}", value);
+        }
+        try
+        {
+            await _sql.ExecuteAsync($"BEGIN {action.Target}({string.Join(", ", args)}); END;", p, ct);
+        }
+        catch (Exception ex) when (OracleError(screen, ex) is { } err) { return UiDataResult.Bad(err); }
+        return await GetAsync(def, ctx, id, ct);
+    }
+
+    /// <summary>Physical delete, like MasterController; a document's lines go first. Locked rows and referenced rows are refused.</summary>
+    public async Task<UiDataResult> DeleteAsync(UiScreenDef def, UiRequestCtx ctx, string id, CancellationToken ct)
+    {
+        var screen = Plan(def);
+        var main = screen.Main;
+        if (main.Source.ReadOnly) return new UiDataResult(405, $"{def.Title.En} is read-only.");
+        if (!TryKeys(main, id, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var raw = await LoadRawAsync(main, ctx, keys, ct);
+        if (raw is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        if (main.Source.LockRule is { } lr)
+        {
+            var stored = main.Fields.ToDictionary(f => f.Id, f => raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, StringComparer.Ordinal);
+            if (UiLogic.Truthy(UiLogic.Eval(lr, Vars(main, stored, ctx))))
+                return UiDataResult.Bad(new UiFieldError(null, main.Source.LockMessage?.En ?? $"This {def.Title.En} is locked and can't be deleted."));
+        }
+
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            foreach (var lp in screen.Lines)
+            {
+                var (lw, lpar) = LinkWhere(lp, raw);
+                await _sql.ExecuteAsync($"DELETE FROM {lp.Table}{Where(lw)}", lpar, ct);
+            }
+            var (where, p) = BaseWhere(main.Source, ctx);
+            AddKeyWhere(main, keys, where, p);
+            var n = await _sql.ExecuteAsync($"DELETE FROM {main.Table}{Where(where)}", p, ct);
+            if (n == 0) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+            await tx.CommitAsync(ct);
+            return new UiDataResult(204, null);
+        }
+        catch (Exception ex) when (OracleError(screen, ex) is { } err) { return UiDataResult.Bad(err); }
+    }
+
+    // ── Lookups ─────────────────────────────────────────────────────────────
+
+    /// <param name="args">Query-string values; the lookup's params are read from here by name.</param>
+    /// <param name="pull">Rows of the field's line pull (FLD_PULL) instead of its own options; the pull's param comes from <paramref name="args"/>.</param>
+    public async Task<UiDataResult> LookupAsync(UiScreenDef def, string etag, UiRequestCtx ctx, string source, string fieldId,
+        string? q, IReadOnlyDictionary<string, string?> args, CancellationToken ct, bool pull = false)
+    {
+        var field = def.Fields.FirstOrDefault(f => f.Source == source && f.Id == fieldId);
+        var lookupId = pull ? field?.Pull?.Lookup : field?.Lookup;
+        var lkp = lookupId is null ? null : def.Lookups.FirstOrDefault(l => l.Id == lookupId);
+        if (lkp is null) return UiDataResult.NotFound(pull ? $"'{fieldId}' has no pull." : $"'{fieldId}' has no lookup.");
+
+        var where = new List<string>();
+        var p = new DynamicParameters();
+        var varying = new List<string?>();   // the filter values that differ per request (menu, ctx, params)
+        var i = 0;
+        foreach (var f in lkp.Filter)
+        {
+            var col = Ident(f.Column);
+            if (f.Op is "IS NULL" or "IS NOT NULL") { where.Add($"{col} {f.Op}"); continue; }
+            var name = $"f{i++}";
+            where.Add($"{col} {f.Op} :{name}");
+            var value = f.Value ?? (f.Ctx is not null ? ctx.Get(f.Ctx) : f.Menu is not null ? ctx.Menu(f.Menu) : args.GetValueOrDefault(f.Param!));
+            if (f.Value is null) varying.Add(Convert.ToString(value, CultureInfo.InvariantCulture));
+            p.Add(name, value);
+        }
+
+        // A cached list is one per company (COMPANY) and per filter value, so Customers-by-Division
+        // or the divisions of one txn code are each loaded once and then served from memory.
+        var cached = lkp.Cache != "NONE";
+        var term = cached ? "" : (q ?? "").Trim();   // cached lists are loaded whole and filtered in the browser
+        var key = cached ? ("ui-lookup", etag, lkp.Id, lkp.Cache == "COMPANY" ? ctx.CompCode : null, string.Join('\u001f', varying)) : default;
+        if (cached && _cache.TryGetValue(key, out List<UiOption>? hit)) return UiDataResult.Ok(hit);
+        if (lkp.CompanyColumn is { } cc) { where.Add($"{Ident(cc)} = :ctx_comp"); p.Add("ctx_comp", ctx.CompCode); }
+        var (v, l) = (Ident(lkp.ValueColumn), Ident(lkp.LabelColumn));
+        if (term.Length > 0)
+        {
+            where.Add($"(UPPER({v}) LIKE :q OR UPPER({l}) LIKE :q)");
+            p.Add("q", "%" + term.ToUpperInvariant() + "%");
+        }
+        var extras = lkp.ExtraColumns.Select(Ident).ToList();
+        var select = string.Join(", ", new[] { v, l }.Concat(extras).Distinct());
+        p.Add("lim", cached ? CachedLookupRows : lkp.MaxRows);
+        var sql = $"SELECT {select} FROM {Ident(lkp.Source)}{Where(where)} ORDER BY {Ident(lkp.OrderColumn ?? lkp.LabelColumn)} FETCH FIRST :lim ROWS ONLY";
+
+        var options = (await QueryRows(sql, p, ct)).Select(r => new UiOption(
+            Text(r[lkp.ValueColumn]), Text(r[lkp.LabelColumn]),
+            extras.Count == 0 ? null : extras.Select(e => Text(r[e])).ToList())).ToList();
+        if (cached) _cache.Set(key, options, LookupTtl);
+        return UiDataResult.Ok(options);
+    }
+
+    public sealed record UiOption(string Value, string Label, IReadOnlyList<string>? Extras);
+
+    // ── Body → DB values ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Converts what the client sent into DB values, then fills defaults and mirrors. On update
+    /// only sent fields are kept, so a caller can send a partial row. <paramref name="parent"/> is
+    /// the header a line belongs to ({"parent":"ghLocnCode"} copies from it).
+    /// </summary>
+    private static (Dictionary<string, object?> Values, UiFieldError? Error) ReadValues(SrcPlan plan, Dictionary<string, JsonElement> body,
+        UiRequestCtx ctx, bool isNew, SrcPlan? parentPlan, Dictionary<string, object?>? parent)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var f in plan.Fields)
+        {
+            if (!body.TryGetValue(f.Id, out var je) || je.ValueKind == JsonValueKind.Undefined)
+            {
+                // A toggle the caller didn't send is off — the same as the form's unticked box.
+                if (isNew) values[f.Id] = f.FlagValues is { Count: 2 } fv && f.Default is null ? fv[1] : null;
+                continue;
+            }
+            if (f.ReadOnly == "Y" && !plan.KeyFields.Contains(f)) { if (isNew) values[f.Id] = null; continue; }
+            var (v, err) = ToDb(f, plan.Source.Columns[f.Column!], je);
+            if (err is not null) return (values, err);
+            values[f.Id] = v;
+        }
+
+        // Readonly-by-rule fields keep what the row already has: drop what was sent.
+        foreach (var f in plan.Fields.Where(f => f.ReadOnlyRule is not null && values.ContainsKey(f.Id)))
+            if (UiLogic.Truthy(UiLogic.Eval(f.ReadOnlyRule!.Value, Vars(plan, values, ctx, parentPlan, parent)))) values[f.Id] = null;
+
+        // Defaults (create only) and mirrors — the same way the browser seeds them, so a client that
+        // skips the form (API, import) still writes legal rows. Document numbers come later, in the save.
+        foreach (var f in plan.Fields)
+        {
+            if (!values.TryGetValue(f.Id, out var cur) || cur is not (null or "")) continue;
+            if (f.MirrorFrom is not null && values.TryGetValue(f.MirrorFrom, out var src) && src is not (null or ""))
+                values[f.Id] = Fit(f, plan, src);
+            else if (isNew && f.Default is { } d)
+                values[f.Id] = DefaultValue(f, plan, d, ctx, values, parent);
+        }
+        return (values, null);
+    }
+
+    /// <summary>User-facing checks. Formula fields and document numbers are filled by the save itself, so they're skipped.</summary>
+    private static UiFieldError? Validate(SrcPlan plan, Dictionary<string, object?> values, Func<string, object?> vars, bool isNew)
+    {
+        var generated = plan.Source.KeyGen != "NONE" ? plan.KeyFields[0] : null;
+        foreach (var f in plan.Fields)
+        {
+            if (!values.TryGetValue(f.Id, out var v)) continue;
+            // Same as the form: a field its visible rule hides can't be filled in, so it isn't required.
+            if (f.VisibleRule is { } vis && !UiLogic.Truthy(UiLogic.Eval(vis, vars))) continue;
+            var label = Label(f);
+            var computed = f == generated || f.Calc is not null || (f.Default is { } d && IsDocNo(d));
+            var required = !computed && (f.Required || plan.KeyFields.Contains(f)
+                           || (f.RequiredRule is { } rr && UiLogic.Truthy(UiLogic.Eval(rr, vars))));
+            if (required && v is null or "" && (isNew || values.ContainsKey(f.Id)))
+                return new UiFieldError(f.Id, $"{label} is required.");
+            if (v is string s)
+            {
+                if (f.MaxLength is { } max && s.Length > max) return new UiFieldError(f.Id, $"{label}: maximum {max} characters.");
+                if (f.Pattern is { } pat && !Regex.IsMatch(s, pat)) return new UiFieldError(f.Id, $"{label} has an invalid format.");
+            }
+            if (v is decimal n)
+            {
+                if (f.Min is { } min && n < min) return new UiFieldError(f.Id, $"{label} must be at least {min.ToString(CultureInfo.InvariantCulture)}.");
+                if (f.Max is { } mx && n > mx) return new UiFieldError(f.Id, $"{label} must be at most {mx.ToString(CultureInfo.InvariantCulture)}.");
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Server-side formulas (FLD_CALC on a column field) — authoritative over what the browser showed.</summary>
+    private static void ApplyCalcs(SrcPlan plan, Dictionary<string, object?> values, Func<string, object?> vars)
+    {
+        foreach (var f in plan.Fields.Where(f => f.Calc is not null)) values[f.Id] = Calc(f, plan, vars);
+    }
+
+    private static object? Calc(UiFieldDef f, SrcPlan plan, Func<string, object?> vars)
+    {
+        var r = UiLogic.Eval(f.Calc!.Value, vars);
+        return plan.Source.Columns[f.Column!].Kind switch
+        {
+            "number" => r switch
+            {
+                double d when !double.IsNaN(d) && !double.IsInfinity(d) => Math.Round((decimal)d, 6),
+                decimal m => m,
+                _ => null,
+            },
+            "date" => r switch
+            {
+                DateTime dt => dt,
+                string s when DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) => dt,
+                _ => null,
+            },
+            _ => r is null ? null : Convert.ToString(r, CultureInfo.InvariantCulture),
+        };
+    }
+
+    private static (object? Value, UiFieldError? Error) ToDb(UiFieldDef f, UiColumnInfo col, JsonElement v)
+    {
+        var label = Label(f);
+        if (v.ValueKind == JsonValueKind.Null) return (null, null);
+        if (f.FlagValues is { Count: 2 } flags)
+            return v.ValueKind switch
+            {
+                JsonValueKind.True => (flags[0], null),
+                JsonValueKind.False => (flags[1], null),
+                JsonValueKind.String when flags.Contains(v.GetString()!) => (v.GetString(), null),
+                _ => (null, new UiFieldError(f.Id, $"{label} must be on or off.")),
+            };
+        switch (col.Kind)
+        {
+            case "number":
+                if (v.ValueKind == JsonValueKind.Number) return (v.GetDecimal(), null);
+                var ns = v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : v.GetRawText();
+                if (ns.Length == 0) return (null, null);
+                return decimal.TryParse(ns, NumberStyles.Number, CultureInfo.InvariantCulture, out var d)
+                    ? (d, null) : (null, new UiFieldError(f.Id, $"{label} must be a number."));
+            case "date":
+                var ds = v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
+                if (ds.Length == 0) return (null, null);
+                return DateTime.TryParseExact(ds, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
+                       || DateTime.TryParse(ds, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out dt)
+                    ? (dt, null) : (null, new UiFieldError(f.Id, $"{label} must be a date (yyyy-mm-dd)."));
+            default:
+                var s = v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim()
+                    : v.ValueKind is JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number ? v.GetRawText() : null;
+                if (string.IsNullOrEmpty(s)) return (null, null);
+                return (f.Upper ? s.ToUpperInvariant() : s, null);
+        }
+    }
+
+    /// <summary>A value copied from elsewhere, converted to this field's column type.</summary>
+    private static object? Fit(UiFieldDef f, SrcPlan plan, object? src)
+    {
+        if (src is null) return null;
+        return plan.Source.Columns[f.Column!].Kind switch
+        {
+            "string" => src is string s ? (f.Upper ? s.ToUpperInvariant() : s) : Convert.ToString(src, CultureInfo.InvariantCulture),
+            "number" => src is decimal ? src : decimal.TryParse(Convert.ToString(src, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : null,
+            "date" => src is DateTime ? src : DateTime.TryParse(Convert.ToString(src, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) ? dt : null,
+            _ => src,
+        };
+    }
+
+    private static string DefaultKind(JsonElement d) => d.EnumerateObject().First().Name;
+    private static bool IsDocNo(JsonElement d) => DefaultKind(d) is "docNo" or "docNoOrMax";
+
+    private static object? DefaultValue(UiFieldDef f, SrcPlan plan, JsonElement d, UiRequestCtx ctx,
+        Dictionary<string, object?> values, Dictionary<string, object?>? parent)
+    {
+        var p = d.EnumerateObject().First();
+        return p.Name switch
+        {
+            "const" => ToDb(f, plan.Source.Columns[f.Column!], p.Value).Value,
+            "ctx" => Fit(f, plan, ctx.Get(p.Value.GetString()!)),
+            "menu" => Fit(f, plan, ctx.Menu(p.Value.GetString()!)),
+            "field" => values.GetValueOrDefault(p.Value.GetString()!),
+            "parent" => Fit(f, plan, parent?.GetValueOrDefault(p.Value.GetString()!)),
+            "today" => DateTime.Today,
+            "now" => DateTime.Now,
+            _ => null,   // docNo: assigned inside the save transaction
+        };
+    }
+
+    /// <summary>
+    /// Rule variables, in the shape the browser sees them (toggles as booleans, dates as text):
+    /// own fields, "$ctx.x", "$parent.x" (a line's header) and "$sum:src.field" (sumOf over lines).
+    /// </summary>
+    private static Func<string, object?> Vars(SrcPlan plan, IDictionary<string, object?> values, UiRequestCtx ctx,
+        SrcPlan? parentPlan = null, IDictionary<string, object?>? parent = null,
+        Dictionary<string, List<Dictionary<string, object?>>>? lines = null, Action? onMissingLines = null) => name =>
+    {
+        if (name.StartsWith("$ctx.", StringComparison.Ordinal)) return ctx.Get(name[5..]);
+        if (name.StartsWith("$parent.", StringComparison.Ordinal))
+            return parentPlan is not null && parent is not null && parentPlan.ById.TryGetValue(name[8..], out var pf) && parent.TryGetValue(pf.Id, out var pv)
+                ? FromDb(pf, parentPlan.Source.Columns[pf.Column!], pv) : null;
+        if (name.StartsWith("$sum:", StringComparison.Ordinal))
+        {
+            var dot = name.IndexOf('.', 5);
+            var (src, fid) = (name[5..dot], name[(dot + 1)..]);
+            if (lines is null || !lines.TryGetValue(src, out var rows)) { onMissingLines?.Invoke(); return 0m; }
+            return rows.Sum(r => r.GetValueOrDefault(fid) is decimal m ? m : 0m);
+        }
+        if (!values.TryGetValue(name, out var v) || !plan.ById.TryGetValue(name, out var f)) return null;
+        return FromDb(f, plan.Source.Columns[f.Column!], v);
+    };
+
+    // ── DB → client ─────────────────────────────────────────────────────────
+
+    private static Dictionary<string, object?> ToClientRow(SrcPlan plan, IEnumerable<UiFieldDef> fields, IDictionary<string, object?> raw)
+    {
+        var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var f in fields)
+            row[f.Id] = FromDb(f, plan.Source.Columns[f.Column!], raw.TryGetValue(f.Column!, out var v) ? v : null);
+        return row;
+    }
+
+    private static Dictionary<string, object?> ToClientValues(SrcPlan plan, Dictionary<string, object?> values) =>
+        values.Where(kv => plan.ById.ContainsKey(kv.Key))
+              .ToDictionary(kv => kv.Key, kv => FromDb(plan.ById[kv.Key], plan.Source.Columns[plan.ById[kv.Key].Column!], kv.Value), StringComparer.Ordinal);
+
+    private static object? FromDb(UiFieldDef f, UiColumnInfo col, object? v)
+    {
+        if (v is DBNull) v = null;
+        if (f.FlagValues is { Count: 2 } flags) return v is not null && string.Equals(v.ToString()?.Trim(), flags[0], StringComparison.Ordinal);
+        return v switch
+        {
+            null => null,
+            DateTime dt => f.Widget == "datetime" ? dt.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) : dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            string s when col.DataType is "CHAR" or "NCHAR" => s.TrimEnd(),
+            _ => v,
+        };
+    }
+
+    // ── SQL plans ───────────────────────────────────────────────────────────
+
+    /// <summary>One source's prebuilt SQL pieces. Lines carry how they link to their header.</summary>
+    private sealed class SrcPlan
+    {
+        public required UiSourceDef Source { get; init; }
+        public required string Table { get; init; }
+        /// <summary>This source's fields that are backed by a column.</summary>
+        public required IReadOnlyList<UiFieldDef> Fields { get; init; }
+        public required IReadOnlyDictionary<string, UiFieldDef> ById { get; init; }
+        public required IReadOnlyDictionary<string, UiFieldDef> ByColumn { get; init; }
+        public required IReadOnlyList<UiFieldDef> KeyFields { get; init; }
+        public required IReadOnlyList<UiFieldDef> ListFields { get; init; }
+        public required string SelectCols { get; init; }
+        public required string ListCols { get; init; }
+        public required string OrderBy { get; init; }
+        public required IReadOnlyList<string> SearchCols { get; init; }
+        public bool CountTotal { get; init; }
+        /// <summary>Line sources: child column = the header field it copies.</summary>
+        public IReadOnlyList<(string Column, UiFieldDef ParentField)> Links { get; init; } = [];
+    }
+
+    private sealed record ScreenPlan(SrcPlan Main, IReadOnlyList<SrcPlan> Lines);
+
+    private static ScreenPlan Plan(UiScreenDef def) => Plans.GetValue(def, BuildPlan);
+
+    private static ScreenPlan BuildPlan(UiScreenDef def)
+    {
+        var main = BuildSource(def, def.Sources.Single(s => s.Role == "MAIN"), null);
+        var lines = def.Sources.Where(s => s.Role != "MAIN" && s.ParentSource == main.Source.Id)
+            .Select(s => BuildSource(def, s, main)).ToList();
+        return new ScreenPlan(main, lines);
+    }
+
+    private static SrcPlan BuildSource(UiScreenDef def, UiSourceDef src, SrcPlan? parent)
+    {
+        var fields = def.Fields.Where(f => f.Source == src.Id && f.Column is not null).ToList();
+        foreach (var c in fields.Select(f => f.Column!).Append(src.Table)) Ident(c);
+        var byColumn = fields.GroupBy(f => f.Column!).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var keyFields = src.KeyColumns.Select(k => byColumn[k]).ToList();
+
+        // The list needs its columns plus what addresses and labels a row (and compCode, which
+        // MasterPage uses to scope company masters to the active company).
+        var list = fields.Where(f => f.InList || keyFields.Contains(f) || f.Id == def.DisplayField || f.Id == "compCode")
+                         .OrderBy(f => f.ListSeq ?? int.MaxValue).ToList();
+        var display = parent is null ? fields.FirstOrDefault(f => f.Id == def.DisplayField) : null;
+        var order = src.OrderBy.Count > 0
+            ? src.OrderBy.Select(o => $"{fields.First(f => f.Id == o.Field).Column}{(o.Desc ? " DESC" : "")}")
+            : display is not null && src.Columns[display.Column!].Kind == "string" ? [$"UPPER({display.Column})"] : [];
+        var orderBy = string.Join(", ", order.Concat(keyFields.Select(k => k.Column!)).Distinct());
+
+        var searchable = fields.Where(f => f.Searchable).ToList();
+        if (searchable.Count == 0) searchable = list.Where(f => src.Columns[f.Column!].Kind == "string").ToList();
+
+        return new SrcPlan
+        {
+            Source = src, Table = src.Table, Fields = fields, ById = fields.ToDictionary(f => f.Id, StringComparer.Ordinal),
+            ByColumn = byColumn, KeyFields = keyFields, ListFields = list,
+            SelectCols = string.Join(", ", fields.Select(f => f.Column).Distinct()),
+            ListCols = string.Join(", ", list.Select(f => f.Column).Distinct()),
+            OrderBy = orderBy, SearchCols = searchable.Select(f => f.Column!).Distinct().ToList(),
+            CountTotal = (src.RowEstimate ?? 0) <= CountTotalUpTo,
+            Links = parent is null ? [] : src.Links.Select(l => (l.Column, parent.ByColumn[l.ParentColumn])).ToList(),
+        };
+    }
+
+    private static (List<string> Where, DynamicParameters P) BaseWhere(UiSourceDef src, UiRequestCtx ctx)
+    {
+        var where = new List<string>();
+        var p = new DynamicParameters();
+        var i = 0;
+        foreach (var f in src.Filter)
+        {
+            var col = Ident(f.Column);
+            if (f.Op is "IS NULL" or "IS NOT NULL") { where.Add($"{col} {f.Op}"); continue; }
+            var name = $"s{i++}";
+            where.Add($"{col} {f.Op} :{name}");
+            p.Add(name, f.Value ?? (f.Ctx is not null ? ctx.Get(f.Ctx) : ctx.Menu(f.Menu!)));
+        }
+        if (src.CompanyColumn is { } cc) { where.Add($"{Ident(cc)} = :ctx_comp"); p.Add("ctx_comp", ctx.CompCode); }
+        return (where, p);
+    }
+
+    /// <summary>A screen whose filter or defaults read the menu's params can only be used from that menu.</summary>
+    private static UiFieldError? MissingMenu(SrcPlan main, UiRequestCtx ctx)
+    {
+        var needed = main.Source.Filter.Where(f => f.Menu is not null).Select(f => f.Menu!)
+            .Concat(main.Fields.Where(f => f.Default is { } d && DefaultKind(d) == "menu").Select(f => f.Default!.Value.EnumerateObject().First().Value.GetString()!));
+        var missing = needed.FirstOrDefault(n => string.IsNullOrEmpty(ctx.Menu(n)));
+        return missing is null ? null : new UiFieldError(null, $"Open this screen from its menu — it needs the menu's '{missing}'.");
+    }
+
+    private static (List<string> Where, DynamicParameters P) LinkWhere(SrcPlan line, IDictionary<string, object?> parentRaw)
+    {
+        var where = new List<string>();
+        var p = new DynamicParameters();
+        for (var i = 0; i < line.Links.Count; i++)
+        {
+            where.Add($"{line.Links[i].Column} = :lk{i}");
+            p.Add($"lk{i}", parentRaw.TryGetValue(line.Links[i].ParentField.Column!, out var v) && v is not DBNull ? v : null);
+        }
+        return (where, p);
+    }
+
+    private static void AddKeyWhere(SrcPlan plan, IReadOnlyList<object?> keys, List<string> where, DynamicParameters p)
+    {
+        for (var i = 0; i < plan.KeyFields.Count; i++)
+        {
+            where.Add($"{plan.KeyFields[i].Column} = :k{i}");
+            p.Add($"k{i}", keys[i]);
+        }
+    }
+
+    private async Task<IDictionary<string, object?>?> LoadRawAsync(SrcPlan plan, UiRequestCtx ctx, IReadOnlyList<object?> keys, CancellationToken ct)
+    {
+        var (where, p) = BaseWhere(plan.Source, ctx);
+        AddKeyWhere(plan, keys, where, p);
+        return (await QueryRows($"SELECT {plan.SelectCols} FROM {plan.Table}{Where(where)}", p, ct)).FirstOrDefault();
+    }
+
+    /// <summary>All the keys a save needs in ONE round trip: n sequence values, or MAX+1 … MAX+n.</summary>
+    private async Task<List<decimal>> NextKeysAsync(SrcPlan plan, int n, CancellationToken ct)
+    {
+        var col = plan.KeyFields[0].Column!;
+        if (plan.Source.KeyGen.StartsWith("SEQ:", StringComparison.Ordinal))
+            return (await _sql.QueryAsync<decimal>($"SELECT {Ident(plan.Source.KeyGen[4..])}.NEXTVAL FROM DUAL CONNECT BY LEVEL <= :n", new { n }, ct)).ToList();
+        var max = await _sql.ExecuteScalarAsync<decimal>($"SELECT NVL(MAX({col}), 0) FROM {plan.Table}", ct: ct);
+        return Enumerable.Range(1, n).Select(i => max + i).ToList();
+    }
+
+    /// <summary>
+    /// Inserts rows with one single-table INSERT … SELECT … UNION ALL per chunk (rows that fill the
+    /// same columns share a statement). Nulls are left out so column defaults apply;
+    /// <paramref name="fixedCols"/> (a line's link to its header) and the company/audit columns are
+    /// stamped on every row. Row triggers fire per row and statement triggers once, exactly as for
+    /// a plain INSERT — a multi-table INSERT ALL broke compound triggers that keep state across the
+    /// statement (TRG_UPD_OT_SO_HEAD_TOT: ORA-01001).
+    /// </summary>
+    private async Task InsertRowsAsync(SrcPlan plan, IReadOnlyList<Dictionary<string, object?>> rows,
+        IReadOnlyList<(string Column, object? Value)> fixedCols, UiRequestCtx ctx, CancellationToken ct)
+    {
+        foreach (var chunk in rows.Chunk(InsertChunk))
+        {
+            var b = 0;
+            var built = new List<(string Cols, string Vals, List<(string Name, object? Value)> Binds)>();
+            foreach (var row in chunk)
+            {
+                var cols = new List<string>();
+                var vals = new List<string>();
+                var binds = new List<(string, object?)>();
+                void Bind(string col, object? v) { cols.Add(col); vals.Add($":b{b}"); binds.Add(($"b{b++}", v)); }
+                foreach (var (col, v) in fixedCols) Bind(col, v);
+                foreach (var f in plan.Fields)
+                    if (row.GetValueOrDefault(f.Id) is { } v && !cols.Contains(f.Column!) && f.Column != plan.Source.CompanyColumn) Bind(f.Column!, v);
+                if (plan.Source.CompanyColumn is { } cc && !cols.Contains(cc)) Bind(cc, ctx.CompCode);
+                if (plan.Source.Audit.CreatedBy is { } cb && !cols.Contains(cb)) Bind(cb, Uid(ctx));
+                if (plan.Source.Audit.CreatedAt is { } ca && !cols.Contains(ca)) { cols.Add(ca); vals.Add("SYSDATE"); }
+                built.Add((string.Join(", ", cols), string.Join(", ", vals), binds));
+            }
+            foreach (var g in built.GroupBy(r => r.Cols))
+            {
+                var p = new DynamicParameters();
+                foreach (var (name, v) in g.SelectMany(r => r.Binds)) p.Add(name, v);
+                var sql = new StringBuilder($"INSERT INTO {plan.Table} ({g.Key})");
+                if (g.Count() == 1) sql.Append($" VALUES ({g.First().Vals})");
+                else sql.Append('\n').AppendJoin("\nUNION ALL ", g.Select(r => $"SELECT {r.Vals} FROM DUAL"));
+                await _sql.ExecuteAsync(sql.ToString(), p, ct);
+            }
+        }
+    }
+
+    /// <summary>Splits a row id ("001~D01" for a composite key) into typed key values.</summary>
+    private static bool TryKeys(SrcPlan plan, string id, out List<object?> keys)
+    {
+        keys = [];
+        var parts = id.Split('~');
+        if (parts.Length != plan.KeyFields.Count) return false;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var kind = plan.Source.Columns[plan.KeyFields[i].Column!].Kind;
+            if (kind == "number")
+            {
+                if (!decimal.TryParse(parts[i], NumberStyles.Number, CultureInfo.InvariantCulture, out var d)) return false;
+                keys.Add(d);
+            }
+            else keys.Add(parts[i]);
+        }
+        return true;
+    }
+
+    private static string RowId(SrcPlan plan, Dictionary<string, object?> values) =>
+        string.Join("~", plan.KeyFields.Select(f => Convert.ToString(values.GetValueOrDefault(f.Id), CultureInfo.InvariantCulture)));
+
+    private static string Ident(string name) =>
+        IdentRx().IsMatch(name) ? name : throw new InvalidOperationException($"'{name}' is not a valid Oracle identifier.");
+
+    private static string Where(List<string> where) => where.Count == 0 ? "" : " WHERE " + string.Join(" AND ", where);
+
+    private static string Label(UiFieldDef f) => f.Label.En ?? f.Id;
+
+    private static string MinRowsMessage(SrcPlan lp) =>
+        lp.Source.MinRows == 1 ? "At least one line is required." : $"At least {lp.Source.MinRows} lines are required.";
+
+    private static UiFieldError LineError(SrcPlan lp, int index, UiFieldError e) =>
+        new($"{lp.Source.Id}.{index}.{e.Field}", $"Line {index + 1}: {e.Message}");
+
+    private static string Text(object? v) => v switch
+    {
+        null or DBNull => "",
+        decimal d => d.ToString(CultureInfo.InvariantCulture),
+        DateTime dt => dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        _ => v.ToString()!.TrimEnd(),
+    };
+
+    private static string Uid(UiRequestCtx ctx) => string.IsNullOrWhiteSpace(ctx.UserId) ? "SYSTEM" : ctx.UserId.Length <= 10 ? ctx.UserId : ctx.UserId[..10];
+
+    private IScreenHook? Hook(UiScreenDef def) => def.Hook is null ? null : _hooks.GetValueOrDefault(def.Hook);
+
+    private async Task<List<IDictionary<string, object?>>> QueryRows(string sql, DynamicParameters p, CancellationToken ct) =>
+        (await _sql.QueryAsync<dynamic>(sql, p, ct)).Select(r => (IDictionary<string, object?>)r).ToList();
+
+    // ── Oracle errors → a message under the right field (same rules as MasterController) ─
+
+    private static UiFieldError? OracleError(ScreenPlan screen, Exception ex)
+    {
+        if (ex.GetType().FullName != "Oracle.ManagedDataAccess.Client.OracleException") return null;
+        var msg = ex.Message;
+        const string Qualified = "\"[^\"]+\"\\.\"([^\"]+)\"\\.\"([^\"]+)\"";
+        (string? Field, string Label) Describe(string table, string column)
+        {
+            foreach (var p in screen.Lines.Prepend(screen.Main))
+                if (p.Table == table && p.ByColumn.TryGetValue(column, out var f))
+                    return (p == screen.Main ? f.Id : $"{p.Source.Id}.{f.Id}", Label(f));
+            return (null, column);
+        }
+
+        var tooLong = Regex.Match(msg, $"ORA-12899.*?{Qualified}.*?actual: (\\d+), maximum: (\\d+)");
+        if (tooLong.Success)
+        {
+            var (field, label) = Describe(tooLong.Groups[1].Value, tooLong.Groups[2].Value);
+            return new UiFieldError(field, $"{label} is too long — {tooLong.Groups[3].Value} characters given, maximum {tooLong.Groups[4].Value}.");
+        }
+        var notNull = Regex.Match(msg, $"ORA-01400.*?{Qualified}");
+        if (notNull.Success)
+        {
+            var (field, label) = Describe(notNull.Groups[1].Value, notNull.Groups[2].Value);
+            return new UiFieldError(field, $"{label} is required.");
+        }
+        var cons = Regex.Match(msg, @"ORA-0(?:0001|229[12]):[^(]*\(([^)]*)\)");
+        var name = cons.Success ? $" (constraint {cons.Groups[1].Value})" : "";
+        if (msg.Contains("ORA-00001")) return new UiFieldError(null, $"That record already exists{name}.");
+        if (msg.Contains("ORA-02291")) return new UiFieldError(null, $"A referenced record does not exist{name}.");
+        if (msg.Contains("ORA-02292")) return new UiFieldError(null, $"This record is still referenced elsewhere{name}.");
+        // A CHECK constraint — possibly on another table a trigger updated (e.g. invoicing more than a sales order line has left).
+        var check = Regex.Match(msg, @"ORA-02290:[^(]*\(([^)]*)\)");
+        if (check.Success) return new UiFieldError(null, $"The database refused a value (check constraint {check.Groups[1].Value}).");
+        // Anything a legacy trigger raised (RAISE_APPLICATION_ERROR) is meant for the user.
+        var app = Regex.Match(msg, @"ORA-20\d{3}: (.+?)(?:\r?\nORA-|$)", RegexOptions.Singleline);
+        return app.Success ? new UiFieldError(null, app.Groups[1].Value.Trim()) : null;
+    }
+}

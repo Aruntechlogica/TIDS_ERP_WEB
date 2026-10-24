@@ -8,6 +8,9 @@ import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Co
 
 export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color' | 'date';
 
+/** A lookup option; `fill` holds the values picking it copies into other fields (e.g. a customer's address). */
+export interface LookupOption { value: string; label: string; fill?: Record<string, unknown> }
+
 export interface MasterFieldConfig {
   /** Must match the camelCase field name the API returns (e.g. "compCode"). */
   name: string;
@@ -53,11 +56,63 @@ export interface MasterFieldConfig {
   };
   /** Groups the field under a titled section on the form. Fields with no section share the first group. */
   section?: string;
+  /** The form tab the field sits on (metadata TAB sections); set only on a screen that defines tabs. */
+  tab?: string;
   /** Small helper line under the label (or beside a toggle). */
   description?: string;
   /** Render the field read-only. Used for fields whose value comes from app-wide
    *  context (e.g. the active company code) and must not be changed inline. */
   disabled?: boolean;
+
+  // ── Set by metadata screens (lib/ui/adapter.ts) ──
+  /** Kept in the form state and saved, but never rendered (e.g. a column mirrored from another). */
+  hidden?: boolean;
+  /** Editable on create, read-only once the record exists (UI_FIELD.FLD_READONLY = NEW_ONLY). */
+  readonlyOnEdit?: boolean;
+  /**
+   * Options loaded from a metadata lookup. Re-loaded whenever a `deps` field changes, and
+   * the field is cleared then, like optionsFrom's filterBy.
+   */
+  lookup?: { load: (form: Record<string, unknown>) => Promise<LookupOption[]>; deps: string[] };
+  /** JSON-Logic rules evaluated against the form (lib/ui/logic.ts); the server applies the same ones. */
+  rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
+  /** A formula (JSON-Logic): the field shows its result live; the server computes it again on save. */
+  calc?: unknown;
+  /** Picking a value replaces the rows of grid `into` with what `load` returns for it (a return's invoice lines). */
+  pull?: { into: string; load: (value: string) => Promise<Record<string, unknown>[]> };
+}
+
+/** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */
+export interface GridColumn {
+  name: string;
+  label: string;
+  widget: string;
+  required?: boolean;
+  readOnly?: boolean;
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  upper?: boolean;
+  width?: number;
+  options?: { value: string; label: string }[];
+  /** Options loaded from the server once per form (a line field's lookup, e.g. the return reason). */
+  lookup?: { load: () => Promise<{ value: string; label: string }[]> };
+  /** item ← $parent.<location field>; uom ← itemCode; description ← itemName. */
+  deps?: { param: string; field: string }[];
+  calc?: unknown;
+  total?: string;
+  flag?: { on: string; off: string };
+  help?: string;
+}
+
+/** A document's line source, edited as a grid on the form. Rows live in form._lines[source]. */
+export interface GridConfig {
+  source: string;
+  title: string;
+  columns: GridColumn[];
+  minRows: number;
+  /** A fresh row with its defaults. */
+  newRow: () => Record<string, unknown>;
 }
 
 export interface MasterColumnConfig {
@@ -83,6 +138,19 @@ export interface MasterExtraProps {
    * the database doesn't have.
    */
   isNew: boolean;
+}
+
+/** A button on a saved record (UI_ACTION, place FORM): e.g. Confirm (a server procedure) or Print (a PDF). */
+export interface FormAction {
+  id: string;
+  label: string;
+  icon?: LucideIcon;
+  /** Asked before running. */
+  confirm?: string;
+  /** JSON-Logic on the form: the button is enabled while it holds. */
+  enable?: unknown;
+  /** Runs the action; a returned row is the record as it now is (the form reloads with it). */
+  run: (row: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
 }
 
 export interface MasterConfig {
@@ -114,6 +182,24 @@ export interface MasterConfig {
   renderExtra?: ComponentType<MasterExtraProps>;
   /** Shown on create too? Default false — most panels need a saved key. */
   extraOnCreate?: boolean;
+
+  // ── Set by metadata screens (lib/ui/adapter.ts) ──
+  /** Where rows are read/written. Default: the /api/master endpoints. */
+  api?: import('../master').MasterApi;
+  /** Screen URLs. Default: /m/<key>, /m/<key>/new, /m/<key>/<id>/edit. */
+  routes?: { list: string; create: string; edit: (id: string) => string };
+  /** Resolves "$ctx.x" in rules (e.g. $ctx.compCode). */
+  ruleContext?: Record<string, unknown>;
+  /** Document line grids (metadata LINE sources). */
+  grids?: GridConfig[];
+  /** A stored record matching this rule is read-only (e.g. a confirmed document). */
+  lock?: { rule: unknown; message: string };
+  /** Buttons on a saved record (Confirm, Print …). */
+  formActions?: FormAction[];
+  /** Form tabs, in order (metadata TAB sections). When set, the form is a tabbed document form. */
+  tabs?: string[];
+  /** A card pinned top right of a tabbed form (a metadata section outside every tab): headline field first; collapsed = the rest open on a click. */
+  summary?: { title: string; fields: string[]; collapsed: boolean };
 }
 
 export const MASTERS: Record<string, MasterConfig> = {
@@ -169,7 +255,7 @@ export const MASTERS: Record<string, MasterConfig> = {
     ],
     fields: [
       { name: 'currCode', label: 'Currency Code', type: 'text', required: true, maxLength: 3, upper: true, placeholder: 'e.g. AED', section: 'Identity' },
-      { name: 'currName', label: 'Currency Name', type: 'text', required: true, maxLength: 25, placeholder: 'e.g. UAE Dirham', section: 'Identity' },
+      { name: 'currName', label: 'Currency Name', type: 'text', required: true, maxLength: 15, placeholder: 'e.g. UAE Dirham', section: 'Identity' },
       { name: 'currUnitName', label: 'Minor Unit Name', type: 'text', maxLength: 15, placeholder: 'e.g. Fils', section: 'Identity' },
       // NUMBER(1) in Oracle — a single digit, so 0-9 is the whole valid range.
       { name: 'currDecimal', label: 'Decimals', type: 'number', section: 'Precision' },

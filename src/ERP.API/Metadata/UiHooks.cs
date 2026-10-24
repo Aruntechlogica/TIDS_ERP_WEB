@@ -1,0 +1,418 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using ERP.Application.Common.Interfaces;
+
+namespace ERP.API.Metadata;
+
+/// <summary>Everything a hook may look at while a metadata screen loads or saves a row.</summary>
+public sealed record UiHookContext(UiScreenDef Screen, ISqlQuery Sql, string? UserId, string? CompCode, bool IsNew)
+{
+    /// <summary>The raw request body of a save — for values a hook stores outside the screen's tables (null on load).</summary>
+    public IReadOnlyDictionary<string, JsonElement>? Body { get; init; }
+}
+
+/// <summary>
+/// The escape hatch for logic metadata can't express. A screen names its hook in
+/// UI_SCREEN.SCR_HOOK; the name must match a registered implementation's <see cref="Name"/>
+/// (UiCompiler checks it), so the database can only ever choose among code that exists.
+/// Hooks run inside the save transaction and see the raw request body.
+/// </summary>
+public interface IScreenHook
+{
+    string Name { get; }
+
+    /// <summary>Visible fields the hook fills when the user leaves them blank (so a NOT NULL column there is fine).</summary>
+    IReadOnlySet<string> Fills => new HashSet<string>();
+
+    /// <summary>Reject the save before anything is written. Return null to allow it.</summary>
+    Task<UiFieldError?> ValidateAsync(UiHookContext ctx, IReadOnlyDictionary<string, JsonElement> body) => Task.FromResult<UiFieldError?>(null);
+
+    /// <summary>
+    /// Last say over a save, inside its transaction, after the line formulas and before the header
+    /// formulas (so totals see what the hook computed): set values the database must calculate
+    /// (e.g. through a stored procedure). Values are by field id, in database types.
+    /// </summary>
+    Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc) => Task.FromResult<UiFieldError?>(null);
+
+    /// <summary>
+    /// Called once the header row is written (its key known) and before the lines are, when lines
+    /// were sent: for line values the database derives from the stored header (an invoice's tax).
+    /// <see cref="UiDocument.Current"/> holds the whole header as it now stands.
+    /// </summary>
+    Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc) => Task.FromResult<UiFieldError?>(null);
+
+    /// <summary>Add values the form shows that don't live in the screen's table.</summary>
+    Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row) => Task.CompletedTask;
+
+    /// <summary>Write anything beyond the main row (same transaction). Return an error to roll back.</summary>
+    Task<UiFieldError?> AfterSaveAsync(UiHookContext ctx, IReadOnlyDictionary<string, object?> saved) => Task.FromResult<UiFieldError?>(null);
+}
+
+/// <summary>A save problem, tied to a field id when it can be (shown under that input).</summary>
+public sealed record UiFieldError(string? Field, string Message);
+
+/// <summary>
+/// The line arithmetic the hand-built document controllers share (MaterialReceiptController,
+/// SalesOrderController.SaveItems, InvoiceController.BuildLinesAsync): base-unit qty from
+/// FN_GET_QTY_BU, gross from PROC_CALC_VALUE (it knows each item's UOM conversion and loose
+/// quantity; rounded to 3), discount by value — which wins — or percent, value = gross − discount.
+/// The controllers made two calls per line; here every line is computed in ONE PL/SQL block, and
+/// a line whose procedure fails falls back exactly as before (qty, qty × rate).
+/// </summary>
+public static class LineValues
+{
+    /// <summary>The line field ids a screen keeps these values in. <see cref="QtyBu"/> null = not stored.</summary>
+    public sealed record Fields(string Item, string Uom, string Qty, string QtyLs, string Rate, string DiscPerc, string DiscVal,
+        string Value, string? QtyBu);
+
+    /// <summary>
+    /// A line's tax from TIDS_TAX_CALCULATE, with the header context InvoiceController.CalcLineTaxAsync
+    /// passed; stored in line field <see cref="Field"/>. The header row must already be written — the
+    /// tax engine reads it by <see cref="DocSysId"/> (e.g. the delivery country, FUNC_WP_GINVCOU).
+    /// </summary>
+    public sealed record Tax(string Field, string CustCode, decimal DocSysId, string TxnType, string TxnCode, string RefFrom,
+        string CompCode, DateTime Dt, string CurrCode, decimal ExgeRate, string UserId);
+
+    public static async Task ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f, Tax? tax = null)
+    {
+        if (lines.Count == 0) return;
+        static decimal D(object? v) => v is decimal d ? d : 0m;
+        var block = new System.Text.StringBuilder("BEGIN\n");
+        var p = new Dapper.DynamicParameters();
+        if (tax is not null)
+            p.AddDynamicParams(new
+            {
+                tc_cust = tax.CustCode, tc_doc = tax.DocSysId, tc_type = tax.TxnType, tc_txn = tax.TxnCode, tc_ref = tax.RefFrom,
+                tc_comp = tax.CompCode, tc_dt = tax.Dt, tc_curr = tax.CurrCode, tc_rate = tax.ExgeRate, tc_uid = tax.UserId,
+            });
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            p.Add($"i{i}", l.GetValueOrDefault(f.Item) as string ?? "");
+            p.Add($"u{i}", l.GetValueOrDefault(f.Uom) as string ?? "");
+            p.Add($"q{i}", D(l.GetValueOrDefault(f.Qty)));
+            p.Add($"l{i}", D(l.GetValueOrDefault(f.QtyLs)));
+            p.Add($"r{i}", D(l.GetValueOrDefault(f.Rate)));
+            p.Add($"bu{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
+            p.Add($"g{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
+            block.Append("  DECLARE bu NUMBER; g NUMBER; d NUMBER; BEGIN\n");
+            block.Append($"    BEGIN bu := FN_GET_QTY_BU(:i{i}, :u{i}, :q{i}, :l{i}); EXCEPTION WHEN OTHERS THEN bu := NULL; END;\n");
+            block.Append($"    BEGIN PROC_CALC_VALUE(:i{i}, :u{i}, :q{i}, :l{i}, :r{i}, g); EXCEPTION WHEN OTHERS THEN g := NULL; END;\n");
+            block.Append($"    :bu{i} := bu; :g{i} := g;\n");
+            if (tax is not null)
+            {
+                // Taxed on exactly the gross / discount / value settled below (Oracle ROUND is half away from zero too).
+                p.Add($"dv{i}", l.GetValueOrDefault(f.DiscVal) as decimal?, System.Data.DbType.Decimal);
+                p.Add($"dp{i}", D(l.GetValueOrDefault(f.DiscPerc)));
+                p.Add($"t{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
+                block.Append($"    g := ROUND(NVL(g, :q{i} * :r{i}), 3);\n");
+                block.Append($"    d := CASE WHEN :dv{i} > 0 THEN ROUND(:dv{i}, 3) ELSE ROUND(g * :dp{i} / 100, 3) END;\n");
+                block.Append($"    BEGIN :t{i} := NVL(TIDS_TAX_CALCULATE(:tc_cust, NULL, :tc_doc, 'I', 'INSERT', :tc_type, :tc_txn, :i{i},\n");
+                block.Append($"        NVL(bu, :q{i}), g, d, g - d, 0, 0, :tc_uid, :tc_ref, 0, 0, :tc_comp, :tc_dt, :tc_curr, :tc_rate), 0);\n");
+                block.Append($"    EXCEPTION WHEN OTHERS THEN :t{i} := 0; END;\n");
+            }
+            block.Append("  END;\n");
+        }
+        block.Append("END;");
+        await ctx.Sql.ExecuteAsync(block.ToString(), p);
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            var (qty, rate, discPerc) = (D(l.GetValueOrDefault(f.Qty)), D(l.GetValueOrDefault(f.Rate)), D(l.GetValueOrDefault(f.DiscPerc)));
+            var gross = Math.Round(p.Get<decimal?>($"g{i}") ?? qty * rate, 3, MidpointRounding.AwayFromZero);
+            var discVal = l.GetValueOrDefault(f.DiscVal) is decimal dv && dv > 0
+                ? Math.Round(dv, 3, MidpointRounding.AwayFromZero)
+                : Math.Round(gross * discPerc / 100m, 3, MidpointRounding.AwayFromZero);
+            l[f.QtyLs] = D(l.GetValueOrDefault(f.QtyLs));
+            if (f.QtyBu is not null) l[f.QtyBu] = p.Get<decimal?>($"bu{i}") ?? qty;
+            l[f.DiscVal] = discVal;
+            l[f.Value] = gross - discVal;
+            if (tax is not null) l[tax.Field] = Math.Round(p.Get<decimal?>($"t{i}") ?? 0m, 3, MidpointRounding.AwayFromZero);
+        }
+    }
+}
+
+/// <summary>
+/// Material Receipt Voucher (OT_GR_HEAD / OT_GR_ITEM) — the calculations of
+/// MaterialReceiptController.BuildLinesAsync, moved behind the metadata screen: the shared
+/// <see cref="LineValues"/>, ship quantities defaulting to the received ones, and the header's
+/// accounting month from its date. The document total is a header formula (sumOf over the
+/// lines) that runs after this.
+/// </summary>
+public sealed class MrvHook : IScreenHook
+{
+    public string Name => "mrv";
+
+    private static readonly LineValues.Fields Cols = new("giItemCode", "giUomCode", "giQty", "giQtyLs", "giRate", "giDiscPerc",
+        "giFcDiscVal", "giFcVal", "giQtyBu");
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (doc.Header.GetValueOrDefault("ghDt") is DateTime dt) doc.Header["ghAcntYearMth"] = new DateTime(dt.Year, dt.Month, 1);
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        foreach (var l in lines)
+        {
+            l["giShipQty"] = l.GetValueOrDefault("giShipQty") ?? l.GetValueOrDefault("giQty");
+            l["giShipQtyLs"] = l.GetValueOrDefault("giShipQtyLs") ?? l.GetValueOrDefault("giQtyLs");
+            l["giShipQtyBu"] = l["giQtyBu"];
+            l["giSriQtyBu"] = 0m;
+            if (l.GetValueOrDefault("giItemDesc1") is null or "") l["giItemDesc1"] = l.GetValueOrDefault("giItemCode");
+        }
+        return null;
+    }
+}
+
+/// <summary>
+/// Sales Order (OT_SO_HEAD / OT_SO_ITEM) — SalesOrderController.SaveItems' line values through the
+/// shared <see cref="LineValues"/>, and line numbers in grid order. Everything else is the
+/// database's: TRG_OT_SO_ITEM_BU_01 sets SOI_QTY_BU, OT_WP_TAX_SO writes OT_SO_TAX, and
+/// TRG_UPD_OT_SO_HEAD_TOT recomputes the header totals (tax included) after the lines are written.
+/// </summary>
+public sealed class SalesOrderHook : IScreenHook
+{
+    public string Name => "so";
+
+    private static readonly LineValues.Fields Cols = new("soiItemCode", "soiUomCode", "soiQty", "soiQtyLs", "soiRate", "soiDiscPerc",
+        "soiFcDiscVal", "soiFcVal", "soiQtyBu");
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            l["soiSlNo"] = (decimal)(i + 1);
+            // SOI_ITEM_DESC_1 is NOT NULL with DEFAULT '0' — what SalesOrderController saved for a blank description.
+            if (l.GetValueOrDefault("soiItemDesc1") is null or "") l["soiItemDesc1"] = "0";
+        }
+        return null;
+    }
+}
+
+/// <summary>
+/// Sales Return (OT_CUST_SALE_RET_HEAD / OT_CUST_SALE_RET_ITEM) — SalesReturnController.BuildLinesAsync
+/// through the shared <see cref="LineValues"/>. A line pulled from an invoice carries base-unit
+/// quantity already (the invoice's remaining INVI_QTY_BU), so its loose qty is forced to 0 —
+/// otherwise FN_GET_QTY_BU would fold a stale loose qty in and the return trigger would reject
+/// the line (ORA-20351 "Returning quantity exceeds…"). The returned-qty bookkeeping on the invoice
+/// line and the tax rows are the database's (OT_CUST_SALE_RET_ITEM_TRG01, OT_WP_TAX_SARTN).
+/// </summary>
+public sealed class SalesReturnHook : IScreenHook
+{
+    public string Name => "sr";
+    public IReadOnlySet<string> Fills { get; } = new HashSet<string>(StringComparer.Ordinal) { "csriItemDesc1" };
+
+    private static readonly LineValues.Fields Cols = new("csriItemCode", "csriUomCode", "csriQty", "csriQtyLs", "csriRate", "csriDiscPerc",
+        "csriFcDiscVal", "csriFcVal", "csriQtyBu");
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        foreach (var l in lines.Where(l => l.GetValueOrDefault("csriInviSysId") is not null)) l["csriQtyLs"] = 0m;
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        foreach (var l in lines)
+            if (l.GetValueOrDefault("csriItemDesc1") is null or "") l["csriItemDesc1"] = l.GetValueOrDefault("csriItemCode");
+        return null;
+    }
+}
+
+/// <summary>
+/// Sales Invoice (OT_INVOICE_HEAD / OT_INVOICE_ITEM) — InvoiceController.BuildLinesAsync behind the
+/// metadata screen. Lines are priced once the header row exists, because the tax engine reads it:
+/// value through the shared <see cref="LineValues"/> and tax through TIDS_TAX_CALCULATE, all lines in
+/// one PL/SQL round trip; then the header's net / tax / inclusive totals, which no trigger keeps.
+/// The tax rows themselves are written by OT_WP_TAX_INV, and a line pulled from a sales order moves
+/// that order's invoiced quantity through OT_INVOICE_ITEM_TRG01 — both the database's.
+/// </summary>
+public sealed class InvoiceHook : IScreenHook
+{
+    public string Name => "inv";
+    public IReadOnlySet<string> Fills { get; } = new HashSet<string>(StringComparer.Ordinal) { "inviItemDesc1" };
+
+    private static readonly LineValues.Fields Cols = new("inviItemCode", "inviUomCode", "inviQty", "inviQtyLs", "inviRate", "inviDiscPerc",
+        "inviFcDiscVal", "inviFcVal", "inviQtyBu");
+
+    public async Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines)) return null;
+        var h = doc.Current ?? doc.Header;
+        string S(string id) => h.GetValueOrDefault(id) as string ?? "";
+        var id = h.GetValueOrDefault("invhSysId") as decimal? ?? 0m;
+        var tax = new LineValues.Tax("inviFcTaxVal", S("invhCustCode"), id, "INV", S("invhTxnCode"),
+            S("invhRefFrom") is { Length: > 0 } rf ? rf : "D", S("invhCompCode"), h.GetValueOrDefault("invhDt") as DateTime? ?? DateTime.Today,
+            S("invhCurrCode"), h.GetValueOrDefault("invhExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
+        await LineValues.ApplyAsync(ctx, lines, Cols, tax);
+
+        decimal net = 0, taxTotal = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            var (value, lineTax) = ((decimal)l["inviFcVal"]!, (decimal)l["inviFcTaxVal"]!);
+            l["inviLcTaxVal"] = lineTax;
+            l["inviFcValIncTax"] = value + lineTax;
+            l["inviSlNo"] = (decimal)(i + 1);
+            // INVI_ITEM_DESC_1 is NOT NULL; InvoiceController saved '0' for a blank description.
+            if (l.GetValueOrDefault("inviItemDesc1") is null or "") l["inviItemDesc1"] = "0";
+            net += value;
+            taxTotal += lineTax;
+        }
+        doc.Header["invhDocTotal"] = net;
+        doc.Header["invhTotTax"] = taxTotal;
+        doc.Header["invhTotIncTax"] = net + taxTotal;
+        await ctx.Sql.ExecuteAsync(
+            "UPDATE OT_INVOICE_HEAD SET INVH_DOC_TOTAL = :net, INVH_TOT_TAX = :tax, INVH_TOT_INC_TAX = :inc WHERE INVH_SYS_ID = :id",
+            new { net, tax = taxTotal, inc = net + taxTotal, id });
+        return null;
+    }
+}
+
+/// <summary>
+/// Purchase Order (OT_PO_HEAD / OT_PO_ITEM) — line values through the shared <see cref="LineValues"/>,
+/// the receipt / shipment counters a new line starts at, and each item's last purchase rate (its
+/// latest MRV line in the company). Three values the form shows have no column on the PO tables and
+/// are kept where the ERP keeps them: the payment term ("Term") and the ship term as OT_PO_TERM rows
+/// (top = payment, bottom = ship; both OM_TERM codes, OT_PO_TERM_FK_TERM), and one OT_PO_ITEM_DEL
+/// delivery-schedule row per line at the header's delivery date and ship location. The tax rows are
+/// the database's: OT_WP_TAX_PO calls PAK_TAX for every line written into OT_PO_TAX.
+/// </summary>
+public sealed class PurchaseOrderHook : IScreenHook
+{
+    public string Name => "po";
+
+    private static readonly LineValues.Fields Cols = new("piItemCode", "piUomCode", "piQty", "piQtyLs", "piRate", "piDiscPerc",
+        "piFcDiscVal", "piFcVal", "piQtyBu");
+
+    public Task<UiFieldError?> ValidateAsync(UiHookContext ctx, IReadOnlyDictionary<string, JsonElement> body) =>
+        Task.FromResult(Str(body, "poTermCode") is null ? new UiFieldError("poTermCode", "Term is required.") : null);
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        var items = lines.Select(l => l.GetValueOrDefault("piItemCode") as string).OfType<string>().Distinct().ToList();
+        var p = new Dapper.DynamicParameters(new { comp = ctx.CompCode });
+        for (var i = 0; i < items.Count; i++) p.Add($"i{i}", items[i]);
+        var last = items.Count == 0 ? [] : (await ctx.Sql.QueryAsync<LastRate>(
+            $"""
+            SELECT ITEMCODE, RATE FROM (
+              SELECT GI_ITEM_CODE AS ITEMCODE, GI_RATE AS RATE,
+                     ROW_NUMBER() OVER (PARTITION BY GI_ITEM_CODE ORDER BY GI_DT DESC, GI_SYS_ID DESC) AS RN
+                FROM OT_GR_ITEM
+               WHERE GI_COMP_CODE = :comp AND GI_ITEM_CODE IN ({string.Join(", ", items.Select((_, i) => $":i{i}"))}))
+             WHERE RN = 1
+            """, p)).ToDictionary(r => r.ItemCode, r => r.Rate, StringComparer.Ordinal);
+        foreach (var l in lines)
+        {
+            l["piSiQtyBu"] = 0m;
+            l["piSiPendQtyBu"] = 0m;
+            l["piGiQtyBu"] = 0m;
+            l["piPrevRate"] = l.GetValueOrDefault("piItemCode") is string code ? last.GetValueOrDefault(code) : null;
+        }
+        return null;
+    }
+
+    /// <summary>The schedule rows hang off the lines the engine is about to replace, so they go first.</summary>
+    public async Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!ctx.IsNew && (doc.Current ?? doc.Header).GetValueOrDefault("phSysId") is decimal id)
+            await ctx.Sql.ExecuteAsync(
+                "DELETE FROM OT_PO_ITEM_DEL WHERE PID_PI_SYS_ID IN (SELECT PI_SYS_ID FROM OT_PO_ITEM WHERE PI_PH_SYS_ID = :id)", new { id });
+        return null;
+    }
+
+    public async Task<UiFieldError?> AfterSaveAsync(UiHookContext ctx, IReadOnlyDictionary<string, object?> saved)
+    {
+        if (saved.GetValueOrDefault("phSysId") is not decimal id) return null;
+        var body = ctx.Body ?? new Dictionary<string, JsonElement>();
+        await ctx.Sql.ExecuteAsync(
+            """
+            BEGIN
+              DELETE FROM OT_PO_TERM WHERE PT_PH_SYS_ID = :id;
+              INSERT INTO OT_PO_TERM (PT_SYS_ID, PT_PH_SYS_ID, PT_TOP_BOT, PT_SEQ_NO, PT_TERM_CODE, PT_NAME, PT_CR_DT, PT_CR_UID)
+              SELECT SEQ_OT_PO_TERM.NEXTVAL, :id, x.POS, 1, t.TERM_CODE, NVL(t.TERM_NAME, t.TERM_CODE), SYSDATE, :p_uid
+                FROM (SELECT 'T' AS POS, :term AS CODE FROM DUAL UNION ALL SELECT 'B', :ship FROM DUAL) x
+                JOIN OM_TERM t ON t.TERM_CODE = x.CODE;
+              DELETE FROM OT_PO_ITEM_DEL WHERE PID_PI_SYS_ID IN (SELECT PI_SYS_ID FROM OT_PO_ITEM WHERE PI_PH_SYS_ID = :id);
+              INSERT INTO OT_PO_ITEM_DEL (PID_SYS_ID, PID_PI_SYS_ID, PID_UOM_CODE, PID_DEL_DT, PID_DEL_LOCN, PID_DEL_QTY, PID_DEL_QTY_LS,
+                                          PID_DEL_QTY_BU, PID_CR_DT, PID_CR_UID)
+              SELECT SEQ_OT_PO_ITEM_DEL.NEXTVAL, i.PI_SYS_ID, i.PI_UOM_CODE, h.PH_DEL_DT, SUBSTR(h.PH_DEL_LOCN_DESC, 1, 4),
+                     i.PI_QTY, i.PI_QTY_LS, i.PI_QTY_BU, SYSDATE, :p_uid
+                FROM OT_PO_ITEM i JOIN OT_PO_HEAD h ON h.PH_SYS_ID = i.PI_PH_SYS_ID
+               WHERE i.PI_PH_SYS_ID = :id;
+            END;
+            """,
+            new { id, term = Str(body, "poTermCode"), ship = Str(body, "poShipTerm"), p_uid = ctx.UserId ?? "SYSTEM" });
+        return null;
+    }
+
+    /// <summary>The values the form shows from outside the PO head / item rows: terms, the supplier's TRN, each line's tax and schedule.</summary>
+    public async Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row)
+    {
+        if (!row.TryGetValue("phSysId", out var key) || key is not decimal id) return;
+        var head = await ctx.Sql.QueryFirstOrDefaultAsync<PoExtras>(
+            """
+            SELECT (SELECT MAX(PT_TERM_CODE) KEEP (DENSE_RANK FIRST ORDER BY PT_SEQ_NO) FROM OT_PO_TERM WHERE PT_PH_SYS_ID = h.PH_SYS_ID AND PT_TOP_BOT = 'T') AS TERMCODE,
+                   (SELECT MAX(PT_TERM_CODE) KEEP (DENSE_RANK FIRST ORDER BY PT_SEQ_NO) FROM OT_PO_TERM WHERE PT_PH_SYS_ID = h.PH_SYS_ID AND PT_TOP_BOT = 'B') AS SHIPTERM,
+                   s.SUPP_VAT_NO AS SUPPVATNO
+              FROM OT_PO_HEAD h LEFT JOIN OM_SUPPLIER s ON s.SUPP_CODE = h.PH_SUPP_CODE
+             WHERE h.PH_SYS_ID = :id
+            """, new { id });
+        row["poTermCode"] = head?.TermCode;
+        row["poShipTerm"] = head?.ShipTerm;
+        row["poSuppVatNo"] = head?.SuppVatNo;
+
+        if (!row.TryGetValue(UiDataEngine.LinesKey, out var linesObj) || linesObj is not IDictionary<string, object?> all
+            || !all.TryGetValue("items", out var itemsObj) || itemsObj is not IEnumerable<Dictionary<string, object?>> lines) return;
+        var extras = (await ctx.Sql.QueryAsync<PoLineExtras>(
+            """
+            SELECT i.PI_SYS_ID AS SYSID,
+                   (SELECT NVL(SUM(x.POX_TAX_VAL), 0) FROM OT_PO_TAX x WHERE x.POX_PI_SYS_ID = i.PI_SYS_ID) AS TAXVAL,
+                   (SELECT LISTAGG(DISTINCT x.POX_TAX_CODE, ', ') WITHIN GROUP (ORDER BY x.POX_TAX_CODE) FROM OT_PO_TAX x WHERE x.POX_PI_SYS_ID = i.PI_SYS_ID) AS TAXCODE,
+                   (SELECT TO_CHAR(MIN(d.PID_DEL_DT), 'YYYY-MM-DD') FROM OT_PO_ITEM_DEL d WHERE d.PID_PI_SYS_ID = i.PI_SYS_ID) AS DELDT
+              FROM OT_PO_ITEM i
+             WHERE i.PI_PH_SYS_ID = :id
+            """, new { id })).ToDictionary(r => r.SysId);
+        foreach (var l in lines)
+        {
+            if (l.GetValueOrDefault("piSysId") is not decimal lid || !extras.TryGetValue(lid, out var x)) continue;
+            l["poiTaxVal"] = x.TaxVal;
+            l["poiTaxCode"] = x.TaxCode;
+            l["poiDelSched"] = x.DelDt;
+        }
+    }
+
+    private static string? Str(IReadOnlyDictionary<string, JsonElement> body, string id) =>
+        body.TryGetValue(id, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+
+    private sealed class LastRate { public string ItemCode { get; set; } = ""; public decimal? Rate { get; set; } }
+    private sealed class PoExtras { public string? TermCode { get; set; } public string? ShipTerm { get; set; } public string? SuppVatNo { get; set; } }
+    private sealed class PoLineExtras { public decimal SysId { get; set; } public decimal TaxVal { get; set; } public string? TaxCode { get; set; } public string? DelDt { get; set; } }
+}
+
+/// <summary>
+/// Item master: OM_ITEM.ITEM_CODE must not contain any whitespace — the web port of
+/// TRG_ITEM_CODE_SPACE_CHECK, same message as MasterController. Checked on the raw value,
+/// before trimming would silently change the code the user typed.
+/// </summary>
+public sealed partial class ItemCodeHook : IScreenHook
+{
+    public string Name => "item";
+
+    [GeneratedRegex(@"\s")]
+    private static partial Regex Whitespace();
+
+    public Task<UiFieldError?> ValidateAsync(UiHookContext ctx, IReadOnlyDictionary<string, JsonElement> body)
+    {
+        if (ctx.IsNew && body.TryGetValue("itemCode", out var v) && v.ValueKind == JsonValueKind.String
+            && Whitespace().IsMatch(v.GetString() ?? ""))
+            return Task.FromResult<UiFieldError?>(new UiFieldError("itemCode", "Space is not allowed for item code"));
+        return Task.FromResult<UiFieldError?>(null);
+    }
+}

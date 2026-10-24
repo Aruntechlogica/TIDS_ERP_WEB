@@ -3,8 +3,8 @@ using ERP.Persistence;
 using ERP.Infrastructure;
 using ERP.Modules.Sales.Infrastructure;
 using ERP.Modules.Purchase.Infrastructure;
-using ERP.Workflows;
 using ERP.API.Mcp;
+using ERP.API.Metadata;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -22,20 +22,29 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSalesModule(builder.Configuration);
 builder.Services.AddPurchaseModule(builder.Configuration);
 
-// ── Elsa workflow engine — runs legacy-trigger logic in the app so the ERP
-//    behaves the same on trigger-less databases. Store is configurable per client
-//    (Workflows:Provider / Workflows:ConnectionString). ──
-builder.Services.AddErpWorkflows(builder.Configuration);
-
-// FluentValidation port of the OT_INVOICE_HEAD trigger TRG_CHECK_INV_DATE, applied
-// on the invoice create path (InvoiceController.Create).
-builder.Services.AddScoped<FluentValidation.IValidator<ERP.API.Controllers.InvoiceDto>,
-                           ERP.API.Validation.InvoiceDtoValidator>();
-
 // ── "Ask your ERP" — natural language over live data via a local LM Studio model ──
 builder.Services.AddHttpClient("ai");
 builder.Services.AddScoped<ERP.API.Ai.IAiAssistant, ERP.API.Ai.AiAssistant>();
 builder.Services.AddScoped<ERP.API.Ai.IAiChat, ERP.API.Ai.AiChat>();
+
+// ── Metadata-driven UI (docs/METADATA_UI_PLAN.md): published screens served from memory,
+//    kept current by polling UI_META_VERSION (Metadata:PollSeconds). ──
+builder.Services.AddUiMetadata(builder.Configuration);
+
+// ── Response compression. The DB link is remote and every list/screen payload is JSON,
+//    so shrinking responses is a cheap win for every page. Fastest level: the CPU cost of
+//    better ratios isn't worth it on API-sized bodies. Applied to GET responses only (see
+//    below), which keeps token-issuing POSTs (login, company select, WebAuthn) out of it. ──
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>();
+    o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>();
+});
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(
+    o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(
+    o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
 
 // ── MCP: lets an assistant create master records (e.g. a customer, by voice) ──
 builder.Services.AddScoped<ERP.API.Masters.MasterMcpService>();
@@ -99,7 +108,10 @@ builder.Services.AddCors(options =>
         p.WithOrigins(allowedOrigins)
          .AllowAnyHeader()
          .AllowAnyMethod()
-         .AllowCredentials()));
+         .AllowCredentials()
+         // Metadata screen definitions are revalidated by ETag; the browser can only read
+         // it (and send it back as If-None-Match) when it is exposed cross-origin.
+         .WithExposedHeaders("ETag")));
 
 var app = builder.Build();
 
@@ -108,6 +120,10 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
     app.MapScalarApiReference();
 }
+
+// GET only: compressing a response that carries a secret next to attacker-influenced input
+// (BREACH) needs a token in the body, and tokens are only ever issued by POSTs.
+app.UseWhen(ctx => HttpMethods.IsGet(ctx.Request.Method), branch => branch.UseResponseCompression());
 
 // Swallow client-aborted requests globally. When the browser cancels
 // (page refresh, navigation, unmount) ASP.NET propagates a

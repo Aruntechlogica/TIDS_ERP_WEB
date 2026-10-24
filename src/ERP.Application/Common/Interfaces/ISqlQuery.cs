@@ -19,6 +19,14 @@ public interface ISqlQuery
     /// <summary>Rows matching the query.</summary>
     Task<IReadOnlyList<T>> QueryAsync<T>(string sql, object? param = null, CancellationToken ct = default);
 
+    /// <summary>
+    /// Like <see cref="QueryAsync{T}"/>, but CLOB/BLOB values arrive inline with their rows.
+    /// By default the Oracle driver fetches each LOB in its own extra round trip, which over
+    /// a remote link (~70 ms each) turns "load 300 documents" into ~20 s. Use this for any
+    /// query returning more than a handful of LOB values. Parameters are bound by name.
+    /// </summary>
+    Task<IReadOnlyList<T>> QueryWithLobsAsync<T>(string sql, IReadOnlyDictionary<string, object?>? param = null, CancellationToken ct = default);
+
     /// <summary>First row, or default when there are none.</summary>
     Task<T?> QueryFirstOrDefaultAsync<T>(string sql, object? param = null, CancellationToken ct = default);
 

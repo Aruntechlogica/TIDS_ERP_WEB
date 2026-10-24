@@ -6,6 +6,7 @@
 //      (e.g. "Company" → /m/company) resolves automatically, so building a master and
 //      registering its config is all that's needed to wire the sidebar.
 import { MASTERS } from './masters/registry';
+import { screenForMenu } from './ui/menuLinks';
 
 /** menuId → route. Add an entry to pin a specific ADM_MENU id to a screen. */
 export const MENU_ROUTES: Record<string, string> = {
@@ -28,6 +29,7 @@ export const STATIC_ROUTES = [
   { id: '__dashboard', name: 'Dashboard', path: '/', keywords: 'home overview' },
   { id: '__users', name: 'User Management', path: '/users', keywords: 'users accounts staff', superAdmin: true },
   { id: '__menus', name: 'Menu Permissions', path: '/menus', keywords: 'menus permissions groups access', superAdmin: true },
+  { id: '__screens', name: 'Screen Designer', path: '/admin/screens', keywords: 'screens designer metadata fields labels layout publish', superAdmin: true },
 ];
 
 /** Normalise a menu name to a candidate master key: "Company " → "company", "Sales Man" → "salesman". */
@@ -58,6 +60,11 @@ export function routeForMenu(
   txnCode?: string | null,
 ): string | null {
   if (MENU_ROUTES[menuId]) return MENU_ROUTES[menuId];
+
+  // A menu linked to a published metadata screen (UI_MENU_SCREEN) opens it — the menu id
+  // travels along so the screen gets that menu's variant (its overrides).
+  const meta = screenForMenu(menuId);
+  if (meta) return `/ui/${meta.scrId}?menu=${encodeURIComponent(menuId)}`;
 
   // Transaction screens driven by ADM_MENU.MENU_TXN_TYPE/CODE. One screen serves
   // every leaf of a txn type — e.g. all 'INV' sub-menus (Credit, Cash, Wholesale,
