@@ -19,9 +19,11 @@ const WIDGETS: Record<string, FieldType> = {
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** The form's starting value for a field's {"const"|"ctx"|"today"} default. */
-function seed(f: UiField): string | number | boolean | undefined {
+function seed(f: UiField, menuParams?: Record<string, unknown>): string | number | boolean | undefined {
   const d = f.default;
   if (!d) return undefined;
+  // {"menu":"txnCode"}: the opening menu's parameter (the txn code), shown as soon as the form opens.
+  if (d.menu) { const v = menuParams?.[d.menu]; return typeof v === 'string' || typeof v === 'number' ? v : undefined; }
   if (d.today) return today();
   if (d.ctx === 'compCode') return getActiveCompCode() ?? undefined;
   if (d.ctx === 'userId') return getUserId() ?? undefined;
@@ -78,7 +80,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
       placeholder: t(f.placeholder) || (isDocNo(f) ? 'Assigned on save' : undefined),
       upper: f.upper,
-      defaultValue: isDocNo(f) ? '' : seed(f),
+      defaultValue: isDocNo(f) ? '' : seed(f, screen.menu?.params),
       mirrorFrom: f.mirrorFrom ?? f.default?.field,
       section: f.section ? t(sections.get(f.section)?.title) || undefined : undefined,
       tab: t(tabOf(f.section)?.title) || undefined,
