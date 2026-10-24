@@ -56,6 +56,8 @@ export interface MasterFieldConfig {
   };
   /** Groups the field under a titled section on the form. Fields with no section share the first group. */
   section?: string;
+  /** The form tab the field sits on (metadata TAB sections); set only on a screen that defines tabs. */
+  tab?: string;
   /** Small helper line under the label (or beside a toggle). */
   description?: string;
   /** Render the field read-only. Used for fields whose value comes from app-wide
@@ -194,6 +196,10 @@ export interface MasterConfig {
   lock?: { rule: unknown; message: string };
   /** Buttons on a saved record (Confirm, Print …). */
   formActions?: FormAction[];
+  /** Form tabs, in order (metadata TAB sections). When set, the form is a tabbed document form. */
+  tabs?: string[];
+  /** A card pinned top right of a tabbed form (a metadata section outside every tab): headline field first; collapsed = the rest open on a click. */
+  summary?: { title: string; fields: string[]; collapsed: boolean };
 }
 
 export const MASTERS: Record<string, MasterConfig> = {

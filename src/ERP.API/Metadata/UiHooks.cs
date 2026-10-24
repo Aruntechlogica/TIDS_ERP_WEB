@@ -5,7 +5,11 @@ using ERP.Application.Common.Interfaces;
 namespace ERP.API.Metadata;
 
 /// <summary>Everything a hook may look at while a metadata screen loads or saves a row.</summary>
-public sealed record UiHookContext(UiScreenDef Screen, ISqlQuery Sql, string? UserId, string? CompCode, bool IsNew);
+public sealed record UiHookContext(UiScreenDef Screen, ISqlQuery Sql, string? UserId, string? CompCode, bool IsNew)
+{
+    /// <summary>The raw request body of a save — for values a hook stores outside the screen's tables (null on load).</summary>
+    public IReadOnlyDictionary<string, JsonElement>? Body { get; init; }
+}
 
 /// <summary>
 /// The escape hatch for logic metadata can't express. A screen names its hook in
@@ -266,6 +270,130 @@ public sealed class InvoiceHook : IScreenHook
             new { net, tax = taxTotal, inc = net + taxTotal, id });
         return null;
     }
+}
+
+/// <summary>
+/// Purchase Order (OT_PO_HEAD / OT_PO_ITEM) — line values through the shared <see cref="LineValues"/>,
+/// the receipt / shipment counters a new line starts at, and each item's last purchase rate (its
+/// latest MRV line in the company). Three values the form shows have no column on the PO tables and
+/// are kept where the ERP keeps them: the payment term ("Term") and the ship term as OT_PO_TERM rows
+/// (top = payment, bottom = ship; both OM_TERM codes, OT_PO_TERM_FK_TERM), and one OT_PO_ITEM_DEL
+/// delivery-schedule row per line at the header's delivery date and ship location. The tax rows are
+/// the database's: OT_WP_TAX_PO calls PAK_TAX for every line written into OT_PO_TAX.
+/// </summary>
+public sealed class PurchaseOrderHook : IScreenHook
+{
+    public string Name => "po";
+
+    private static readonly LineValues.Fields Cols = new("piItemCode", "piUomCode", "piQty", "piQtyLs", "piRate", "piDiscPerc",
+        "piFcDiscVal", "piFcVal", "piQtyBu");
+
+    public Task<UiFieldError?> ValidateAsync(UiHookContext ctx, IReadOnlyDictionary<string, JsonElement> body) =>
+        Task.FromResult(Str(body, "poTermCode") is null ? new UiFieldError("poTermCode", "Term is required.") : null);
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+        var items = lines.Select(l => l.GetValueOrDefault("piItemCode") as string).OfType<string>().Distinct().ToList();
+        var p = new Dapper.DynamicParameters(new { comp = ctx.CompCode });
+        for (var i = 0; i < items.Count; i++) p.Add($"i{i}", items[i]);
+        var last = items.Count == 0 ? [] : (await ctx.Sql.QueryAsync<LastRate>(
+            $"""
+            SELECT ITEMCODE, RATE FROM (
+              SELECT GI_ITEM_CODE AS ITEMCODE, GI_RATE AS RATE,
+                     ROW_NUMBER() OVER (PARTITION BY GI_ITEM_CODE ORDER BY GI_DT DESC, GI_SYS_ID DESC) AS RN
+                FROM OT_GR_ITEM
+               WHERE GI_COMP_CODE = :comp AND GI_ITEM_CODE IN ({string.Join(", ", items.Select((_, i) => $":i{i}"))}))
+             WHERE RN = 1
+            """, p)).ToDictionary(r => r.ItemCode, r => r.Rate, StringComparer.Ordinal);
+        foreach (var l in lines)
+        {
+            l["piSiQtyBu"] = 0m;
+            l["piSiPendQtyBu"] = 0m;
+            l["piGiQtyBu"] = 0m;
+            l["piPrevRate"] = l.GetValueOrDefault("piItemCode") is string code ? last.GetValueOrDefault(code) : null;
+        }
+        return null;
+    }
+
+    /// <summary>The schedule rows hang off the lines the engine is about to replace, so they go first.</summary>
+    public async Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!ctx.IsNew && (doc.Current ?? doc.Header).GetValueOrDefault("phSysId") is decimal id)
+            await ctx.Sql.ExecuteAsync(
+                "DELETE FROM OT_PO_ITEM_DEL WHERE PID_PI_SYS_ID IN (SELECT PI_SYS_ID FROM OT_PO_ITEM WHERE PI_PH_SYS_ID = :id)", new { id });
+        return null;
+    }
+
+    public async Task<UiFieldError?> AfterSaveAsync(UiHookContext ctx, IReadOnlyDictionary<string, object?> saved)
+    {
+        if (saved.GetValueOrDefault("phSysId") is not decimal id) return null;
+        var body = ctx.Body ?? new Dictionary<string, JsonElement>();
+        await ctx.Sql.ExecuteAsync(
+            """
+            BEGIN
+              DELETE FROM OT_PO_TERM WHERE PT_PH_SYS_ID = :id;
+              INSERT INTO OT_PO_TERM (PT_SYS_ID, PT_PH_SYS_ID, PT_TOP_BOT, PT_SEQ_NO, PT_TERM_CODE, PT_NAME, PT_CR_DT, PT_CR_UID)
+              SELECT SEQ_OT_PO_TERM.NEXTVAL, :id, x.POS, 1, t.TERM_CODE, NVL(t.TERM_NAME, t.TERM_CODE), SYSDATE, :p_uid
+                FROM (SELECT 'T' AS POS, :term AS CODE FROM DUAL UNION ALL SELECT 'B', :ship FROM DUAL) x
+                JOIN OM_TERM t ON t.TERM_CODE = x.CODE;
+              DELETE FROM OT_PO_ITEM_DEL WHERE PID_PI_SYS_ID IN (SELECT PI_SYS_ID FROM OT_PO_ITEM WHERE PI_PH_SYS_ID = :id);
+              INSERT INTO OT_PO_ITEM_DEL (PID_SYS_ID, PID_PI_SYS_ID, PID_UOM_CODE, PID_DEL_DT, PID_DEL_LOCN, PID_DEL_QTY, PID_DEL_QTY_LS,
+                                          PID_DEL_QTY_BU, PID_CR_DT, PID_CR_UID)
+              SELECT SEQ_OT_PO_ITEM_DEL.NEXTVAL, i.PI_SYS_ID, i.PI_UOM_CODE, h.PH_DEL_DT, SUBSTR(h.PH_DEL_LOCN_DESC, 1, 4),
+                     i.PI_QTY, i.PI_QTY_LS, i.PI_QTY_BU, SYSDATE, :p_uid
+                FROM OT_PO_ITEM i JOIN OT_PO_HEAD h ON h.PH_SYS_ID = i.PI_PH_SYS_ID
+               WHERE i.PI_PH_SYS_ID = :id;
+            END;
+            """,
+            new { id, term = Str(body, "poTermCode"), ship = Str(body, "poShipTerm"), p_uid = ctx.UserId ?? "SYSTEM" });
+        return null;
+    }
+
+    /// <summary>The values the form shows from outside the PO head / item rows: terms, the supplier's TRN, each line's tax and schedule.</summary>
+    public async Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row)
+    {
+        if (!row.TryGetValue("phSysId", out var key) || key is not decimal id) return;
+        var head = await ctx.Sql.QueryFirstOrDefaultAsync<PoExtras>(
+            """
+            SELECT (SELECT MAX(PT_TERM_CODE) KEEP (DENSE_RANK FIRST ORDER BY PT_SEQ_NO) FROM OT_PO_TERM WHERE PT_PH_SYS_ID = h.PH_SYS_ID AND PT_TOP_BOT = 'T') AS TERMCODE,
+                   (SELECT MAX(PT_TERM_CODE) KEEP (DENSE_RANK FIRST ORDER BY PT_SEQ_NO) FROM OT_PO_TERM WHERE PT_PH_SYS_ID = h.PH_SYS_ID AND PT_TOP_BOT = 'B') AS SHIPTERM,
+                   s.SUPP_VAT_NO AS SUPPVATNO
+              FROM OT_PO_HEAD h LEFT JOIN OM_SUPPLIER s ON s.SUPP_CODE = h.PH_SUPP_CODE
+             WHERE h.PH_SYS_ID = :id
+            """, new { id });
+        row["poTermCode"] = head?.TermCode;
+        row["poShipTerm"] = head?.ShipTerm;
+        row["poSuppVatNo"] = head?.SuppVatNo;
+
+        if (!row.TryGetValue(UiDataEngine.LinesKey, out var linesObj) || linesObj is not IDictionary<string, object?> all
+            || !all.TryGetValue("items", out var itemsObj) || itemsObj is not IEnumerable<Dictionary<string, object?>> lines) return;
+        var extras = (await ctx.Sql.QueryAsync<PoLineExtras>(
+            """
+            SELECT i.PI_SYS_ID AS SYSID,
+                   (SELECT NVL(SUM(x.POX_TAX_VAL), 0) FROM OT_PO_TAX x WHERE x.POX_PI_SYS_ID = i.PI_SYS_ID) AS TAXVAL,
+                   (SELECT LISTAGG(DISTINCT x.POX_TAX_CODE, ', ') WITHIN GROUP (ORDER BY x.POX_TAX_CODE) FROM OT_PO_TAX x WHERE x.POX_PI_SYS_ID = i.PI_SYS_ID) AS TAXCODE,
+                   (SELECT TO_CHAR(MIN(d.PID_DEL_DT), 'YYYY-MM-DD') FROM OT_PO_ITEM_DEL d WHERE d.PID_PI_SYS_ID = i.PI_SYS_ID) AS DELDT
+              FROM OT_PO_ITEM i
+             WHERE i.PI_PH_SYS_ID = :id
+            """, new { id })).ToDictionary(r => r.SysId);
+        foreach (var l in lines)
+        {
+            if (l.GetValueOrDefault("piSysId") is not decimal lid || !extras.TryGetValue(lid, out var x)) continue;
+            l["poiTaxVal"] = x.TaxVal;
+            l["poiTaxCode"] = x.TaxCode;
+            l["poiDelSched"] = x.DelDt;
+        }
+    }
+
+    private static string? Str(IReadOnlyDictionary<string, JsonElement> body, string id) =>
+        body.TryGetValue(id, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+
+    private sealed class LastRate { public string ItemCode { get; set; } = ""; public decimal? Rate { get; set; } }
+    private sealed class PoExtras { public string? TermCode { get; set; } public string? ShipTerm { get; set; } public string? SuppVatNo { get; set; } }
+    private sealed class PoLineExtras { public decimal SysId { get; set; } public decimal TaxVal { get; set; } public string? TaxCode { get; set; } public string? DelDt { get; set; } }
 }
 
 /// <summary>

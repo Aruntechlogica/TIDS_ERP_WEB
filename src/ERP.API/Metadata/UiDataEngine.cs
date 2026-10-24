@@ -170,7 +170,7 @@ public sealed partial class UiDataEngine
         if (!isNew && !TryKeys(main, id!, out keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
 
         var hook = Hook(def);
-        var hctx = new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, isNew);
+        var hctx = new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, isNew) { Body = body };
         if (hook is not null && await hook.ValidateAsync(hctx, body) is { } hookErr) return UiDataResult.Bad(hookErr);
 
         // What the row looks like now: for the lock rule, and for header values the lines copy.

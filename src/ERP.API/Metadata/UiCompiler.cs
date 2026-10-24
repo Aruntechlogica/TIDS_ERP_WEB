@@ -277,7 +277,9 @@ public sealed partial class UiCompiler
                 if (!sb.Use(column, issues, $"column of {where}")) continue;
                 col = sb.TableCols[column];
             }
-            else if (f.Calc is null && f.Widget != "display") issues.Error(where, "needs FLD_COLUMN, or FLD_CALC for a virtual field");
+            // A virtual input (no column, no formula) is stored by the screen's hook, which reads it from the save body.
+            else if (f.Calc is null && f.Widget != "display" && scr.Hook is null)
+                issues.Error(where, "needs FLD_COLUMN, FLD_CALC for a virtual field, or a screen hook that stores it");
 
             if (!UiRegistry.Widgets.Contains(f.Widget)) issues.Error(where, $"widget '{f.Widget}' is not registered");
             if (f.Sec is not null)

@@ -38,6 +38,19 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
   const main = screen.fields.filter(f => f.source === 'main');
   const sectionSeq = (f: UiField) => (f.section ? sections.get(f.section)?.seq ?? 0 : -1);
 
+  // Tabs (TAB sections) hold the sections parented to them. On a tabbed screen, a plain section that
+  // sits on no tab (and is no grid or panel) is the summary card pinned top right.
+  const bySeq = (a: { seq?: number }, b: { seq?: number }) => (a.seq ?? 0) - (b.seq ?? 0);
+  const tabs = screen.sections.filter(s => s.kind === 'TAB' && !s.hidden).sort(bySeq);
+  const tabOf = (secId?: string) => {
+    const parent = secId ? sections.get(secId)?.parent : undefined;
+    return parent ? sections.get(parent) : undefined;
+  };
+  const summarySec = tabs.length
+    ? screen.sections.filter(s => s.kind === 'SECTION' && !s.parent && !s.source && !s.component && !s.hidden).sort(bySeq)
+        .find(s => main.some(f => f.section === s.id && !f.hidden))
+    : undefined;
+
   // Sectionless fields first (they're pinned above the sections), then section by section.
   const ordered = [...main].sort((a, b) => sectionSeq(a) - sectionSeq(b) || (a.seq ?? 0) - (b.seq ?? 0));
 
@@ -58,7 +71,8 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
     return {
       name: f.id,
       label: t(f.label),
-      type: WIDGETS[f.widget] ?? 'text',
+      // A read-only timestamp (record info) shows as text — a date input can't hold the time.
+      type: f.widget === 'datetime' && f.readOnly === true ? 'text' : WIDGETS[f.widget] ?? 'text',
       required: f.required,
       maxLength: f.maxLength,
       options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
@@ -67,6 +81,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
       defaultValue: isDocNo(f) ? '' : seed(f),
       mirrorFrom: f.mirrorFrom ?? f.default?.field,
       section: f.section ? t(sections.get(f.section)?.title) || undefined : undefined,
+      tab: t(tabOf(f.section)?.title) || undefined,
       description: t(f.help) || undefined,
       disabled: f.readOnly === true || f.widget === 'display',
       readonlyOnEdit: f.readOnly === 'newOnly',
@@ -194,6 +209,12 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
     },
     ruleContext: { compCode: getActiveCompCode(), userId: getUserId() },
     grids: grids.length ? grids : undefined,
+    tabs: tabs.length ? tabs.map(s => t(s.title) || s.id) : undefined,
+    summary: summarySec && {
+      title: t(summarySec.title) || summarySec.id,
+      fields: main.filter(f => f.section === summarySec.id && !f.hidden).sort(bySeq).map(f => f.id),
+      collapsed: !!summarySec.collapsed,
+    },
     lock: mainSrc?.lockRule !== undefined
       ? { rule: mainSrc.lockRule, message: t(mainSrc.lockMessage) || 'This record is locked and can no longer be changed.' }
       : undefined,

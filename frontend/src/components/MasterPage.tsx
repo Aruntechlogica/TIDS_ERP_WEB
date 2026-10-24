@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
-  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical,
+  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical, ChevronUp, ChevronDown, Save, RotateCcw,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
 import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
@@ -15,6 +15,8 @@ import { cellValue, columnTotal } from '../lib/ui/grid';
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
 const GRADIENT = `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})`;
+// Tabbed document forms (metadata TAB sections): the purple → pink pills of the document pages.
+const DOC_GRADIENT = 'linear-gradient(90deg, #6d3ba3, #e3297b)';
 
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 
@@ -286,6 +288,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const backTo = routes.list;
 
   const [form, setForm] = useState<MasterRow>(emptyForm(config));
+  /** The form as loaded (or blank): what Cancel on a tabbed document form goes back to. */
+  const original = useRef<MasterRow>(form);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -294,7 +298,14 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   // Sectioned fields become tabs; unsectioned ones stay pinned above them, since
   // the key and name identify the record whichever tab you are on.
-  const groups = useMemo(() => groupFields(config.fields.filter(f => !f.hidden)), [config.fields]);
+  // A tabbed document form (metadata TAB sections) places its fields by tab; the summary card's
+  // fields sit top right. Neither belongs to the generic section groups below.
+  const docTabs = config.tabs;
+  const pinned = useMemo(() => new Set(config.summary?.fields ?? []), [config.summary]);
+  const [docTab, setDocTab] = useState<string | undefined>(undefined);
+  const activeDocTab = docTab && docTabs?.includes(docTab) ? docTab : docTabs?.[0];
+  const [summaryOpen, setSummaryOpen] = useState(!config.summary?.collapsed);
+  const groups = useMemo(() => groupFields(config.fields.filter(f => !f.hidden && !f.tab && !pinned.has(f.name))), [config.fields, pinned]);
   const baseGroups = useMemo(() => groups.filter(g => !g.name), [groups]);
   const tabGroups = useMemo(() => groups.filter(g => !!g.name), [groups]);
   const [tab, setTab] = useState<string | undefined>(undefined);
@@ -308,7 +319,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   useEffect(() => {
     if (isEdit && routeId) {
       api.get(config.key, routeId)
-        .then(d => setForm({ ...emptyForm(config), ...d }))
+        .then(d => { const loaded = { ...emptyForm(config), ...d }; original.current = loaded; setForm(loaded); })
         .catch(e => setErr((e as Error).message))
         .finally(() => setLoading(false));
     }
@@ -357,8 +368,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
    * would look like it failed for no reason.
    */
   const revealField = (name: string) => {
-    const section = config.fields.find(f => f.name === name)?.section;
-    if (section) setTab(section);
+    const target = config.fields.find(f => f.name === name);
+    if (target?.tab) setDocTab(target.tab);
+    else if (target?.section) setTab(target.section);
     // Two frames: the first lets React paint the newly selected tab, the second
     // runs once the field actually exists in the DOM.
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -507,7 +519,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         // Stay on the edit form after saving; refresh from the server so any
         // DB-side changes (computed columns, trims) are reflected, and show an
         // in-place success toast instead of bouncing back to the list.
-        try { setForm({ ...emptyForm(config), ...(await api.get(config.key, routeId)) }); } catch { /* keep current form */ }
+        try {
+          const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
+          original.current = fresh;
+          setForm(fresh);
+        } catch { /* keep current form */ }
         setSaving(false);
         const msg = `${config.title} updated.`;
         setOk(msg);
@@ -649,6 +665,77 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           what made some inputs twice the width of others. */}
       {renderFields(baseGroups.flatMap(g => g.fields))}
 
+      {/* Tabbed document form: pill tabs on the left, the summary card pinned on the right; the
+          active tab's sections below (a titled section gets a heading). A warning mark flags a tab
+          with an error, or a required field still empty, so nothing missing hides behind a tab. */}
+      {docTabs && (
+        <>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {docTabs.map(tb => {
+                const on = tb === activeDocTab;
+                const warn = config.fields.some(f => f.tab === tb && isVisible(f)
+                  && (!!fieldErr[f.name] || (isRequired(f) && !isDisabled(f) && !asStr(form[f.name]).trim())));
+                return (
+                  <button key={tb} type="button" onClick={() => setDocTab(tb)}
+                    className={`flex items-center gap-1.5 px-5 py-2 rounded-full text-sm whitespace-nowrap transition-all ${
+                      on ? 'text-white font-semibold shadow-md' : 'bg-white text-slate-700 shadow-[0_1px_6px_rgba(15,23,42,0.08)] hover:bg-slate-50'}`}
+                    style={on ? { background: DOC_GRADIENT } : undefined}>
+                    {tb}
+                    {warn && <AlertTriangle size={14} className={on ? 'text-amber-300' : 'text-amber-500'} />}
+                  </button>
+                );
+              })}
+            </div>
+            {config.summary && (() => {
+              const [head, ...rest] = config.summary.fields.map(n => config.fields.find(f => f.name === n)).filter((f): f is MasterFieldConfig => !!f);
+              if (!head) return null;
+              const shown = (f: MasterFieldConfig) => {
+                const v = f.calc !== undefined ? calcValue(f) : form[f.name];
+                const n = typeof v === 'number' ? v : Number(v);
+                return v == null || v === '' || Number.isNaN(n) ? asStr(v) || '0.00'
+                  : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+              };
+              return (
+                <div className="w-full sm:w-auto sm:min-w-[290px] rounded-lg border border-slate-200 bg-white shadow-sm">
+                  <button type="button" onClick={() => rest.length && setSummaryOpen(o => !o)}
+                    className="w-full flex items-center gap-6 px-4 py-3 text-left" title={config.summary.title}>
+                    <span className="text-sm font-semibold text-emerald-900">{head.label}</span>
+                    <span className="ml-auto text-sm font-semibold tabular-nums text-emerald-900">{shown(head)}</span>
+                    {rest.length > 0 && (summaryOpen
+                      ? <ChevronDown size={16} className="text-[#2a54c0]" />
+                      : <ChevronUp size={16} className="text-[#2a54c0]" />)}
+                  </button>
+                  {summaryOpen && rest.length > 0 && (
+                    <div className="px-4 pb-3 pt-1 border-t border-slate-100 space-y-1.5">
+                      {rest.map(f => (
+                        <div key={f.name} className="flex items-center text-xs text-slate-500" title={f.description}>
+                          <span>{f.label}</span>
+                          <span className="ml-auto tabular-nums text-slate-700">{shown(f)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+          <div className="pt-5">
+            {groupFields(config.fields.filter(f => f.tab === activeDocTab && !f.hidden)).map((g, i) => (
+              <Fragment key={g.name ?? `untitled-${i}`}>
+                {g.name && (
+                  <div className="flex items-center gap-3 mt-2 mb-4">
+                    <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: DOC_GRADIENT }}>{g.name}</span>
+                    <span className="flex-1 h-px bg-slate-100" />
+                  </div>
+                )}
+                {renderFields(g.fields)}
+              </Fragment>
+            ))}
+          </div>
+        </>
+      )}
+
       {/* Short masters keep the stacked headings. Tabs exist to save scrolling, and
           on a form that already fits they only add a click and hide fields. */}
       {!useTabs && tabGroups.map(g => (
@@ -699,7 +786,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       {config.grids?.map(g => (
         <Fragment key={g.source}>
           <div className="flex items-center gap-3 mt-6 mb-3">
-            <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>{g.title}</span>
+            <span className={`px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm ${docTabs ? 'px-4 py-1.5 text-sm font-semibold' : ''}`}
+              style={{ background: docTabs ? DOC_GRADIENT : GRADIENT }}>{g.title}</span>
             <span className="text-xs text-slate-400">{(lines[g.source] ?? []).length} line{(lines[g.source] ?? []).length === 1 ? '' : 's'}</span>
             <span className="flex-1 h-px bg-slate-100" />
           </div>
@@ -741,7 +829,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           </button>
           <div className="min-w-0">
             <h1 className="text-base font-semibold text-slate-800 leading-tight tracking-tight">
-              {isEdit ? `Edit ${config.title}` : `New ${config.title}`}
+              {docTabs ? `${isEdit ? 'Edit' : 'Add New'} ${config.title} Details` : isEdit ? `Edit ${config.title}` : `New ${config.title}`}
             </h1>
             <p className="text-xs text-slate-400 truncate">
               <Link to={backTo} className="hover:text-[#2a54c0]">{config.title}</Link>
@@ -784,14 +872,37 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
               })}
             </div>
           )}
-          <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">{locked ? 'Close' : 'Cancel'}</button>
+          {!docTabs && (
+            <button onClick={() => navigate(backTo)} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white transition-all">{locked ? 'Close' : 'Cancel'}</button>
+          )}
           {!locked && api.dryRun && isSuperAdmin() && (
             <button onClick={dryRun} disabled={trying || saving || loading} title="Run the whole save on the server — triggers included — then roll it back"
               className="px-4 py-2 rounded-lg text-sm font-medium text-[#2a54c0] border border-[#6a96f7]/60 bg-white hover:bg-[#6a96f7]/[0.06] flex items-center gap-2 disabled:opacity-60">
               {trying ? <Loader2 size={15} className="animate-spin" /> : <FlaskConical size={15} />} Dry run
             </button>
           )}
-          {!locked && (
+          {/* A tabbed document form ends Save · Cancel (back to the loaded values) · Close (back to the list). */}
+          {docTabs && (
+            <>
+              {!locked && (
+                <button onClick={submit} disabled={saving || loading}
+                  className="px-5 py-2 rounded-full text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 hover:bg-emerald-100 flex items-center gap-2 disabled:opacity-60 transition-all">
+                  {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save
+                </button>
+              )}
+              {!locked && (
+                <button onClick={() => { setForm(original.current); setFieldErr({}); setGridErr({}); setErr(''); }} disabled={saving || loading}
+                  className="px-5 py-2 rounded-full text-sm font-medium text-amber-700 bg-amber-50 border border-amber-100 hover:bg-amber-100 flex items-center gap-2 disabled:opacity-60 transition-all">
+                  <RotateCcw size={15} /> Cancel
+                </button>
+              )}
+              <button onClick={() => navigate(backTo)}
+                className="px-5 py-2 rounded-full text-sm font-medium text-rose-700 bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center gap-2 transition-all">
+                <X size={15} /> Close
+              </button>
+            </>
+          )}
+          {!locked && !docTabs && (
             <button onClick={submit} disabled={saving || loading} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-60 transition-all" style={{ background: GRADIENT }}>
               {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
               {isEdit ? 'Save Changes' : `Create ${config.title}`}
