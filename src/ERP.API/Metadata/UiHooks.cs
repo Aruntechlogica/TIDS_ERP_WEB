@@ -465,6 +465,84 @@ public sealed class PurchaseOrderHook : IScreenHook
 }
 
 /// <summary>
+/// Purchase Return (OT_SUP_RET_HEAD / OT_SUP_RET_ITEM) — line values through the shared <see cref="LineValues"/>
+/// (SRI_LC_VAL is the value after discount, what OT_WP_TAX_SURTN taxes), the header Reason on every line
+/// (SRI_RES_CODE is per line and NOT NULL), and, for a return against an MRV, that MRV's key and each line's
+/// MRV line of the same item (SRI_GI_SYS_ID) so OT_SUP_RET_ITEM_TRG01 books the returned quantity.
+/// </summary>
+public sealed class PurchaseReturnHook : IScreenHook
+{
+    public string Name => "prt";
+
+    private static readonly LineValues.Fields Cols = new("sriItemCode", "sriUomCode", "sriQty", "sriQtyLs", "sriRate", "sriDiscPer",
+        "sriFcDiscVal", "sriLcVal", "sriQtyBu");
+
+    public Task<UiFieldError?> ValidateAsync(UiHookContext ctx, IReadOnlyDictionary<string, JsonElement> body) =>
+        Task.FromResult(body.TryGetValue("prtResCode", out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 }
+            ? null : new UiFieldError("prtResCode", "Reason is required."));
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        var h = doc.Header;
+        if (h.GetValueOrDefault("srhDt") is DateTime dt) h["srhAcntYearMth"] = new DateTime(dt.Year, dt.Month, 1);
+
+        // Against an MRV: find it (company + reference txn + number).
+        decimal? grId = null;
+        if (h.GetValueOrDefault("srhRefFrom") as string == "GRN")
+        {
+            grId = await ctx.Sql.ExecuteScalarAsync<decimal?>(
+                "SELECT MAX(GH_SYS_ID) FROM OT_GR_HEAD WHERE GH_COMP_CODE = :comp AND GH_TXN_CODE = :txn AND GH_NO = :no",
+                new { comp = ctx.CompCode, txn = h.GetValueOrDefault("srhRefTxnCode") as string, no = h.GetValueOrDefault("srhRefNo") as decimal? });
+            if (grId is null) return new UiFieldError("srhRefNo", $"No {h.GetValueOrDefault("srhRefTxnCode")} {h.GetValueOrDefault("srhRefNo")} in this company.");
+            h["srhRefSysId"] = grId;
+        }
+        else h["srhRefSysId"] = null;
+
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+        await LineValues.ApplyAsync(ctx, lines, Cols);
+
+        var reason = ctx.Body is { } b && b.TryGetValue("prtResCode", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
+        var grLines = grId is null ? [] : (await ctx.Sql.QueryAsync<GrLine>(
+            "SELECT GI_SYS_ID AS SYSID, GI_ITEM_CODE AS ITEMCODE FROM OT_GR_ITEM WHERE GI_GH_SYS_ID = :id ORDER BY GI_SYS_ID", new { id = grId })).ToList();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            l["sriResCode"] = reason;
+            l["sriRelPoYn"] = "N";
+            if (grId is null) { l["sriGiSysId"] = null; continue; }
+            var code = l.GetValueOrDefault("sriItemCode") as string;
+            var match = grLines.FirstOrDefault(g => g.ItemCode == code);
+            if (match is null) return new UiFieldError($"items.{i}.sriItemCode", $"Item {code} is not on the referenced MRV.");
+            l["sriGiSysId"] = match.SysId;
+        }
+        return null;
+    }
+
+    /// <summary>The reference MRV's date and the reason (from the lines), and each line's tax from OT_SUP_RET_TAX.</summary>
+    public async Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row)
+    {
+        if (!row.TryGetValue("srhSysId", out var key) || key is not decimal id) return;
+        if (row.TryGetValue("srhRefSysId", out var rid) && rid is decimal refId)
+            row["prtRefDt"] = (await ctx.Sql.ExecuteScalarAsync<DateTime?>("SELECT GH_DT FROM OT_GR_HEAD WHERE GH_SYS_ID = :refId", new { refId }))?.ToString("yyyy-MM-dd");
+        row["prtResCode"] = await ctx.Sql.ExecuteScalarAsync<string?>("SELECT MAX(SRI_RES_CODE) FROM OT_SUP_RET_ITEM WHERE SRI_SRH_SYS_ID = :id", new { id });
+
+        if (!row.TryGetValue(UiDataEngine.LinesKey, out var lo) || lo is not IDictionary<string, object?> all
+            || !all.TryGetValue("items", out var io) || io is not IEnumerable<Dictionary<string, object?>> lines) return;
+        var tax = (await ctx.Sql.QueryAsync<TaxRow>(
+            """
+            SELECT SRX_SRI_SYS_ID AS LINEID, SUM(SRX_TAX_VAL) AS TAXVAL,
+                   LISTAGG(DISTINCT SRX_TAX_CODE, ', ') WITHIN GROUP (ORDER BY SRX_TAX_CODE) AS TAXCODE
+              FROM OT_SUP_RET_TAX WHERE SRX_SRH_SYS_ID = :id AND SRX_SRI_SYS_ID IS NOT NULL GROUP BY SRX_SRI_SYS_ID
+            """, new { id })).ToDictionary(t => t.LineId);
+        foreach (var l in lines)
+            if (l.GetValueOrDefault("sriSysId") is decimal lid && tax.TryGetValue(lid, out var t)) { l["prtTaxVal"] = t.TaxVal; l["prtTaxCode"] = t.TaxCode; }
+    }
+
+    private sealed class GrLine { public decimal SysId { get; set; } public string ItemCode { get; set; } = ""; }
+    private sealed class TaxRow { public decimal LineId { get; set; } public decimal TaxVal { get; set; } public string? TaxCode { get; set; } }
+}
+
+/// <summary>
 /// Item master: OM_ITEM.ITEM_CODE must not contain any whitespace — the web port of
 /// TRG_ITEM_CODE_SPACE_CHECK, same message as MasterController. Checked on the raw value,
 /// before trimming would silently change the code the user typed.
