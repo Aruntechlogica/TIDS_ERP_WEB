@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  Link2, Loader2, Plus, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Wand2, X,
+  LayoutTemplate, Link2, Loader2, Plus, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Wand2, X,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
@@ -16,6 +16,7 @@ import {
 import { ICON_NAMES } from '../lib/menuIcons';
 import { PANELS } from '../lib/ui/panels';
 import ScreenWizard from './ScreenWizard';
+import ScreenBuilder from './ScreenBuilder';
 
 const ACCENT = '#2a54c0';
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
@@ -113,14 +114,14 @@ export default function ScreenDesigner() {
 }
 
 // ═════════════════════════════ Editor ═════════════════════════════
-type Tab = 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
+type Tab = 'builder' | 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
 type Change = { table: string; row: Row; isNew?: boolean; changed: Set<string> };
 
 function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 'err', m: string) => void; onChanged: () => void }) {
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<Tab>('fields');
+  const [tab, setTab] = useState<Tab>('builder');
   const [changes, setChanges] = useState<Record<string, Change>>({});
   const [issues, setIssues] = useState<{ errors: string[]; warnings: string[] } | null>(null);
   const [busy, setBusy] = useState<'' | 'save' | 'validate' | 'publish'>('');
@@ -165,6 +166,22 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
       flash('ok', `${label} removed from the draft.`);
       await load();
     } catch (e) { flash('err', (e as Error).message); }
+  };
+
+  /** Several rows after one question (a tab with its sections): unsaved ones are just forgotten. */
+  const removeAll = async (rows: { table: string; row: Row }[], label: string) => {
+    const saved = rows.filter(x => !changes[keyOf(x.table, x.row)]?.isNew);
+    if (saved.length && !window.confirm(`Remove ${label}? It disappears from the screen when you next publish.`)) return;
+    for (const x of rows.filter(x => changes[keyOf(x.table, x.row)]?.isNew)) {
+      setDraft(d => d && dropRow(d, x.table, x.row));
+      setChanges(c => { const n = { ...c }; delete n[keyOf(x.table, x.row)]; return n; });
+    }
+    if (!saved.length) return;
+    try {
+      for (const x of saved) await deleteRow(x.table, Object.fromEntries(KEYS[x.table].map(c => [c, x.row[c]])));
+      flash('ok', `${label} removed from the draft.`);
+      await load();
+    } catch (e) { flash('err', (e as Error).message); await load(); }
   };
 
   const save = async (): Promise<boolean> => {
@@ -220,6 +237,7 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
 
   const s = draft.screen;
   const tabs: { id: Tab; label: string; icon: ReactNode; count?: number }[] = [
+    { id: 'builder', label: 'Builder', icon: <LayoutTemplate size={14} /> },
     { id: 'fields', label: 'Fields', icon: <Table2 size={14} />, count: draft.fields.length },
     { id: 'layout', label: 'Layout', icon: <Layers size={14} />, count: draft.sections.length },
     { id: 'variants', label: 'Variants', icon: <Shuffle size={14} />, count: draft.overrides.length },
@@ -286,7 +304,8 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
         ))}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className={`flex-1 min-h-0 ${tab === 'builder' ? 'flex flex-col' : 'overflow-auto'}`}>
+        {tab === 'builder' && <ScreenBuilder draft={draft} id={id} edit={edit} add={add} remove={remove} removeAll={removeAll} save={save} dirty={dirty} onAdvanced={() => setTab('fields')} />}
         {tab === 'fields' && <FieldsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
         {tab === 'layout' && <LayoutTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
         {tab === 'variants' && <VariantsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}

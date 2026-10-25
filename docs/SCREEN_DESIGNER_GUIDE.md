@@ -59,6 +59,43 @@ Screens built from the Transaction template work out the base-unit quantity and 
 
 ---
 
+## 2b. Design it visually (tab **Builder**)
+
+A screen opens on the **Builder** tab, which has three parts:
+
+| Left: **Columns** | Middle: the form | Right: **Settings** |
+|---|---|---|
+| The table's columns that aren't on the screen yet. A red * means the database needs a value. With items grids, pick which table at the top. | The form as users will see it: tabs, sections, the summary card (top right on the form), each Items window, and a **Hidden fields** tray. | Plain questions about whatever you clicked. |
+
+**Add and move fields**
+- **Add a column:** drag it from the left onto a section (or onto an Items window for item columns), or click its **+**. It drops exactly where you release it.
+- **Move a field:** drag it to another place, another section, or onto a tab's name to put it on that tab.
+- **Hide a field:** drag it into **Hidden fields**. It is still saved, just not shown. Drag it back out to show it again.
+- **Add a tab:** click **+ Tab** (it gets an empty section to drop fields into). **Add a section to this tab** adds another block.
+
+**Field settings (right panel)**
+
+| Question | What it sets |
+|---|---|
+| Label | Caption in English and Arabic. |
+| What kind of field? | Text, Long text, Number, Amount, Quantity, Date, Date & time, Dropdown, Yes/No, Display only, Colour, and on items grids, Item picker and Unit picker. |
+| Dropdown → From a master / A fixed list | Pick the master the choices come from, or type the choices (code and text). |
+| Rules | Must be filled in; can be changed *Always / Only when new / Never*; Hidden; CAPITAL LETTERS; lowest and highest number; total under an items column. |
+| Starting value | Empty, a fixed value, today, now, the logged-in company or user, the menu's transaction code, the next document number, a copy of another field, or (items) a field of the header. |
+| Place | Which section or tab the field sits in. |
+| Help for the user | Placeholder and help text. |
+| In the record list | Show as a column, its header, and whether the search box finds it. |
+
+Click a **section** or **tab** to change its title (English and Arabic), fields per row (1–4), which tab it is on, whether it shows while creating a record, or its order (tabs: *Move left / right*). A section can be removed once its fields have been moved out. Removing a tab removes its empty sections too.
+
+**Advanced…** opens the full table view (tab **Fields**) for anything not asked here, such as formulas and rules.
+
+Changes collect in **Save N** at the top, exactly like the table views.
+
+**Preview** saves your changes, builds the draft, and shows the real form: tabs, summary card, Items window, buttons. Saving is switched off there. Click **Refresh** after more changes. Dropdowns list data only for fields that are already published.
+
+---
+
 ## 3. Shape the fields (tab **Fields**)
 
 Each row is one field. Change a value, then click **Save** at the top; the button shows how many changes are unsaved.
@@ -188,7 +225,7 @@ The **History** tab lists every published version and its note.
 ## 10. Quick checklist
 
 - [ ] **New** → template → tables → check the fields → name & menu → Create screen
-- [ ] **Fields**: labels, widgets, required, list columns, lookups
+- [ ] **Builder** (or **Fields**): drag the columns you need, set labels, types, rules and starting values
 - [ ] **Layout**: sections or tabs, then set each field's Section
 - [ ] **Menus**: link the menu, set Active and Params → **Save**
 - [ ] **Menu Permissions**: give users or groups access to the menu
