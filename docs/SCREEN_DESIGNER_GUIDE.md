@@ -79,16 +79,60 @@ A screen opens on the **Builder** tab, which has three parts:
 |---|---|
 | Label | Caption in English and Arabic. |
 | What kind of field? | Text, Long text, Number, Amount, Quantity, Date, Date & time, Dropdown, Yes/No, Display only, Colour, and on items grids, Item picker and Unit picker. |
-| Dropdown → From a master / A fixed list | Pick the master the choices come from, or type the choices (code and text). |
+| Dropdown → From a master / A fixed list | Pick an existing list, make a **New list from a table…** (below), or type the choices (code and text). For a list that depends on another field or fills in others, say which fields. |
 | Rules | Must be filled in; can be changed *Always / Only when new / Never*; Hidden; CAPITAL LETTERS; lowest and highest number; total under an items column. |
 | Starting value | Empty, a fixed value, today, now, the logged-in company or user, the menu's transaction code, the next document number, a copy of another field, or (items) a field of the header. |
 | Place | Which section or tab the field sits in. |
 | Help for the user | Placeholder and help text. |
 | In the record list | Show as a column, its header, and whether the search box finds it. |
+| Calculated value | A formula instead of typing (below). |
+| Conditions | *Show only when…*, *Locked when…*, *Must be filled in when…* (below). |
 
-Click a **section** or **tab** to change its title (English and Arabic), fields per row (1–4), which tab it is on, whether it shows while creating a record, or its order (tabs: *Move left / right*). A section can be removed once its fields have been moved out. Removing a tab removes its empty sections too.
+Click a **section** or **tab** to change its title (English and Arabic), fields per row (1–4), which tab it is on, whether it shows while creating a record, *Show only when…*, or its order (tabs: *Move left / right*). A section can be removed once its fields have been moved out. Removing a tab removes its empty sections too.
 
-**Advanced…** opens the full table view (tab **Fields**) for anything not asked here, such as formulas and rules.
+### New dropdown list (lookup wizard)
+
+On a Dropdown field, click **New list from a table…** and answer:
+
+1. **Where do the choices come from?** Search for a table or view, e.g. `OM_REASON`. Its size is shown.
+2. **What is saved, and what is shown?** The code column and the name column are guessed for you. Tick any columns to show in smaller text.
+3. **Which rows?**
+   - *Only active rows* (when the table has a freeze flag).
+   - *Only the logged-in company's rows* (when it has a company column).
+   - *Depends on a field*, e.g. cities whose country matches the form's Country.
+   - Any other conditions: is, is not, starts with, is empty, is filled in.
+4. **When one is picked, also fill in…** e.g. picking a supplier fills its VAT number.
+5. **Speed.** *Automatic* loads small lists (up to 2,000 rows) once and keeps them in memory. Big lists, and lists that depend on another field, are searched as the user types, 50 rows at a time.
+6. **Name.** Every screen can reuse the list under this name.
+
+No SQL is typed: the list only reads the table you picked, with the conditions you chose.
+
+### Formulas (Calculated value)
+
+Click **Set** under *Calculated value* and build it like a calculator:
+- Click fields, numbers, **+ − × ÷** and brackets, e.g. `Quantity × Rate − Discount`. **⌫** removes the last one.
+- On the form, **Σ The total of a grid column** adds up an Items column, e.g. `Σ Items › Net Value`.
+- **If … otherwise …** gives a different formula by condition, e.g. *if Discount is more than 0: Discount, otherwise Quantity × Rate × Disc % ÷ 100*.
+- **Round to N decimals** (3 for amounts).
+
+Click **Use this formula**. The field becomes read-only, because users never type a calculated value. **Stop calculating** makes it typed again.
+
+**+ Calculated field** (under the column list) adds a value that isn't stored, such as a total shown on the form.
+
+### Conditions (rules as sentences)
+
+*Show only when…*, *Locked when…* and *Must be filled in when…* are written as sentences:
+- *Customer Type* **is** *Credit*
+- *Amount* **is more than** *0*
+- *Active* **is on**
+- *Remarks* **is filled in**
+- *Code* **is one of** *A, B, C*
+
+Add more conditions and choose **All of these** or **Any of these**. The form and the server check the same rule.
+
+Rules and formulas written by hand still work. If one is too complex to show as sentences, the panel shows it as it is and offers to replace it.
+
+**Advanced…** opens the full table view (tab **Fields**) for anything not asked here.
 
 Changes collect in **Save N** at the top, exactly like the table views.
 

@@ -21,7 +21,7 @@ import ScreenBuilder from './ScreenBuilder';
 const ACCENT = '#2a54c0';
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
 const WIDGETS = ['text', 'number', 'money', 'qty', 'date', 'datetime', 'toggle', 'select', 'lookup', 'textarea', 'color', 'display'];
-const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_LOOKUP_FILL', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS']);
+const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_LOOKUP_FILL', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS', 'LKP_FILTER']);
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 const yes = (v: unknown) => v === 'Y';
@@ -193,7 +193,9 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
         }
     setBusy('save');
     try {
-      for (const ch of Object.values(changes)) {
+      const ordered = Object.values(changes).map((ch, i) => ({ ch, i }))
+        .sort((a, b) => (SAVE_ORDER[a.ch.table] ?? 9) - (SAVE_ORDER[b.ch.table] ?? 9) || a.i - b.i).map(x => x.ch);
+      for (const ch of ordered) {
         const keys = KEYS[ch.table].filter(k => ch.row[k] !== undefined && ch.row[k] !== null && !(ch.table === 'UI_OVERRIDE' && ch.isNew));
         const cols = ch.isNew ? Object.keys(ch.row).filter(c => !c.startsWith('_')) : [...keys, ...ch.changed];
         await saveRow(ch.table, Object.fromEntries([...new Set(cols)].filter(c => !(ch.table === 'UI_OVERRIDE' && ch.isNew && c === 'OVR_SYS_ID')).map(c => [c, ch.row[c] ?? null])));
@@ -701,8 +703,11 @@ function Pick({ value, options, labels, onChange }: { value: unknown; options: s
 
 // ── Draft row helpers ───────────────────────────────────────────────────────
 const TABLE_ARRAY: Record<string, keyof Draft> = {
-  UI_SECTION: 'sections', UI_FIELD: 'fields', UI_OVERRIDE: 'overrides', UI_MENU_SCREEN: 'menus',
+  UI_SECTION: 'sections', UI_FIELD: 'fields', UI_OVERRIDE: 'overrides', UI_MENU_SCREEN: 'menus', UI_LOOKUP: 'lookups',
 };
+
+/** Save order: a lookup before the fields that use it, then parents before children (stable within a table). */
+const SAVE_ORDER: Record<string, number> = { UI_LOOKUP: 0, UI_SCREEN: 1, UI_SECTION: 2, UI_FIELD: 3 };
 
 function updateRow(d: Draft, table: string, key: string, update: (r: Row) => Row): Draft {
   if (table === 'UI_SCREEN') return { ...d, screen: update(d.screen) };

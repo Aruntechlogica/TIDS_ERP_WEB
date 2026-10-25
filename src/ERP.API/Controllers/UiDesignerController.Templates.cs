@@ -72,6 +72,28 @@ public sealed partial class UiDesignerController
         }));
     }
 
+    /// <summary>
+    /// Any table's or view's columns and roughly how many rows it has — for the lookup wizard, which
+    /// picks the speed settings (cached whole / searched as you type) from the size.
+    /// </summary>
+    [HttpGet("tables/{table}/columns")]
+    public async Task<IActionResult> TableColumns(string table, CancellationToken ct)
+    {
+        table = (table ?? "").Trim().ToUpperInvariant();
+        if (!IdentRx().IsMatch(table)) return BadRequest(new { message = "Not a table name." });
+        var meta = await TableMetaAsync(table, ct);
+        if (meta is null) return NotFound(new { message = $"{table} does not exist in this schema." });
+        // Statistics for a table; a view (or a table never analysed) is counted, but only up to 5,001 rows.
+        // The name is safe to put in the SQL: it matched IdentRx and exists in the data dictionary.
+        var rows = await _sql.ExecuteScalarAsync<decimal?>("SELECT NUM_ROWS FROM USER_TABLES WHERE TABLE_NAME = :tbl", new { tbl = table }, ct)
+                   ?? await _sql.ExecuteScalarAsync<decimal>($"SELECT COUNT(*) FROM (SELECT 1 FROM {table} WHERE ROWNUM <= 5001)", ct: ct);
+        return Ok(new
+        {
+            table, rows, pk = meta.Pk,
+            columns = meta.Cols.Select(c => new { name = c.Name, dataType = c.DataType, charLength = c.CharLength, nullable = c.NullableYn == "Y" }),
+        });
+    }
+
     /// <summary>What the template would build from these tables: matched roles, keys, links, the other columns.</summary>
     [HttpPost("templates/plan")]
     public async Task<IActionResult> TemplatePlan([FromBody] TemplateRequest req, CancellationToken ct)

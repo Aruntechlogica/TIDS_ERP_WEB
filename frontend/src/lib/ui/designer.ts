@@ -32,6 +32,7 @@ export const KEYS: Record<string, string[]> = {
   UI_FIELD: ['FLD_SCR_ID', 'FLD_SRC', 'FLD_ID'],
   UI_OVERRIDE: ['OVR_SYS_ID'],
   UI_MENU_SCREEN: ['MS_MENU_ID'],
+  UI_LOOKUP: ['LKP_ID'],
 };
 
 export const listScreens = () => api<ScreenSummary[]>('/api/ui/admin/screens');
@@ -107,3 +108,6 @@ export const planTemplate = (req: TemplateRequest) =>
   api<Plan>('/api/ui/designer/templates/plan', { method: 'POST', body: JSON.stringify(req) });
 export const createFromTemplate = (req: TemplateRequest) =>
   api<{ screenId: string }>('/api/ui/designer/templates/create', { method: 'POST', body: JSON.stringify(req) });
+
+export interface TableInfo { table: string; rows: number | null; pk: string[]; columns: { name: string; dataType: string; charLength: number | null; nullable: boolean }[] }
+export const tableColumns = (table: string) => api<TableInfo>(`/api/ui/designer/tables/${enc(table)}/columns`);

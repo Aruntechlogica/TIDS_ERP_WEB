@@ -16,15 +16,15 @@ import type { UiScreen } from '../lib/ui/types';
 import type { MasterConfig } from '../lib/masters/registry';
 import type { MasterApi } from '../lib/master';
 import { MasterForm } from './MasterPage';
+import { Fold, Group, Segment, TextIn, Toggle } from './builder/controls';
+import { GRADIENT, NUMERIC, camel, guessLabel, input, str, yes } from './builder/util';
+import { RuleEditor } from './builder/rules';
+import { describeRule, parseJson, ruleFromLogic } from './builder/ruleLogic';
+import { FormulaEditor } from './builder/formula';
+import { describeFormula, formulaInputs, type Grid } from './builder/formulaLogic';
+import { LookupLinks, LookupWizard } from './builder/lookup';
 
-const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
-const input = 'w-full px-2.5 py-2 text-[13px] rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/15 transition-all disabled:bg-slate-50 disabled:text-slate-400';
-
-const str = (v: unknown) => (v == null ? '' : String(v));
-const yes = (v: unknown) => v === 'Y';
 const keyOf = (table: string, row: Row) => `${table}|${KEYS[table].map(k => str(row[k])).join('|')}`;
-const camel = (col: string) => col.toLowerCase().replace(/[^a-z0-9_]/g, '').replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
-const guessLabel = (col: string) => col.split('_').slice(1).join(' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) || col;
 const bySeq = (a: Row, b: Row, col: string) => (Number(a[col]) || 0) - (Number(b[col]) || 0);
 const isAudit = (col: string) => /_(CR|UPD)_(UID|DT)$/.test(col);
 
@@ -179,12 +179,20 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
   const [q, setQ] = useState('');
   const freeShown = free.filter(c => !q || c.COLUMN_NAME.includes(q.toUpperCase()) || guessLabel(c.COLUMN_NAME).toLowerCase().includes(q.toLowerCase()));
   /** Click instead of drag: into the selected section (or the grid of the palette's source). */
-  const addByClick = (column: string) => {
-    if (paletteSrc !== 'main') { place(fieldsOf(paletteSrc).filter(f => !yes(f.FLD_HIDDEN)), newField(paletteSrc, column), undefined, true, {}); return; }
+  const addByClick = (column: string) => addAtEnd(newField(paletteSrc, column));
+  /** A new row at the end of the selected section (or of the grid of the palette's source). */
+  const addAtEnd = (row: Row) => {
+    if (paletteSrc !== 'main') { place(fieldsOf(paletteSrc).filter(f => !yes(f.FLD_HIDDEN)), row, undefined, true, {}); return; }
     const target = selectedSection && selectedSection.SEC_KIND === 'SECTION' && !selectedSection.SEC_SRC ? str(selectedSection.SEC_ID)
       : selectedField?.FLD_SRC === 'main' ? str(selectedField.FLD_SEC) || null
       : str((tabId ? plain.find(s => s.SEC_PARENT_ID === tabId) : plain.find(s => !s.SEC_SRC && !s.SEC_COMPONENT))?.SEC_ID) || null;
-    place(inSection(target), newField('main', column), undefined, true, { FLD_SEC: target });
+    place(inSection(target), row, undefined, true, { FLD_SEC: target });
+  };
+  /** A field with no column: worked out by a formula (set it in the panel), never stored. */
+  const addCalculated = () => {
+    let n = 1;
+    while (draft.fields.some(f => f.FLD_ID === `calc${n}`)) n++;
+    addAtEnd({ FLD_SCR_ID: id, FLD_SRC: paletteSrc, FLD_ID: `calc${n}`, FLD_LABEL_EN: 'New calculation', FLD_WIDGET: 'money', FLD_READONLY: 'Y', FLD_CALC: '0' });
   };
 
   // ── Canvas pieces ──
@@ -316,8 +324,11 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
               ))}
               {freeShown.length === 0 && <p className="text-[11px] text-slate-400 text-center py-6">{free.length ? 'No column matches.' : 'Every column is on the screen.'}</p>}
             </div>
-            <div className="p-3 border-t border-slate-100 text-[10px] text-slate-400 leading-relaxed">
-              <span className="text-red-500">*</span> the database needs a value. Drag onto a section, or click <Plus size={10} className="inline" />.
+            <div className="p-3 border-t border-slate-100 space-y-2">
+              <button onClick={addCalculated} className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border border-dashed border-violet-300 text-[12px] text-violet-700 hover:bg-violet-50">
+                <Calculator size={13} /> Calculated field
+              </button>
+              <p className="text-[10px] text-slate-400 leading-relaxed"><span className="text-red-500">*</span> the database needs a value. Drag onto a section, or click <Plus size={10} className="inline" />.</p>
             </div>
           </aside>
 
@@ -396,7 +407,7 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
           {/* Settings panel */}
           <aside className="w-72 shrink-0 border-l border-slate-100 overflow-auto">
             {selectedField ? (
-              <FieldPanel key={keyOf('UI_FIELD', selectedField)} f={selectedField} draft={draft} edit={edit} sections={plain} tabs={tabs}
+              <FieldPanel key={keyOf('UI_FIELD', selectedField)} f={selectedField} draft={draft} edit={edit} add={add} sections={plain} tabs={tabs}
                 onRemove={() => { remove('UI_FIELD', selectedField, `field ${str(selectedField.FLD_ID)}`); setSel(null); }} onAdvanced={onAdvanced} />
             ) : selectedSection ? (
               <SectionPanel key={str(selectedSection.SEC_ID)} s={selectedSection} draft={draft} edit={edit} tabs={tabs} sections={sections}
@@ -428,9 +439,10 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
 }
 
 // ── Field settings ──────────────────────────────────────────────────────────
-function FieldPanel({ f, draft, edit, sections, tabs, onRemove, onAdvanced }: {
-  f: Row; draft: Draft; edit: Edit; sections: Row[]; tabs: Row[]; onRemove: () => void; onAdvanced: () => void;
+function FieldPanel({ f, draft, edit, add, sections, tabs, onRemove, onAdvanced }: {
+  f: Row; draft: Draft; edit: Edit; add: Add; sections: Row[]; tabs: Row[]; onRemove: () => void; onAdvanced: () => void;
 }) {
+  const [open, setOpen] = useState<'' | 'calc' | 'visible' | 'readonly' | 'required'>('');
   const set = (col: string) => (v: unknown) => edit('UI_FIELD', f, col, v === '' ? null : v);
   const src = str(f.FLD_SRC);
   const isLine = src !== 'main';
@@ -441,6 +453,14 @@ function FieldPanel({ f, draft, edit, sections, tabs, onRemove, onAdvanced }: {
   const siblings = draft.fields.filter(x => x.FLD_SRC === src && x !== f && x.FLD_COLUMN);
   const header = draft.fields.filter(x => x.FLD_SRC === 'main');
   const tabTitle = (s: Row) => str(tabs.find(t => t.SEC_ID === s.SEC_PARENT_ID)?.SEC_TITLE_EN);
+  // Conditions may test any other field of the same form or grid; a formula reads the plain ones,
+  // and a header field can total a grid column.
+  const ruleFields = draft.fields.filter(x => x.FLD_SRC === src && x !== f);
+  const grids: Grid[] = isLine ? [] : draft.sources.filter(s => s.SRC_ROLE !== 'MAIN').map(s => ({
+    src: str(s.SRC_ID), label: str(draft.sections.find(x => x.SEC_SRC === s.SRC_ID)?.SEC_TITLE_EN) || str(s.SRC_ID),
+    fields: draft.fields.filter(x => x.FLD_SRC === s.SRC_ID && (NUMERIC.has(str(x.FLD_WIDGET)) || x.FLD_CALC)),
+  }));
+  const rule = (col: string) => describeRule(ruleFromLogic(parseJson(f[col]) ?? null, ruleFields), ruleFields);
 
   const chooseType = (w: string) => {
     set('FLD_WIDGET')(w);
@@ -472,7 +492,7 @@ function FieldPanel({ f, draft, edit, sections, tabs, onRemove, onAdvanced }: {
             </button>
           ))}
         </div>
-        {widget === 'select' && <ListSource f={f} draft={draft} set={set} />}
+        {widget === 'select' && <ListSource f={f} draft={draft} set={set} add={add} formFields={ruleFields} />}
       </Group>
 
       <Group title="Rules">
@@ -521,12 +541,34 @@ function FieldPanel({ f, draft, edit, sections, tabs, onRemove, onAdvanced }: {
         </Group>
       )}
 
-      {!!f.FLD_CALC && (
-        <div className="flex gap-2 text-xs text-violet-700 bg-violet-50 border border-violet-100 rounded-lg p-2.5">
-          <Calculator size={14} className="shrink-0 mt-0.5" />
-          <span>Calculated from other fields. The formula builder comes in the next phase; until then change it under Advanced.</span>
-        </div>
-      )}
+      <Group title="Calculated value">
+        <Fold title={f.FLD_CALC ? 'Calculated from other fields' : 'Typed by the user'} open={open === 'calc'} active={!!f.FLD_CALC}
+          summary={f.FLD_CALC ? describeFormula(f.FLD_CALC, ruleFields, grids) : 'Calculate it from other fields instead'}
+          onToggle={() => setOpen(open === 'calc' ? '' : 'calc')}>
+          <FormulaEditor value={f.FLD_CALC ?? null} fields={formulaInputs(draft.fields, f)} grids={grids} money={widget === 'money'}
+            onChange={j => {
+              set('FLD_CALC')(j);
+              // A calculated value is never typed; a cleared one goes back to being typed.
+              if (f.FLD_COLUMN || j) set('FLD_READONLY')(j ? 'Y' : 'N');
+              setOpen('');
+            }} />
+        </Fold>
+      </Group>
+
+      <Group title="Conditions" hint="Leave a condition unset to apply the rule above always.">
+        <Fold title="Show only when…" open={open === 'visible'} active={!!f.FLD_VISIBLE_RULE} summary={f.FLD_VISIBLE_RULE ? rule('FLD_VISIBLE_RULE') : 'Always shown'}
+          onToggle={() => setOpen(open === 'visible' ? '' : 'visible')}>
+          <RuleEditor value={f.FLD_VISIBLE_RULE ?? null} fields={ruleFields} onChange={set('FLD_VISIBLE_RULE')} />
+        </Fold>
+        <Fold title="Locked when…" open={open === 'readonly'} active={!!f.FLD_READONLY_RULE} summary={f.FLD_READONLY_RULE ? rule('FLD_READONLY_RULE') : 'Never locked by a condition'}
+          onToggle={() => setOpen(open === 'readonly' ? '' : 'readonly')}>
+          <RuleEditor value={f.FLD_READONLY_RULE ?? null} fields={ruleFields} onChange={set('FLD_READONLY_RULE')} />
+        </Fold>
+        <Fold title="Must be filled in when…" open={open === 'required'} active={!!f.FLD_REQUIRED_RULE} summary={f.FLD_REQUIRED_RULE ? rule('FLD_REQUIRED_RULE') : 'Only as set under Rules'}
+          onToggle={() => setOpen(open === 'required' ? '' : 'required')}>
+          <RuleEditor value={f.FLD_REQUIRED_RULE ?? null} fields={ruleFields} onChange={set('FLD_REQUIRED_RULE')} />
+        </Fold>
+      </Group>
 
       <div className="flex items-center gap-3 pt-2 border-t border-slate-100">
         <Toggle label="Switched off" on={yes(f.FLD_FRZ_FLAG)} onChange={v => set('FLD_FRZ_FLAG')(v ? 'Y' : 'N')} />
@@ -537,21 +579,39 @@ function FieldPanel({ f, draft, edit, sections, tabs, onRemove, onAdvanced }: {
 }
 
 /** Where a dropdown's choices come from: a master (lookup) or a fixed list typed here. */
-function ListSource({ f, draft, set }: { f: Row; draft: Draft; set: (col: string) => (v: unknown) => void }) {
+function ListSource({ f, draft, set, add, formFields }: {
+  f: Row; draft: Draft; set: (col: string) => (v: unknown) => void; add: Add; formFields: Row[];
+}) {
   const options: { value: string; en: string; ar?: string }[] = (() => { try { return JSON.parse(str(f.FLD_OPTIONS) || '[]'); } catch { return []; } })();
   const [fromList, setFromList] = useState(!f.FLD_LOOKUP && options.length > 0);
+  const [wizard, setWizard] = useState(false);
   const saveOptions = (o: typeof options) => set('FLD_OPTIONS')(o.length ? JSON.stringify(o) : null);
+  const lookup = draft.lookups.find(l => l.LKP_ID === f.FLD_LOOKUP);
+  // Picking another list clears what belonged to the old one (its params and fill columns).
+  const chooseLookup = (id: string | null) => { set('FLD_LOOKUP')(id); set('FLD_LOOKUP_DEPS')(null); set('FLD_LOOKUP_FILL')(null); };
   return (
     <div className="mt-3 space-y-2 rounded-lg bg-slate-50 border border-slate-100 p-2.5">
-      <Segment value={fromList ? 'list' : 'master'} onChange={v => { setFromList(v === 'list'); if (v === 'list') set('FLD_LOOKUP')(null); else saveOptions([]); }}
+      <Segment value={fromList ? 'list' : 'master'} onChange={v => { setFromList(v === 'list'); if (v === 'list') chooseLookup(null); else saveOptions([]); }}
         options={[['master', 'From a master'], ['list', 'A fixed list']]} />
       {!fromList ? (
         <>
-          <select value={str(f.FLD_LOOKUP)} onChange={e => set('FLD_LOOKUP')(e.target.value || null)} className={input}>
-            <option value="">Choose the master…</option>
+          <select value={str(f.FLD_LOOKUP)} onChange={e => chooseLookup(e.target.value || null)} className={input}>
+            <option value="">Choose the list…</option>
             {draft.lookups.map(l => <option key={str(l.LKP_ID)} value={str(l.LKP_ID)}>{str(l.LKP_ID)} — {str(l.LKP_SOURCE)}</option>)}
           </select>
-          {!f.FLD_LOOKUP && <p className="text-[11px] text-amber-700 flex gap-1"><AlertTriangle size={12} className="shrink-0 mt-0.5" />A dropdown needs a master or a list.</p>}
+          <button onClick={() => setWizard(true)} className="flex items-center gap-1 text-xs text-[#2a54c0] hover:underline"><Plus size={12} /> New list from a table…</button>
+          {!f.FLD_LOOKUP && <p className="text-[11px] text-amber-700 flex gap-1"><AlertTriangle size={12} className="shrink-0 mt-0.5" />A dropdown needs a list.</p>}
+          {lookup && <LookupLinks f={f} lookup={lookup} formFields={formFields} set={set} />}
+          {wizard && (
+            <LookupWizard draft={draft} formFields={formFields} onClose={() => setWizard(false)}
+              onCreate={l => {
+                add('UI_LOOKUP', l.row);
+                set('FLD_LOOKUP')(l.row.LKP_ID);
+                set('FLD_LOOKUP_DEPS')(l.deps.length ? JSON.stringify(l.deps) : null);
+                set('FLD_LOOKUP_FILL')(Object.keys(l.fill).length ? JSON.stringify(l.fill) : null);
+                setWizard(false);
+              }} />
+          )}
         </>
       ) : (
         <div className="space-y-1.5">
@@ -610,6 +670,8 @@ function DefaultEditor({ f, set, siblings, header, numeric, date }: {
 // ── Section / tab settings ──────────────────────────────────────────────────
 function SectionPanel({ s, draft, edit, tabs, sections, onRemove }: { s: Row; draft: Draft; edit: Edit; tabs: Row[]; sections: Row[]; onRemove: () => void }) {
   const set = (col: string) => (v: unknown) => edit('UI_SECTION', s, col, v === '' ? null : v);
+  const [ruleOpen, setRuleOpen] = useState(false);
+  const mainFields = draft.fields.filter(f => f.FLD_SRC === 'main');
   const isTab = s.SEC_KIND === 'TAB';
   const sid = str(s.SEC_ID);
   const used = isTab
@@ -663,6 +725,10 @@ function SectionPanel({ s, draft, edit, tabs, sections, onRemove }: { s: Row; dr
       <Group title="When">
         <Toggle label="Shown while creating a record" on={str(s.SEC_ON_CREATE) !== 'N'} onChange={v => set('SEC_ON_CREATE')(v ? 'Y' : 'N')} />
         <Toggle label="Switched off" on={yes(s.SEC_FRZ_FLAG)} onChange={v => set('SEC_FRZ_FLAG')(v ? 'Y' : 'N')} />
+        <Fold title="Show only when…" open={ruleOpen} active={!!s.SEC_VISIBLE_RULE} onToggle={() => setRuleOpen(!ruleOpen)}
+          summary={s.SEC_VISIBLE_RULE ? describeRule(ruleFromLogic(parseJson(s.SEC_VISIBLE_RULE) ?? null, mainFields), mainFields) : 'Always shown'}>
+          <RuleEditor value={s.SEC_VISIBLE_RULE ?? null} fields={mainFields} onChange={set('SEC_VISIBLE_RULE')} />
+        </Fold>
       </Group>
       {used && <p className="flex gap-1.5 text-[11px] text-slate-400"><Info size={12} className="shrink-0 mt-0.5" />To remove it, first move or hide its fields.</p>}
     </div>
@@ -731,37 +797,4 @@ class PreviewBoundary extends Component<{ children: ReactNode }, { error?: strin
       ? <div className="p-8 text-sm text-red-600 flex gap-2"><AlertTriangle size={16} />The preview could not draw this form: {this.state.error}</div>
       : this.props.children;
   }
-}
-
-// ── Small controls ──────────────────────────────────────────────────────────
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return <div className="space-y-2"><div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>{children}</div>;
-}
-
-function TextIn({ value, onChange, placeholder, rtl }: { value: unknown; onChange: (v: string | null) => void; placeholder?: string; rtl?: boolean }) {
-  // Commits on blur: one change per edit, not one per keystroke.
-  return <input key={str(value)} defaultValue={str(value)} dir={rtl ? 'rtl' : undefined} placeholder={placeholder}
-    onBlur={e => e.target.value !== str(value) && onChange(e.target.value === '' ? null : e.target.value)} className={input} />;
-}
-
-function Toggle({ label, on, onChange, icon }: { label: string; on: boolean; onChange: (v: boolean) => void; icon?: ReactNode }) {
-  return (
-    <button onClick={() => onChange(!on)} className="flex items-center gap-2.5 text-[13px] text-slate-700">
-      <span className={`relative h-5 w-9 rounded-full transition-colors ${on ? 'bg-[#2a54c0]' : 'bg-slate-300'}`}>
-        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? 'left-[1.125rem]' : 'left-0.5'}`} />
-      </span>
-      {icon}{label}
-    </button>
-  );
-}
-
-function Segment({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
-  return (
-    <div className="flex rounded-lg border border-slate-200 overflow-hidden text-xs">
-      {options.map(([v, l]) => (
-        <button key={v} onClick={() => onChange(v)} className={`flex-1 px-2 py-1.5 ${value === v ? 'text-white' : 'text-slate-600 hover:bg-slate-50'}`}
-          style={value === v ? { background: GRADIENT } : undefined}>{l}</button>
-      ))}
-    </div>
-  );
 }
