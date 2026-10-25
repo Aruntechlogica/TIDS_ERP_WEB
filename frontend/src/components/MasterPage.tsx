@@ -755,9 +755,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         </button>
       );
     };
-    const grid = config.grids?.[0];
     const openGrid = config.grids?.find(g => g.source === itemsOpen);
-    const lineCount = grid ? (lines[grid.source] ?? []).length : 0;
 
     return (
       <div className="flex flex-col h-full">
@@ -845,12 +843,19 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           )}
 
           <div className="flex flex-wrap justify-end items-center gap-2.5 px-6 py-2 [&>button]:whitespace-nowrap">
-            {grid && (
-              <button onClick={() => setItemsOpen(grid.source)} disabled={loading}
-                className="mr-auto flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-60"
-                style={{ background: GRADIENT }}>
-                <Package size={15} /> {grid.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs bg-white/20">{lineCount}</span>
-              </button>
+            {/* One button per line grid (Items, Reference, Expense …), each opening its grid in a popup. */}
+            {(config.grids?.length ?? 0) > 0 && (
+              <div className="mr-auto flex flex-wrap items-center gap-2">
+                {config.grids!.map((g, gi) => (
+                  <button key={g.source} onClick={() => setItemsOpen(g.source)} disabled={loading}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium shadow-sm disabled:opacity-60 ${gi === 0 ? 'text-white' : 'text-[#2a54c0] bg-white border border-[#6a96f7]/50 hover:bg-[#6a96f7]/[0.06]'}`}
+                    style={gi === 0 ? { background: GRADIENT } : undefined}>
+                    <Package size={15} /> {g.title}
+                    <span className={`ml-1 px-1.5 py-0.5 rounded-md text-xs ${gi === 0 ? 'bg-white/20' : 'bg-[#6a96f7]/10'}`}>{(lines[g.source] ?? []).length}</span>
+                    {gridErr[g.source] && Object.values(gridErr[g.source]).some(Boolean) && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
+                  </button>
+                ))}
+              </div>
             )}
             {isEdit && !loading && config.formActions?.map(a => {
               const Icon = a.icon;

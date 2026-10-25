@@ -134,7 +134,7 @@ public static class LineValues
 }
 
 /// <summary>
-/// Material Receipt Voucher (OT_GR_HEAD / OT_GR_ITEM) — the calculations of
+/// Material Receipt Voucher (OT_GR_HEAD / OT_GR_ITEM / OT_GR_REF / OT_GR_EXP) — the calculations of
 /// MaterialReceiptController.BuildLinesAsync, moved behind the metadata screen: the shared
 /// <see cref="LineValues"/>, ship quantities defaulting to the received ones, and the header's
 /// accounting month from its date. The document total is a header formula (sumOf over the
@@ -150,18 +150,86 @@ public sealed class MrvHook : IScreenHook
     public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
     {
         if (doc.Header.GetValueOrDefault("ghDt") is DateTime dt) doc.Header["ghAcntYearMth"] = new DateTime(dt.Year, dt.Month, 1);
-        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
 
-        await LineValues.ApplyAsync(ctx, lines, Cols);
-        foreach (var l in lines)
+        if (doc.Lines.TryGetValue("items", out var lines) && lines.Count > 0)
         {
-            l["giShipQty"] = l.GetValueOrDefault("giShipQty") ?? l.GetValueOrDefault("giQty");
-            l["giShipQtyLs"] = l.GetValueOrDefault("giShipQtyLs") ?? l.GetValueOrDefault("giQtyLs");
-            l["giShipQtyBu"] = l["giQtyBu"];
-            l["giSriQtyBu"] = 0m;
-            if (l.GetValueOrDefault("giItemDesc1") is null or "") l["giItemDesc1"] = l.GetValueOrDefault("giItemCode");
+            await LineValues.ApplyAsync(ctx, lines, Cols);
+            foreach (var l in lines)
+            {
+                l["giShipQty"] = l.GetValueOrDefault("giShipQty") ?? l.GetValueOrDefault("giQty");
+                l["giShipQtyLs"] = l.GetValueOrDefault("giShipQtyLs") ?? l.GetValueOrDefault("giQtyLs");
+                l["giShipQtyBu"] = l["giQtyBu"];
+                l["giSriQtyBu"] = 0m;
+                if (l.GetValueOrDefault("giItemDesc1") is null or "") l["giItemDesc1"] = l.GetValueOrDefault("giItemCode");
+            }
+        }
+
+        // Reference lines name a PO by txn code + number; GR_REF_H_SYS_ID is that PO's header key.
+        if (doc.Lines.TryGetValue("refs", out var refs))
+            for (var i = 0; i < refs.Count; i++)
+            {
+                var r = refs[i];
+                var id = await ctx.Sql.ExecuteScalarAsync<decimal?>(
+                    "SELECT MAX(PH_SYS_ID) FROM OT_PO_HEAD WHERE PH_COMP_CODE = :comp AND PH_TXN_CODE = :txn AND PH_NO = :no",
+                    new { comp = ctx.CompCode, txn = r.GetValueOrDefault("grRefTxnCode") as string, no = r.GetValueOrDefault("grRefNo") as decimal? });
+                if (id is null)
+                    return new UiFieldError($"refs.{i}.grRefNo", $"No {r.GetValueOrDefault("grRefTxnCode")} {r.GetValueOrDefault("grRefNo")} in this company.");
+                r["grRefHSysId"] = id;
+            }
+
+        // Expenses: the account and allocation default from OM_EXPENSE, the rate is the currency's buying rate.
+        if (doc.Lines.TryGetValue("exps", out var exps) && exps.Count > 0)
+        {
+            var codes = exps.Select(e => e.GetValueOrDefault("geExpCode") as string).OfType<string>().Distinct().ToList();
+            var master = (await ctx.Sql.QueryAsync<ExpenseRow>(
+                "SELECT EXP_CODE AS CODE, EXP_MAIN_ACNT_CODE AS MAINACNT, EXP_SUB_ACNT_CODE AS SUBACNT, EXP_ALLOC_BY AS ALLOCBY FROM OM_EXPENSE")).ToDictionary(x => x.Code);
+            var rates = (await ctx.Sql.QueryAsync<RateRow>("SELECT CURR_CODE AS CURR, EXGE_RATE AS RATE FROM UI_V_CURRENCY_BUY_RATE"))
+                .ToDictionary(x => x.Curr, x => x.Rate);
+            foreach (var e in exps)
+            {
+                var m = e.GetValueOrDefault("geExpCode") is string c ? master.GetValueOrDefault(c) : null;
+                if (e.GetValueOrDefault("geMainAcntCode") is null or "") e["geMainAcntCode"] = m?.MainAcnt;
+                if (e.GetValueOrDefault("geSubAcntCode") is null or "") e["geSubAcntCode"] = m?.SubAcnt;
+                e["geAllocBy"] = m?.AllocBy is "W" or "V" or "R" ? m.AllocBy : "V";
+                var rate = e.GetValueOrDefault("geCurrCode") is string cur ? rates.GetValueOrDefault(cur, 1m) : 1m;
+                e["geExgeRate"] = rate;
+                e["gePerc"] = 0m;
+                e["geLcVal"] = Math.Round((e.GetValueOrDefault("geFcVal") as decimal? ?? 0m) * rate, 3, MidpointRounding.AwayFromZero);
+                e["geDivnCode"] = doc.Header.GetValueOrDefault("ghDivnCode");
+            }
         }
         return null;
+    }
+
+    /// <summary>The tax the triggers wrote (OT_GR_TAX): per item line, and the VAT accounts / taxable amount per expense.</summary>
+    public async Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row)
+    {
+        if (!row.TryGetValue("ghSysId", out var key) || key is not decimal id) return;
+        if (!row.TryGetValue(UiDataEngine.LinesKey, out var linesObj) || linesObj is not IDictionary<string, object?> all) return;
+        var tax = (await ctx.Sql.QueryAsync<TaxRow>(
+            """
+            SELECT GRX_GI_SYS_ID AS LINEID, GRX_TYPE AS KIND, SUM(GRX_TAX_VAL) AS TAXVAL, SUM(GRX_TAXABLE_AMT) AS TAXABLE,
+                   LISTAGG(DISTINCT GRX_TAX_CODE, ', ') WITHIN GROUP (ORDER BY GRX_TAX_CODE) AS TAXCODE,
+                   MAX(GRX_MAIN_ACNT_CODE) AS MAINACNT, MAX(GRX_SUB_ACNT_CODE) AS SUBACNT
+              FROM OT_GR_TAX WHERE GRX_GH_SYS_ID = :id AND GRX_GI_SYS_ID IS NOT NULL
+             GROUP BY GRX_GI_SYS_ID, GRX_TYPE
+            """, new { id })).ToList();
+        if (all.TryGetValue("items", out var io) && io is IEnumerable<Dictionary<string, object?>> items)
+            foreach (var l in items)
+                if (l.GetValueOrDefault("giSysId") is decimal lid && tax.FirstOrDefault(t => t.LineId == lid && t.Kind != "E") is { } t)
+                { l["mriTaxVal"] = t.TaxVal; l["mriTaxCode"] = t.TaxCode; }
+        if (all.TryGetValue("exps", out var eo) && eo is IEnumerable<Dictionary<string, object?>> exps)
+            foreach (var e in exps)
+                if (e.GetValueOrDefault("geSysId") is decimal eid && tax.FirstOrDefault(t => t.LineId == eid && t.Kind == "E") is { } t)
+                { e["mreVatMain"] = t.MainAcnt; e["mreVatSub"] = t.SubAcnt; e["mreTaxable"] = t.Taxable; }
+    }
+
+    private sealed class ExpenseRow { public string Code { get; set; } = ""; public string? MainAcnt { get; set; } public string? SubAcnt { get; set; } public string? AllocBy { get; set; } }
+    private sealed class RateRow { public string Curr { get; set; } = ""; public decimal Rate { get; set; } }
+    private sealed class TaxRow
+    {
+        public decimal LineId { get; set; } public string? Kind { get; set; } public decimal TaxVal { get; set; } public decimal? Taxable { get; set; }
+        public string? TaxCode { get; set; } public string? MainAcnt { get; set; } public string? SubAcnt { get; set; }
     }
 }
 

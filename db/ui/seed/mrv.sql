@@ -1,147 +1,256 @@
--- Phase 3 seed: the Material Receipt Voucher family (OT_GR_HEAD / OT_GR_ITEM) as ONE metadata
--- document screen. Seven menus open it, each with its own transaction code (MRV, MRI, MRN,
--- MRP, YSR, ISR); per-code titles are TXN variants. The calculations of
--- MaterialReceiptController live in the 'mrv' server hook (src/ERP.API/Metadata/UiHooks.cs).
--- Re-runnable. Publish afterwards: POST /api/ui/admin/screens/mrv/publish
--- In SQL*Plus / SQL Developer the SET line stops "&" in labels being read as a variable.
+-- Phase 3 seed: the Material Receipt Voucher family (OT_GR_HEAD / OT_GR_ITEM / OT_GR_REF / OT_GR_EXP; tax rows
+-- in OT_GR_TAX) as ONE metadata document screen. Fields as the reference ERP's "Add New Purchase Details":
+-- tabs Local Purchase Info / More Info / Record Info, the Net Amount totals, and three line grids —
+-- Items, Reference (the POs received against) and Expense (landed-cost expenses). Seven menus open it,
+-- each with its own transaction code; per-code titles are TXN variants. The 'mrv' hook
+-- (src/ERP.API/Metadata/UiHooks.cs) prices the lines, resolves each reference's document, fills an
+-- expense's accounts from OM_EXPENSE, and reads the tax back. The triggers write OT_GR_TAX
+-- (OT_WP_TAX_GR, OT_WP_TAX_GR_EXP) and keep stock / PO received qty.
+-- Needs 21 and 22 (db/ui). Re-runnable. Publish afterwards: POST /api/ui/admin/screens/mrv/publish
 SET DEFINE OFF;
 
 DELETE FROM UI_SCREEN WHERE SCR_ID = 'mrv';
 
--- ── Lookups (shared with the other document screens; upserted, so seeds re-run in any order) ──
+-- ── Lookups (upserted, shared) ──
 MERGE INTO UI_LOOKUP t USING (SELECT 'doc_supplier' AS LKP_ID, 'OM_SUPPLIER' AS LKP_SOURCE, 'SUPP_CODE' AS LKP_VALUE_COL, 'SUPP_NAME' AS LKP_LABEL_COL, 'SUPP_NAME' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
 WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
 WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
-MERGE INTO UI_LOOKUP t USING (SELECT 'doc_currency' AS LKP_ID, 'FM_CURRENCY' AS LKP_SOURCE, 'CURR_CODE' AS LKP_VALUE_COL, 'CURR_NAME' AS LKP_LABEL_COL, 'CURR_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
-WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
-WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_currency_buy' AS LKP_ID, 'UI_V_CURRENCY_BUY_RATE' AS LKP_SOURCE, 'CURR_CODE' AS LKP_VALUE_COL, 'CURR_NAME' AS LKP_LABEL_COL, 'EXGE_RATE' AS LKP_EXTRA_COLS, 'CURR_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_EXTRA_COLS = s.LKP_EXTRA_COLS, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_EXTRA_COLS, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_EXTRA_COLS, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
 MERGE INTO UI_LOOKUP t USING (SELECT 'doc_division' AS LKP_ID, 'FM_DIVISION' AS LKP_SOURCE, 'DIVN_CODE' AS LKP_VALUE_COL, 'DIVN_NAME' AS LKP_LABEL_COL, 'DIVN_COMP_CODE' AS LKP_COMP_COL, 'DIVN_CODE' AS LKP_ORDER_COL, 'COMPANY' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
 WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_COMP_COL = s.LKP_COMP_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
 WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_COMP_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_COMP_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
--- Per user (ADM_USER_LOCATION grants), so never cached across users.
 MERGE INTO UI_LOOKUP t USING (SELECT 'doc_user_location' AS LKP_ID, 'UI_V_USER_LOCATION' AS LKP_SOURCE, 'LOCN_CODE' AS LKP_VALUE_COL, 'LOCN_NAME' AS LKP_LABEL_COL, 'LOCN_COMP_CODE' AS LKP_COMP_COL, '[{"col":"USER_ID","op":"=","ctx":"userId"}]' AS LKP_FILTER, 'LOCN_CODE' AS LKP_ORDER_COL, 'NONE' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
 WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_COMP_COL = s.LKP_COMP_COL, t.LKP_FILTER = s.LKP_FILTER, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
 WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_COMP_COL, LKP_FILTER, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_COMP_COL, s.LKP_FILTER, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_txn_of_type' AS LKP_ID, 'UI_V_TXN_OF_TYPE' AS LKP_SOURCE, 'TXN_CODE' AS LKP_VALUE_COL, 'TXN_NAME' AS LKP_LABEL_COL, 'TXN_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_expense' AS LKP_ID, 'OM_EXPENSE' AS LKP_SOURCE, 'EXP_CODE' AS LKP_VALUE_COL, 'EXP_NAME' AS LKP_LABEL_COL, 'EXP_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_main_account' AS LKP_ID, 'FM_MAIN_ACCOUNT' AS LKP_SOURCE, 'MAIN_ACNT_CODE' AS LKP_VALUE_COL, 'MAIN_ACNT_NAME' AS LKP_LABEL_COL, 'MAIN_ACNT_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_main_sub' AS LKP_ID, 'FM_MAIN_SUB' AS LKP_SOURCE, 'MS_SUB_ACNT_CODE' AS LKP_VALUE_COL, 'MS_SUB_ACNT_NAME' AS LKP_LABEL_COL, 'MS_SUB_ACNT_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_pur_tax' AS LKP_ID, 'UI_V_PUR_TAX' AS LKP_SOURCE, 'TAX_CODE' AS LKP_VALUE_COL, 'TAX_NAME' AS LKP_LABEL_COL, 'TAX_CODE' AS LKP_ORDER_COL, 'STATIC' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
 
 -- ── Screen ──
 INSERT INTO UI_SCREEN (SCR_ID, SCR_KIND, SCR_TITLE_EN, SCR_TITLE_AR, SCR_SUBTITLE_EN, SCR_ICON, SCR_HOOK, SCR_DISPLAY_FLD, SCR_PAGE_SIZE, SCR_CR_UID)
-VALUES ('mrv', 'DOCUMENT', 'Material Receipt Voucher', 'سند استلام المواد',
+VALUES ('mrv', 'DOCUMENT', 'Purchase', 'المشتريات',
         'Goods received from a supplier into a location (OT_GR_HEAD / OT_GR_ITEM).', 'Package', 'mrv', 'ghNo', 30, 'CLAUDE');
 
--- Header: company + the menu's txn code scope every read and write. A confirmed document
--- (GH_STATUS set) is locked, as in MaterialReceiptController.
+-- Header: company + the menu's txn code scope every read and write. A confirmed MRV (GH_STATUS set) is locked.
 INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_COMP_COL, SRC_FILTER, SRC_ORDER_BY,
                        SRC_LOCK_RULE, SRC_LOCK_MSG_EN, SRC_CR_UID)
 VALUES ('mrv', 'main', 'MAIN', 10, 'OT_GR_HEAD', 'GH_SYS_ID', 'SEQ:SEQ_OT_GR_HEAD', 'GH_COMP_CODE',
         '[{"col":"GH_TXN_CODE","op":"=","menu":"txnCode"}]', 'ghSysId desc',
         '{"!=":[{"var":"ghStatus"},null]}', 'Document cannot be modified after confirmation.', 'CLAUDE');
+-- No SEQ_OT_GR_ITEM exists and no trigger numbers lines, so item lines are numbered MAX+1.
 INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_PARENT_SRC, SRC_LINK_COLS, SRC_ORDER_BY, SRC_MIN_ROWS, SRC_CR_UID)
--- No SEQ_OT_GR_ITEM exists in the schema (MaterialReceiptController asks for one and would
--- fail on its first line), and no trigger numbers lines, so lines are numbered MAX+1.
 VALUES ('mrv', 'items', 'LINE', 20, 'OT_GR_ITEM', 'GI_SYS_ID', 'MAX+1', 'main', 'GI_GH_SYS_ID=GH_SYS_ID', 'giSysId', 1, 'CLAUDE');
+INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_PARENT_SRC, SRC_LINK_COLS, SRC_ORDER_BY, SRC_MIN_ROWS, SRC_CR_UID)
+VALUES ('mrv', 'refs', 'LINE', 30, 'OT_GR_REF', 'GR_SYS_ID', 'SEQ:SEQ_OT_GR_REF', 'main', 'GR_GH_SYS_ID=GH_SYS_ID', 'grSysId', 0, 'CLAUDE');
+INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_PARENT_SRC, SRC_LINK_COLS, SRC_ORDER_BY, SRC_MIN_ROWS, SRC_CR_UID)
+VALUES ('mrv', 'exps', 'LINE', 40, 'OT_GR_EXP', 'GE_SYS_ID', 'SEQ:SEQ_OT_GR_EXP', 'main', 'GE_GH_SYS_ID=GH_SYS_ID', 'geSysId', 0, 'CLAUDE');
 
-INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'doc', 'Document', 'المستند', 10, 3, 'CLAUDE');
-INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'supplier', 'Supplier & Location', 'المورد والموقع', 20, 3, 'CLAUDE');
-INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'refs', 'References', 'المراجع', 30, 3, 'CLAUDE');
-INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_SRC, SEC_CR_UID) VALUES ('mrv', 'lines', 'Items', 'الأصناف', 40, 1, 'items', 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_KIND, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'tabInfo', 'TAB', 'Local Purchase Info', 10, 4, 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_KIND, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'tabMore', 'TAB', 'More Info', 20, 3, 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_KIND, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'tabRecord', 'TAB', 'Record Info', 30, 3, 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_PARENT_ID, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'info', 'tabInfo', 11, 4, 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_PARENT_ID, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'more', 'tabMore', 21, 3, 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_PARENT_ID, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('mrv', 'record', 'tabRecord', 31, 3, 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_COLLAPSED, SEC_CR_UID) VALUES ('mrv', 'summary', 'Net Amount', 5, 1, 'Y', 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_SRC, SEC_CR_UID) VALUES ('mrv', 'lines', 'Items', 40, 1, 'items', 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_SRC, SEC_CR_UID) VALUES ('mrv', 'refLines', 'Reference', 50, 1, 'refs', 'CLAUDE');
+INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_SEQ, SEC_COLS, SEC_SRC, SEC_CR_UID) VALUES ('mrv', 'expLines', 'Expense', 60, 1, 'exps', 'CLAUDE');
 
--- ── Header fields ──
+-- ── Local Purchase Info ──
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'ghTxnCode', 'GH_TXN_CODE', 'Code', 'text', 'info', 10, 'Y', '{"menu":"txnCode"}', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_DEFAULT, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_CR_UID)
-VALUES ('mrv', 'ghNo', 'GH_NO', 'MRV No.', 'number', 'doc', 10, 'Y', '{"docNo":"ghTxnCode"}', 'Y', 1, 'No.', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_DEFAULT, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_LIST_KIND, FLD_CR_UID)
-VALUES ('mrv', 'ghDt', 'GH_DT', 'Document Date', 'تاريخ المستند', 'date', 'doc', 20, 'Y', '{"today":true}', 'Y', 2, 'Date', 'date', 'CLAUDE');
+VALUES ('mrv', 'ghNo', 'GH_NO', 'Document No.', 'number', 'info', 20, 'Y', '{"docNo":"ghTxnCode"}', 'Y', 1, 'No.', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_DEFAULT, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_LIST_KIND, FLD_CR_UID)
+VALUES ('mrv', 'ghDt', 'GH_DT', 'Document Date', 'date', 'info', 30, 'Y', '{"today":true}', 'Y', 2, 'Date', 'date', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_DEFAULT, FLD_OPTIONS, FLD_CR_UID)
-VALUES ('mrv', 'ghRefFrom', 'GH_REF_FROM', 'Reference From', 'select', 'doc', 30, 'Y', '{"const":"D"}',
-        '[{"value":"D","en":"Direct"},{"value":"PO","en":"Purchase Order"},{"value":"SI","en":"Shipment"}]', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_LIST_KIND, FLD_CR_UID)
-VALUES ('mrv', 'ghDocTotal', 'GH_DOC_TOTAL', 'Document Total', 'money', 'doc', 40, 'Y', '{"sumOf":["items","giFcVal"]}', 'Y', 6, 'Total', 'money', 'CLAUDE');
-
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_IN_LIST, FLD_LIST_SEQ, FLD_SEARCHABLE, FLD_CR_UID)
-VALUES ('mrv', 'ghSuppCode', 'GH_SUPP_CODE', 'Supplier', 'المورد', 'select', 'supplier', 10, 'Y', 'doc_supplier', 'Y', 3, 'Y', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_IN_LIST, FLD_LIST_SEQ, FLD_CR_UID)
-VALUES ('mrv', 'ghLocnCode', 'GH_LOCN_CODE', 'Location', 'الموقع', 'select', 'supplier', 20, 'Y', 'doc_user_location', 'Y', 4, 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'ghCurrCode', 'GH_CURR_CODE', 'Currency', 'select', 'supplier', 30, 'Y', 'doc_currency', '{"const":"AED"}', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'ghExgeRate', 'GH_EXGE_RATE', 'Exchange Rate', 'number', 'supplier', 40, '{"const":1}', 'CLAUDE');
+VALUES ('mrv', 'ghRefFrom', 'GH_REF_FROM', 'Reference From', 'select', 'info', 40, 'Y', '{"const":"D"}', '[{"value":"D","en":"Direct"},{"value":"PO","en":"Purchase Order"},{"value":"SHIP","en":"Shipment"}]', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_LOOKUP, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'ghRefTxnCode', 'GH_REF_TXN_CODE', 'Reference Code', 'select', 'info', 50, 'doc_txn_of_type', '{"const":"LPO"}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_CR_UID)
+VALUES ('mrv', 'ghRefNo', 'GH_REF_NO', 'Reference No.', 'number', 'info', 60, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_IN_LIST, FLD_LIST_SEQ, FLD_SEARCHABLE, FLD_CR_UID)
+VALUES ('mrv', 'ghSuppCode', 'GH_SUPP_CODE', 'Supplier', 'select', 'info', 70, 'Y', 'doc_supplier', 'Y', 3, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_IN_LIST, FLD_LIST_SEQ, FLD_CR_UID)
+VALUES ('mrv', 'ghLocnCode', 'GH_LOCN_CODE', 'Location', 'select', 'info', 80, 'Y', 'doc_user_location', 'Y', 4, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_LOOKUP_FILL, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'ghCurrCode', 'GH_CURR_CODE', 'Currency', 'select', 'info', 90, 'Y', 'doc_currency_buy', '{"ghExgeRate":"EXGE_RATE"}', '{"const":"AED"}', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_LOOKUP, FLD_CR_UID)
-VALUES ('mrv', 'ghDivnCode', 'GH_DIVN_CODE', 'Division', 'select', 'supplier', 50, 'doc_division', 'CLAUDE');
-
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_CR_UID)
-VALUES ('mrv', 'ghSuppDelRef', 'GH_SUPP_DEL_REF', 'Supplier Del Ref', 'text', 'refs', 10, 'CLAUDE');
+VALUES ('mrv', 'ghDivnCode', 'GH_DIVN_CODE', 'Division', 'select', 'info', 100, 'doc_division', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_SECONDARY, FLD_SEARCHABLE, FLD_CR_UID)
-VALUES ('mrv', 'ghSuppInvRef', 'GH_SUPP_INV_REF', 'Invoice Reference', 'text', 'refs', 20, 'Y', 5, 'Supplier Inv.', 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'ghSuppInvRef', 'GH_SUPP_INV_REF', 'Invoice Reference', 'text', 'info', 110, 'Y', 5, 'Supplier Inv.', 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'ghSuppInvDt', 'GH_SUPP_INV_DT', 'Invoice Date', 'date', 'refs', 30, '{"today":true}', 'CLAUDE');
+VALUES ('mrv', 'ghSuppInvDt', 'GH_SUPP_INV_DT', 'Invoice Date', 'date', 'info', 120, '{"today":true}', 'CLAUDE');
+
+-- ── More Info ──
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'ghExgeRate', 'GH_EXGE_RATE', 'Exchange Rate', 'number', 'more', 10, '{"const":1}', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_CR_UID)
-VALUES ('mrv', 'ghRemark', 'GH_REMARK', 'Remark', 'textarea', 'refs', 40, 'CLAUDE');
+VALUES ('mrv', 'ghRemark', 'GH_REMARK', 'Remarks', 'textarea', 'more', 20, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_CR_UID)
+VALUES ('mrv', 'ghSuppDelRef', 'GH_SUPP_DEL_REF', 'Delivery No.', 'text', 'more', 30, 'CLAUDE');
 
--- Hidden header fields: keys, scope, and the NOT NULL columns the controller set itself.
+-- ── Record Info (stamped by the engine) ──
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('mrv', 'ghCrUid', 'GH_CR_UID', 'Created By', 'text', 'record', 10, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('mrv', 'ghCrDt', 'GH_CR_DT', 'Created On', 'datetime', 'record', 20, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('mrv', 'ghUpdUid', 'GH_UPD_UID', 'Updated By', 'text', 'record', 30, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('mrv', 'ghUpdDt', 'GH_UPD_DT', 'Updated On', 'datetime', 'record', 40, 'Y', 'CLAUDE');
+
+-- ── Totals: the first field is the headline ──
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('mrv', 'mrNetAmount', 'Net Amount', 'money', 'summary', 10, 'Y', '{"sumOf":["items","mriNetAmt"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('mrv', 'mrGross', 'Gross Amount', 'money', 'summary', 20, 'Y', '{"sumOf":["items","mriGross"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('mrv', 'mrDiscount', 'Discount', 'money', 'summary', 30, 'Y', '{"sumOf":["items","mriTotDisc"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_LIST_KIND, FLD_CR_UID)
+VALUES ('mrv', 'ghDocTotal', 'GH_DOC_TOTAL', 'Net Value', 'money', 'summary', 40, 'Y', '{"sumOf":["items","giFcVal"]}', 'Y', 6, 'Total', 'money', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('mrv', 'mrTax', 'Tax', 'money', 'summary', 50, 'Y', '{"sumOf":["items","mriTaxVal"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('mrv', 'mrExpense', 'Expense', 'money', 'summary', 60, 'Y', '{"sumOf":["exps","geFcVal"]}', 'CLAUDE');
+
+-- Hidden header fields: key, scope, NOT NULL columns.
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'ghSysId', 'GH_SYS_ID', 'Id', 'number', 900, 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'ghSysId', 'GH_SYS_ID', 'ghSysId', 'number', 900, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'ghCompCode', 'GH_COMP_CODE', 'Company', 'text', 901, 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'ghCompCode', 'GH_COMP_CODE', 'ghCompCode', 'text', 901, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'ghStatus', 'GH_STATUS', 'ghStatus', 'number', 902, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'ghTxnCode', 'GH_TXN_CODE', 'Txn Code', 'text', 902, 'Y', 'Y', '{"menu":"txnCode"}', 'CLAUDE');
+VALUES ('mrv', 'ghBoeFlag', 'GH_BOE_FLAG', 'ghBoeFlag', 'text', 903, 'Y', 'Y', '{"const":"N"}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'ghCustomsDeposit', 'GH_CUSTOMS_DEPOSIT', 'ghCustomsDeposit', 'number', 904, 'Y', 'Y', '{"const":0}', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CALC, FLD_CR_UID)
-VALUES ('mrv', 'ghAcntYearMth', 'GH_ACNT_YEAR_MTH', 'Accounting Month', 'date', 903, 'Y', 'Y', '{"monthStart":[{"var":"ghDt"}]}', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'ghStatus', 'GH_STATUS', 'Status', 'number', 904, 'Y', 'Y', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'ghBoeFlag', 'GH_BOE_FLAG', 'BOE', 'text', 905, 'Y', 'Y', '{"const":"N"}', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'ghCustomsDeposit', 'GH_CUSTOMS_DEPOSIT', 'Customs Deposit', 'number', 906, 'Y', 'Y', '{"const":0}', 'CLAUDE');
+VALUES ('mrv', 'ghAcntYearMth', 'GH_ACNT_YEAR_MTH', 'Accounting Month', 'date', 910, 'Y', 'Y', '{"monthStart":[{"var":"ghDt"}]}', 'CLAUDE');
 
--- ── Line fields (OT_GR_ITEM) ──
+-- ── Items (OT_GR_ITEM) ──
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giItemCode', 'GI_ITEM_CODE', 'Item', 'item', 10, 'Y', '[{"param":"locn","field":"$parent.ghLocnCode"}]', 170, 'CLAUDE');
--- Picking an item fills the description with its name (while blank), as the old screen did.
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giItemDesc1', 'GI_ITEM_DESC_1', 'Description', 'text', 20, '[{"param":"itemName","field":"giItemCode"}]', 220, 'CLAUDE');
+VALUES ('mrv', 'items', 'giItemCode', 'GI_ITEM_CODE', 'Item', 'item', 10, 'Y', '[{"param":"locn","field":"$parent.ghLocnCode"}]', 200, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giUomCode', 'GI_UOM_CODE', 'UOM', 'uom', 30, 'Y', '[{"param":"itemCode","field":"giItemCode"}]', 90, 'CLAUDE');
+VALUES ('mrv', 'items', 'giUomCode', 'GI_UOM_CODE', 'UOM', 'uom', 20, 'Y', '[{"param":"itemCode","field":"giItemCode"}]', 120, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_MIN, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giQty', 'GI_QTY', 'Qty', 'qty', 40, 'Y', 0.001, 80, 'CLAUDE');
+VALUES ('mrv', 'items', 'giQty', 'GI_QTY', 'Quantity', 'qty', 30, 'Y', 0.001, 100, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_MIN, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giQtyLs', 'GI_QTY_LS', 'Loose', 'qty', 50, '{"const":0}', 0, 70, 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_MIN, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giRate', 'GI_RATE', 'Rate', 'money', 60, '{"const":0}', 0, 90, 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_MIN, FLD_MAX, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giDiscPerc', 'GI_DISC_PERC', 'Disc %', 'number', 70, '{"const":0}', 0, 100, 70, 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_MIN, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giFcDiscVal', 'GI_FC_DISC_VAL', 'Disc Value', 'money', 80, 0, 'A value here wins over Disc %.', 90, 'CLAUDE');
--- Shown as the user types (qty × rate − discount); the 'mrv' hook recomputes it on save
--- through PROC_CALC_VALUE, which also knows each item's UOM conversion.
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_TOTAL, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giFcVal', 'GI_FC_VAL', 'Value', 'money', 90, 'Y',
-        '{"round":[{"-":[{"*":[{"var":"giQty"},{"var":"giRate"}]},{"if":[{">":[{"var":"giFcDiscVal"},0]},{"var":"giFcDiscVal"},{"/":[{"*":[{"var":"giQty"},{"var":"giRate"},{"var":"giDiscPerc"}]},100]}]}]},3]}',
-        'SUM', 100, 'CLAUDE');
+VALUES ('mrv', 'items', 'giQtyLs', 'GI_QTY_LS', 'Loose Quantity', 'qty', 40, '{"const":0}', 0, 110, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_FLAG_VALUES, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giFocFlagYn', 'GI_FOC_FLAG_YN', 'FOC', 'toggle', 100, 'Y,N', 60, 'CLAUDE');
+VALUES ('mrv', 'items', 'giFocFlagYn', 'GI_FOC_FLAG_YN', 'FOC', 'toggle', 50, 'Y,N', 60, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_MIN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giRate', 'GI_RATE', 'Rate', 'money', 60, '{"const":0}', 0, 100, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_TOTAL, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'mriGross', 'Gross Amount', 'money', 70, 'Y', '{"round":[{"*":[{"var":"giQty"},{"var":"giRate"}]},3]}', 'SUM', 110, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_MIN, FLD_MAX, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giDiscPerc', 'GI_DISC_PERC', 'Discount Percentage', 'number', 80, '{"const":0}', 0, 100, 120, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_MIN, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giFcDiscVal', 'GI_FC_DISC_VAL', 'Discount Amount', 'money', 90, '{"const":0}', 0, 'A value above 0 wins over the percentage.', 120, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_TOTAL, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'mriTotDisc', 'Total Discount Amount', 'money', 100, 'Y', '{"round":[{"if":[{">":[{"var":"giFcDiscVal"},0]},{"var":"giFcDiscVal"},{"/":[{"*":[{"var":"giQty"},{"var":"giRate"},{"var":"giDiscPerc"}]},100]}]},3]}', 'SUM', 130, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_TOTAL, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giFcVal', 'GI_FC_VAL', 'Net Value', 'money', 105, 'Y', '{"round":[{"-":[{"*":[{"var":"giQty"},{"var":"giRate"}]},{"if":[{">":[{"var":"giFcDiscVal"},0]},{"var":"giFcDiscVal"},{"/":[{"*":[{"var":"giQty"},{"var":"giRate"},{"var":"giDiscPerc"}]},100]}]}]},3]}', 'SUM', 110, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'mriTaxCode', 'Tax code', 'text', 110, 'Y', 'From OT_GR_TAX, after saving.', 100, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_TOTAL, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'mriTaxVal', 'Tax', 'money', 120, 'Y', 'SUM', 'OT_GR_TAX, written by the ERP tax engine when the MRV is saved.', 100, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_TOTAL, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'mriNetAmt', 'Net Amount', 'money', 130, 'Y', '{"+":[{"round":[{"-":[{"*":[{"var":"giQty"},{"var":"giRate"}]},{"if":[{">":[{"var":"giFcDiscVal"},0]},{"var":"giFcDiscVal"},{"/":[{"*":[{"var":"giQty"},{"var":"giRate"},{"var":"giDiscPerc"}]},100]}]}]},3]},{"if":[{"var":"mriTaxVal"},{"var":"mriTaxVal"},0]}]}', 'SUM', 110, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giItemDesc1', 'GI_ITEM_DESC_1', 'Description', 'text', 140, '[{"param":"itemName","field":"giItemCode"}]', 200, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giSysId', 'GI_SYS_ID', 'giSysId', 'number', 900, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giGhSysId', 'GI_GH_SYS_ID', 'giGhSysId', 'number', 901, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giCompCode', 'GI_COMP_CODE', 'giCompCode', 'text', 902, 'Y', 'Y', '{"parent":"ghCompCode"}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giLocnCode', 'GI_LOCN_CODE', 'giLocnCode', 'text', 903, 'Y', 'Y', '{"parent":"ghLocnCode"}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giDt', 'GI_DT', 'giDt', 'date', 904, 'Y', 'Y', '{"parent":"ghDt"}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giQtyBu', 'GI_QTY_BU', 'giQtyBu', 'number', 905, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giShipQty', 'GI_SHIP_QTY', 'giShipQty', 'number', 906, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giShipQtyLs', 'GI_SHIP_QTY_LS', 'giShipQtyLs', 'number', 907, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giShipQtyBu', 'GI_SHIP_QTY_BU', 'giShipQtyBu', 'number', 908, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giSriQtyBu', 'GI_SRI_QTY_BU', 'giSriQtyBu', 'number', 909, 'Y', 'Y', '{"const":0}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
+VALUES ('mrv', 'items', 'giExpAllocYn', 'GI_EXP_ALLOC_YN', 'giExpAllocYn', 'text', 910, 'Y', 'Y', '{"const":"Y"}', 'CLAUDE');
 
--- Hidden line fields: key, header copies, and what the hook / constants fill.
+-- ── Reference (OT_GR_REF): the purchase orders this MRV receives against ──
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_DEFAULT, FLD_OPTIONS, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'refs', 'grType', 'GR_TYPE', 'Reference From', 'select', 10, '{"const":"P"}', '[{"value":"P","en":"Purchase Order"},{"value":"S","en":"Shipment"}]', 180, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'refs', 'grRefTxnCode', 'GR_REF_TXN_CODE', 'Transaction Code', 'select', 20, 'Y', 'doc_txn_of_type', 220, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'refs', 'grRefNo', 'GR_REF_NO', 'Reference Document No.', 'number', 30, 'Y', 'The PO number; the hook finds the PO it belongs to.', 180, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giSysId', 'GI_SYS_ID', 'Id', 'number', 900, 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'refs', 'grSysId', 'GR_SYS_ID', 'Id', 'number', 900, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giGhSysId', 'GI_GH_SYS_ID', 'Header', 'number', 901, 'Y', 'Y', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giCompCode', 'GI_COMP_CODE', 'Company', 'text', 902, 'Y', 'Y', '{"parent":"ghCompCode"}', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giLocnCode', 'GI_LOCN_CODE', 'Location', 'text', 903, 'Y', 'Y', '{"parent":"ghLocnCode"}', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giDt', 'GI_DT', 'Date', 'date', 904, 'Y', 'Y', '{"parent":"ghDt"}', 'CLAUDE');
+VALUES ('mrv', 'refs', 'grGhSysId', 'GR_GH_SYS_ID', 'Header', 'number', 901, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giQtyBu', 'GI_QTY_BU', 'Qty (base unit)', 'number', 905, 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'refs', 'grRefHSysId', 'GR_REF_H_SYS_ID', 'Reference Id', 'number', 902, 'Y', 'Y', 'CLAUDE');
+
+-- ── Expense (OT_GR_EXP): landed-cost expenses; OT_WP_TAX_GR_EXP taxes each by its tax code ──
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geExpCode', 'GE_EXP_CODE', 'Code', 'select', 10, 'Y', 'doc_expense', 180, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LOOKUP, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geMainAcntCode', 'GE_MAIN_ACNT_CODE', 'Main Account', 'select', 20, 'doc_main_account', 'Blank = the expense''s own account.', 180, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LOOKUP, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geSubAcntCode', 'GE_SUB_ACNT_CODE', 'Sub Account', 'select', 30, 'doc_main_sub', 180, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_DEFAULT, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geCurrCode', 'GE_CURR_CODE', 'Currency', 'select', 40, 'Y', 'doc_currency_buy', '{"const":"AED"}', 130, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_DEFAULT, FLD_MIN, FLD_TOTAL, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geFcVal', 'GE_FC_VAL', 'Amount', 'money', 50, 'Y', '{"const":0}', 0, 'SUM', 110, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LOOKUP, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geTaxCode', 'GE_TAX_CODE', 'VAT ?', 'select', 60, 'doc_pur_tax', 'The VAT code; blank = no VAT on this expense.', 140, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'mreVatMain', 'VAT Main Account', 'text', 70, 'Y', 'From OT_GR_TAX, after saving.', 140, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'mreVatSub', 'VAT Sub Account', 'text', 80, 'Y', 140, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geTrnNo', 'GE_TRN_NO', 'Tax Registration No.', 'text', 90, 160, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geTrnEntity', 'GE_TRN_ENTITY', 'Entity Name', 'text', 100, 180, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geInvNo', 'GE_INV_NO', 'Tax Document No.', 'text', 110, 150, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geInvDt', 'GE_INV_DT', 'Tax Document Date', 'date', 120, 150, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HELP_EN, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'mreTaxable', 'Taxable Amount', 'money', 130, 'Y', 'From OT_GR_TAX, after saving.', 120, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giShipQty', 'GI_SHIP_QTY', 'Ship Qty', 'number', 906, 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'exps', 'geSysId', 'GE_SYS_ID', 'geSysId', 'number', 900, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giShipQtyLs', 'GI_SHIP_QTY_LS', 'Ship Loose', 'number', 907, 'Y', 'Y', 'CLAUDE');
+VALUES ('mrv', 'exps', 'geGhSysId', 'GE_GH_SYS_ID', 'geGhSysId', 'number', 901, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giShipQtyBu', 'GI_SHIP_QTY_BU', 'Ship Qty (base)', 'number', 908, 'Y', 'Y', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giSriQtyBu', 'GI_SRI_QTY_BU', 'SRI Qty', 'number', 909, 'Y', 'Y', '{"const":0}', 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
-VALUES ('mrv', 'items', 'giExpAllocYn', 'GI_EXP_ALLOC_YN', 'Expense Alloc', 'text', 910, 'Y', 'Y', '{"const":"Y"}', 'CLAUDE');
+VALUES ('mrv', 'exps', 'geAllocBy', 'GE_ALLOC_BY', 'geAllocBy', 'text', 902, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geExgeRate', 'GE_EXGE_RATE', 'geExgeRate', 'number', 903, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'gePerc', 'GE_PERC', 'gePerc', 'number', 904, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geLcVal', 'GE_LC_VAL', 'geLcVal', 'number', 905, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('mrv', 'exps', 'geDivnCode', 'GE_DIVN_CODE', 'geDivnCode', 'text', 906, 'Y', 'Y', 'CLAUDE');
 
 -- ── Menus: one screen, a txn code per menu ──
 INSERT INTO UI_MENU_SCREEN (MS_MENU_ID, MS_SCR_ID, MS_PARAMS, MS_CR_UID) VALUES ('ERPOPT031A', 'mrv', '{"txnCode":"MRV"}', 'CLAUDE');
@@ -153,10 +262,9 @@ INSERT INTO UI_MENU_SCREEN (MS_MENU_ID, MS_SCR_ID, MS_PARAMS, MS_CR_UID) VALUES 
 INSERT INTO UI_MENU_SCREEN (MS_MENU_ID, MS_SCR_ID, MS_PARAMS, MS_CR_UID) VALUES ('INTERIRC',   'mrv', '{"txnCode":"ISR"}', 'CLAUDE');
 
 -- ── Variants: each txn code gets its own title ──
-INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRV', '{"title":{"en":"Material Receipt Voucher — Local"}}', 'CLAUDE');
-INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRI', '{"title":{"en":"Material Receipt Voucher — Imports"}}', 'CLAUDE');
-INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRN', '{"title":{"en":"Material Receipt — No Tax"}}', 'CLAUDE');
-INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRP', '{"title":{"en":"Material Receipt — POS"}}', 'CLAUDE');
+INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRI', '{"title":{"en":"Import Purchase"}}', 'CLAUDE');
+INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRN', '{"title":{"en":"Purchase — No Tax"}}', 'CLAUDE');
+INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'MRP', '{"title":{"en":"Purchase — POS"}}', 'CLAUDE');
 INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'YSR', '{"title":{"en":"YIWU Stock Receipt"}}', 'CLAUDE');
 INSERT INTO UI_OVERRIDE (OVR_SCR_ID, OVR_TARGET_TYPE, OVR_SCOPE, OVR_SCOPE_VAL, OVR_PROPS, OVR_CR_UID) VALUES ('mrv', 'SCREEN', 'TXN', 'ISR', '{"title":{"en":"Internal Stock Receipt"}}', 'CLAUDE');
 
