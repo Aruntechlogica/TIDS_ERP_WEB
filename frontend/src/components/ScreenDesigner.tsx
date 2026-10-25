@@ -37,6 +37,9 @@ export default function ScreenDesigner() {
   const [screens, setScreens] = useState<ScreenSummary[] | null>(null);
   const [filter, setFilter] = useState('');
   const [showNew, setShowNew] = useState(false);
+  // Picking a screen folds the list away; the rail button brings it back.
+  const [listOpen, setListOpen] = useState(!scr);
+  useEffect(() => setListOpen(!scr), [scr]);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const flash = useCallback((kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3500); }, []);
 
@@ -48,9 +51,15 @@ export default function ScreenDesigner() {
   return (
     <div className="flex h-full gap-5 min-h-0">
       {/* Below lg the list and the editor take turns: an open screen gets the full width. */}
-      <aside className={`${scr ? 'hidden lg:flex' : 'flex w-full'} lg:w-72 shrink-0 flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden`}>
+      {scr && !listOpen && (
+        <button onClick={() => setListOpen(true)} title="Show screens" className="hidden lg:flex shrink-0 w-10 flex-col items-center gap-2 py-3 bg-white rounded-2xl border border-slate-200/70 text-slate-500 hover:text-[#2a54c0]">
+          <ChevronRight size={16} /><span className="text-xs font-medium [writing-mode:vertical-rl]">Screens</span>
+        </button>
+      )}
+      <aside className={`${scr ? (listOpen ? 'hidden lg:flex' : 'hidden') : 'flex w-full'} lg:w-72 shrink-0 flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
           <h3 className="text-sm font-semibold text-slate-700">Screens <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{screens?.length ?? '…'}</span></h3>
+          {scr && <button onClick={() => setListOpen(false)} title="Hide screens" className="ml-auto mr-2 p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><ChevronLeft size={16} /></button>}
           <button onClick={() => setShowNew(true)} title="New screen from a table" className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
             <Wand2 size={13} /> New
           </button>

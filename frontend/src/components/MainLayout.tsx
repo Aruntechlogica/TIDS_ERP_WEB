@@ -82,6 +82,8 @@ export default function MainLayout() {
   // Which nav item shows the active blue highlight. Defaults to the current
   // route ('/' → Dashboard) and updates to whatever menu the user clicks.
   const [activeKey, setActiveKey] = useState<string>(location.pathname);
+  // Opening a screen folds the sidebar to icons so the screen gets the room.
+  useEffect(() => { if (location.pathname !== '/') setSidebarOpen(false); }, [location.pathname]);
   const navigate = useNavigate();
   const superAdmin = isSuperAdmin();
   const userId = getUserId() ?? 'User';
