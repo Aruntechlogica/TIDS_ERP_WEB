@@ -140,6 +140,39 @@ Changes collect in **Save N** at the top, exactly like the table views.
 
 ---
 
+## 2c. Your own templates
+
+### Save a screen as a template
+Click **Save as template** at the top of a screen:
+- Give it a **name** and a **description**. They show in the New screen wizard.
+- Optionally note **what is in this version**.
+
+Everything comes along: the tabs, sections, fields, labels, rules, formulas, starting values and list links.
+
+Fields are matched by column name **without the table prefix**. A template saved from a Purchase Order (`PH_SUPP_CODE`, `PI_QTY`) therefore fits MRV (`GH_SUPP_CODE`, `GI_QTY`) or any table that uses the same names. Fields whose column the new table doesn't have are simply left out.
+
+### New versions
+On a screen that is linked to a saved template, **Save as template** offers **Update "<template>"**. That saves the screen as the template's next version (v2, v3…), and every version is kept.
+
+### Templates manager
+The template button next to **New** in the *Screens* list opens all templates, with:
+- what each one is, its version, which screen it was saved from, and how many screens use it (and how many still have changes to review);
+- **Versions:** every version with its note. **Roll back** makes an old version current again as a new version, so nothing is lost;
+- **Rename** and **Hide / Show:** a hidden template stays out of the wizard, while screens built from it keep working;
+- **Delete:** saved templates only. Built-in ones can only be hidden, and change with the app.
+
+### Review and republish
+When a template gets a new version, screens built from an older one show a **violet dot** in the Screens list and a banner: *"The … template has changed"*. Click **Review changes** to see what changed since this screen's version:
+- **New** fields and sections are added if the screen's table has the column;
+- **Changed** ones list what changed (label, field type, formula, rule…);
+- **Removed** ones are switched off on this screen, never deleted.
+
+New and changed items are ticked; removals are your decision. Click **Bring in N changes**, or **Keep this screen as it is** to mark it up to date without changing it.
+
+What you bring in becomes draft changes, and the publish box opens. Check them, then **Publish**: users only see the changes once you do. Screens that don't review keep working exactly as before.
+
+---
+
 ## 3. Shape the fields (tab **Fields**)
 
 Each row is one field. Change a value, then click **Save** at the top; the button shows how many changes are unsaved.

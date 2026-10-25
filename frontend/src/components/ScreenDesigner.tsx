@@ -7,16 +7,17 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  LayoutTemplate, Link2, Loader2, Plus, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Wand2, X,
+  LayoutTemplate, Link2, Loader2, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Wand2, X,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
-  type Draft, type Row, type ScreenSummary, type Version,
+  manageTemplates, screensBehind, type BehindScreen, type Draft, type Row, type ScreenSummary, type Version,
 } from '../lib/ui/designer';
 import { ICON_NAMES } from '../lib/menuIcons';
 import { PANELS } from '../lib/ui/panels';
 import ScreenWizard from './ScreenWizard';
 import ScreenBuilder from './ScreenBuilder';
+import { ReviewDialog, SaveTemplateDialog, TemplatesManager } from './builder/templates';
 
 const ACCENT = '#2a54c0';
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
@@ -39,13 +40,18 @@ export default function ScreenDesigner() {
   const [screens, setScreens] = useState<ScreenSummary[] | null>(null);
   const [filter, setFilter] = useState('');
   const [showNew, setShowNew] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [behind, setBehind] = useState<BehindScreen[]>([]);
   // Picking a screen folds the list away; the rail button brings it back.
   const [listOpen, setListOpen] = useState(!scr);
   useEffect(() => setListOpen(!scr), [scr]);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; msg: string } | null>(null);
   const flash = useCallback((kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3500); }, []);
 
-  const reload = useCallback(() => { listScreens().then(setScreens).catch(e => flash('err', (e as Error).message)); }, [flash]);
+  const reload = useCallback(() => {
+    listScreens().then(setScreens).catch(e => flash('err', (e as Error).message));
+    screensBehind().then(setBehind).catch(() => setBehind([]));
+  }, [flash]);
   useEffect(reload, [reload]);
 
   const shown = (screens ?? []).filter(s => !filter || `${s.id} ${s.title}`.toLowerCase().includes(filter.toLowerCase()));
@@ -62,6 +68,7 @@ export default function ScreenDesigner() {
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
           <h3 className="text-sm font-semibold text-slate-700">Screens <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{screens?.length ?? '…'}</span></h3>
           {scr && <button onClick={() => setListOpen(false)} title="Hide screens" className="ml-auto mr-2 p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><ChevronLeft size={16} /></button>}
+          <button onClick={() => setShowTemplates(true)} title="Templates" className="mr-1.5 p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><LayoutTemplate size={15} /></button>
           <button onClick={() => setShowNew(true)} title="New screen from a template" className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
             <Wand2 size={13} /> New
           </button>
@@ -81,6 +88,7 @@ export default function ScreenDesigner() {
                 className={`w-full text-left px-3 py-2 rounded-lg transition-colors ${on ? 'bg-[#2a54c0]/[0.07]' : 'hover:bg-slate-50'}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className={`text-sm truncate ${on ? 'font-semibold text-[#2a54c0]' : 'text-slate-700'}`}>{s.title}</span>
+                  {behind.some(b => b.SCR_ID === s.id) && <span title="Its template has changed — review" className="ml-auto h-2 w-2 shrink-0 rounded-full bg-violet-500" />}
                   {s.activeVersion
                     ? <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">v{s.activeVersion}</span>
                     : <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-100">draft</span>}
@@ -94,7 +102,7 @@ export default function ScreenDesigner() {
 
       <main className={`${scr ? 'block' : 'hidden lg:block'} flex-1 min-w-0 min-h-0`}>
         {scr
-          ? <ScreenEditor key={scr} id={scr} flash={flash} onChanged={reload} />
+          ? <ScreenEditor key={scr} id={scr} flash={flash} onChanged={reload} behind={behind.find(b => b.SCR_ID === scr)} />
           : (
             <div className="h-full flex flex-col items-center justify-center text-center gap-3 bg-white rounded-2xl border border-slate-200/70">
               <div className="h-12 w-12 rounded-2xl flex items-center justify-center text-white" style={{ background: GRADIENT }}><Layers size={22} /></div>
@@ -108,6 +116,7 @@ export default function ScreenDesigner() {
         setShowNew(false); reload(); navigate(`/admin/screens/${id}`);
         flash('ok', grid ? `Grid added to '${id}' — review it, then publish.` : `Screen '${id}' created — review it, then publish.`);
       }} />}
+      {showTemplates && <TemplatesManager flash={flash} onClose={() => { setShowTemplates(false); reload(); }} />}
       {toast && <div className={`fixed bottom-6 right-6 z-[100] px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white max-w-md ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>{toast.msg}</div>}
     </div>
   );
@@ -117,7 +126,7 @@ export default function ScreenDesigner() {
 type Tab = 'builder' | 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
 type Change = { table: string; row: Row; isNew?: boolean; changed: Set<string> };
 
-function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 'err', m: string) => void; onChanged: () => void }) {
+function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k: 'ok' | 'err', m: string) => void; onChanged: () => void; behind?: BehindScreen }) {
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
@@ -126,6 +135,14 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
   const [issues, setIssues] = useState<{ errors: string[]; warnings: string[] } | null>(null);
   const [busy, setBusy] = useState<'' | 'save' | 'validate' | 'publish'>('');
   const [note, setNote] = useState<string | null>(null);   // non-null = publish box open
+  const [saveTpl, setSaveTpl] = useState<{ linked: { id: string; name: string; version: number } | null } | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  /** Open "Save as template", offering to update the saved template this screen is linked to. */
+  const openSaveTemplate = async () => {
+    const tid = str(draft?.screen.SCR_TEMPLATE_ID);
+    const t = tid ? (await manageTemplates().catch(() => [])).find(x => x.TPL_ID === tid && x.TPL_SYSTEM === 'N') : undefined;
+    setSaveTpl({ linked: t ? { id: t.TPL_ID, name: t.TPL_NAME_EN, version: t.TPL_VERSION } : null });
+  };
 
   const load = useCallback(async () => {
     try { setDraft(await getDraft(id)); setChanges({}); setError(''); }
@@ -267,6 +284,9 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
         {draft.published && (
           <Link to={`/ui/${id}`} target="_blank" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50"><ExternalLink size={14} /> Open</Link>
         )}
+        <button onClick={openSaveTemplate} disabled={!!busy} title="Save this screen as a reusable template" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
+          <LayoutTemplate size={14} /> Save as template
+        </button>
         <button onClick={() => runValidate()} disabled={!!busy} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
           {busy === 'validate' ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />} Validate
         </button>
@@ -286,6 +306,14 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
           <input autoFocus value={note} onChange={e => setNote(e.target.value)} onKeyDown={e => e.key === 'Enter' && doPublish()} placeholder="e.g. Renamed Customer to Client for group ASIF" className={input} maxLength={250} />
           <button onClick={doPublish} className="shrink-0 px-3 py-1.5 rounded-md text-xs font-medium text-white" style={{ background: GRADIENT }}>{dirty ? 'Save & publish' : 'Publish'}</button>
           <button onClick={() => setNote(null)} className="shrink-0 p-1.5 text-slate-400 hover:text-slate-600"><X size={14} /></button>
+        </div>
+      )}
+
+      {behind && (
+        <div className="flex items-center gap-3 px-6 py-2.5 border-b border-violet-100 bg-violet-50/70 text-sm text-violet-800">
+          <RefreshCw size={14} className="shrink-0" />
+          <span>The <b>{behind.TPL_NAME_EN}</b> template has changed (this screen: v{behind.SCR_TEMPLATE_VER ?? 0}, template: v{behind.TPL_VERSION}).</span>
+          <button onClick={() => setReviewing(true)} className="ml-auto shrink-0 px-3 py-1.5 rounded-md text-xs font-medium text-white" style={{ background: GRADIENT }}>Review changes</button>
         </div>
       )}
 
@@ -319,6 +347,27 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
         }} />}
         {tab === 'history' && <HistoryTab id={id} flash={flash} onChanged={() => { load(); onChanged(); }} />}
       </div>
+
+      {saveTpl && (
+        <SaveTemplateDialog screenId={id} screenTitle={str(s.SCR_TITLE_EN)} linked={saveTpl.linked} dirty={dirty} save={save}
+          onClose={() => setSaveTpl(null)}
+          onSaved={(tid, ver, isNew) => {
+            setSaveTpl(null);
+            flash('ok', isNew ? `Saved as the template '${tid}' — it is in the New screen wizard now.` : `Template '${tid}' is now v${ver}. Screens built from it can review the changes.`);
+            load(); onChanged();
+          }} />
+      )}
+      {reviewing && (
+        <ReviewDialog screenId={id} onClose={() => setReviewing(false)}
+          onApplied={(applied, skipped) => {
+            setReviewing(false);
+            flash(skipped.length ? 'err' : 'ok', applied
+              ? `Brought in ${applied} change${applied === 1 ? '' : 's'}${skipped.length ? ` (${skipped.length} skipped)` : ''} — check them, then publish.`
+              : 'Marked as up to date with the template.');
+            load(); onChanged();
+            if (applied) setNote('');   // open the publish box: the changes reach users when the screen is published again
+          }} />
+      )}
     </Card>
   );
 }

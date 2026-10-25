@@ -175,7 +175,9 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
   // ── Palette: the source's columns that aren't on the screen yet ──
   const paletteTable = str(draft.sources.find(s => s.SRC_ID === paletteSrc)?.SRC_TABLE);
   const usedCols = new Set(fieldsOf(paletteSrc).map(f => str(f.FLD_COLUMN)));
-  const free = draft.columns.filter(c => c.TABLE_NAME === paletteTable && !usedCols.has(c.COLUMN_NAME) && !isAudit(c.COLUMN_NAME));
+  // The company column is the engine's to fill (the logged-in company), so it is never offered.
+  const compCol = str(draft.sources.find(s => s.SRC_ID === paletteSrc)?.SRC_COMP_COL);
+  const free = draft.columns.filter(c => c.TABLE_NAME === paletteTable && !usedCols.has(c.COLUMN_NAME) && !isAudit(c.COLUMN_NAME) && c.COLUMN_NAME !== compCol);
   const [q, setQ] = useState('');
   const freeShown = free.filter(c => !q || c.COLUMN_NAME.includes(q.toUpperCase()) || guessLabel(c.COLUMN_NAME).toLowerCase().includes(q.toLowerCase()));
   /** Click instead of drag: into the selected section (or the grid of the palette's source). */

@@ -111,3 +111,31 @@ export const createFromTemplate = (req: TemplateRequest) =>
 
 export interface TableInfo { table: string; rows: number | null; pk: string[]; columns: { name: string; dataType: string; charLength: number | null; nullable: boolean }[] }
 export const tableColumns = (table: string) => api<TableInfo>(`/api/ui/designer/tables/${enc(table)}/columns`);
+
+// ── Templates made from screens, versions, review (Screen Builder Phase 4) ──
+
+export interface ManagedTemplate {
+  TPL_ID: string; TPL_LAYOUT: string; TPL_NAME_EN: string; TPL_DESC_EN: string | null; TPL_ICON: string | null; TPL_VERSION: number;
+  TPL_SYSTEM: 'Y' | 'N'; TPL_FRZ_FLAG: 'Y' | 'N'; TPL_FROM_SCR_ID: string | null; TPL_AT: string; TPL_BY: string | null; USED: number; BEHIND: number;
+}
+export interface TemplateVersion { TV_VERSION: number; TV_NOTE: string | null; TV_CR_UID: string | null; TV_CR_DT: string; BYTES?: number }
+export interface BehindScreen { SCR_ID: string; SCR_TEMPLATE_ID: string; SCR_TEMPLATE_VER: number | null; TPL_VERSION: number; TPL_NAME_EN: string }
+export interface ReviewChange { id: string; kind: 'add' | 'change' | 'remove'; what: 'field' | 'section'; label: string; slot: string; props: string[]; applicable: boolean; note: string | null }
+export interface TemplateReview {
+  templateId: string; templateName: string; screenVersion: number; templateVersion: number; upToDate: boolean; baselineMissing: boolean;
+  versions: TemplateVersion[]; changes: ReviewChange[];
+}
+
+export const saveAsTemplate = (body: { screenId: string; templateId?: string | null; name?: string; description?: string; note?: string }) =>
+  api<{ templateId: string; version: number }>('/api/ui/designer/templates/from-screen', { method: 'POST', body: JSON.stringify(body) });
+export const manageTemplates = () => api<ManagedTemplate[]>('/api/ui/designer/templates/manage');
+export const templateVersions = (id: string) => api<TemplateVersion[]>(`/api/ui/designer/templates/${enc(id)}/versions`);
+export const rollbackTemplate = (id: string, version: number) =>
+  api<{ version: number }>(`/api/ui/designer/templates/${enc(id)}/rollback/${version}`, { method: 'POST' });
+export const templateMeta = (id: string, body: { name?: string; description?: string; hidden?: boolean }) =>
+  api<{ rows: number }>(`/api/ui/designer/templates/${enc(id)}/meta`, { method: 'POST', body: JSON.stringify(body) });
+export const deleteTemplate = (id: string) => api<{ rows: number }>(`/api/ui/designer/templates/${enc(id)}`, { method: 'DELETE' });
+export const screensBehind = () => api<BehindScreen[]>('/api/ui/designer/templates/behind');
+export const templateReview = (screenId: string) => api<TemplateReview>(`/api/ui/designer/screens/${enc(screenId)}/template-review`);
+export const applyTemplateReview = (screenId: string, apply: string[]) =>
+  api<{ applied: number; skipped: string[]; version: number }>(`/api/ui/designer/screens/${enc(screenId)}/template-review`, { method: 'POST', body: JSON.stringify({ apply }) });

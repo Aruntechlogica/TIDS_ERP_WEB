@@ -51,13 +51,14 @@ public sealed partial class UiDesignerController
     public async Task<IActionResult> TemplateList(CancellationToken ct)
     {
         var byId = await TemplatesAsync(ct);
-        var rows = byId.Values.OrderBy(r => r.Seq).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
+        // Hidden templates stay out of the wizard (screens built from one can still review it).
+        var rows = byId.Values.Where(r => r.FrozenYn != "Y").OrderBy(r => r.Seq).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
         return Ok(rows.Select(r =>
         {
             var body = JsonNode.Parse(r.Body)!.AsObject();
             var slots = new List<object>();
             foreach (var s in Arr(body, "slots"))
-                slots.Add(new { id = Str(s, "id"), label = Str(s, "label"), hint = Str(s, "hint"), role = r.Layout == "GRID" ? "LINE" : "MAIN" });
+                slots.Add(new { id = Str(s, "id"), label = Str(s, "label"), hint = Str(s, "hint"), role = r.Layout == "GRID" || Str(s, "role") == "LINE" ? "LINE" : "MAIN" });
             foreach (var (slot, grid) in Obj(body, "grids"))
             {
                 var g = byId.GetValueOrDefault(grid?.GetValue<string>() ?? "");
@@ -199,22 +200,7 @@ public sealed partial class UiDesignerController
                 src = sec.Grid, collapsed = sec.Collapsed ? "Y" : "N", p_uid = uid,
             });
 
-        foreach (var f in plan.Fields.Where(f => !f.Dropped))
-            batch.Add("""
-                INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ,
-                                      FLD_REQUIRED, FLD_READONLY, FLD_HIDDEN, FLD_UPPER, FLD_MIN, FLD_MAX, FLD_DEFAULT, FLD_LOOKUP,
-                                      FLD_LOOKUP_DEPS, FLD_LOOKUP_FILL, FLD_CALC, FLD_FLAG_VALUES, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN,
-                                      FLD_LIST_KIND, FLD_LIST_WIDTH, FLD_SECONDARY, FLD_SEARCHABLE, FLD_TOTAL, FLD_CR_UID)
-                VALUES (:scr, :src, :id, :col, :lbl, :lblAr, :widget, :sec, :seq, :req, :ro, :hidden, :upr, :min, :max, :dflt, :lkp,
-                        :deps, :fill, :calc, :flags, :inList, :listSeq, :listLbl, :listKind, :width, :secondary, :search, :total, :p_uid)
-                """, new
-            {
-                scr, src = f.Slot, id = f.Id, col = f.Column, lbl = Cut(f.Label, 100), lblAr = f.LabelAr, widget = f.Widget, sec = f.Section, seq = f.Seq,
-                req = f.Required ? "Y" : "N", ro = f.ReadOnly, hidden = f.Hidden ? "Y" : "N", upr = f.Upper ? "Y" : "N", min = f.Min, max = f.Max,
-                dflt = f.Default, lkp = f.Lookup, deps = f.Deps, fill = f.Fill, calc = f.Calc, flags = f.FlagValues,
-                inList = f.ListSeq is null ? "N" : "Y", listSeq = f.ListSeq, listLbl = f.ListLabel, listKind = f.ListKind, width = f.Width,
-                secondary = f.Secondary ? "Y" : "N", search = f.Search ? "Y" : "N", total = f.Total ? "SUM" : null, p_uid = uid,
-            });
+        foreach (var f in plan.Fields.Where(f => !f.Dropped)) InsertField(batch, scr, f, uid);
 
         if (!grid && menuId.Length > 0)
             batch.Add("""
@@ -303,7 +289,7 @@ public sealed partial class UiDesignerController
             foreach (var s in Arr(pb, "slots"))
             {
                 var id = alias.GetValueOrDefault(Str(s, "id")!, Str(s, "id")!);
-                var slot = new BSlot { Id = id, Label = Str(s, "label") ?? id, Hint = Str(s, "hint"), Role = gridSlot is null ? "MAIN" : "LINE" };
+                var slot = new BSlot { Id = id, Label = Str(s, "label") ?? id, Hint = Str(s, "hint"), Role = gridSlot is not null || Str(s, "role") == "LINE" ? "LINE" : "MAIN" };
                 plan.Slots.Add(slot);
                 var table = req.Tables?.GetValueOrDefault(id)?.Trim().ToUpperInvariant();
                 if (string.IsNullOrEmpty(table)) { plan.Errors.Add($"Pick the {slot.Label.ToLowerInvariant()}."); continue; }
@@ -373,6 +359,8 @@ public sealed partial class UiDesignerController
                     Label = Str(t, "label") ?? role, LabelAr = Str(t, "labelAr"), Widget = Str(t, "widget") ?? "text",
                     Section = s.Role == "LINE" ? null : Str(t, "section"), ReadOnly = Str(t, "readonly") ?? "N",
                     Hidden = Bool(t, "hidden"), Min = Num(t, "min"), Max = Num(t, "max"), Width = (int?)Num(t, "width"),
+                    Options = t["options"]?.ToJsonString(), Placeholder = Str(t, "placeholder"), Help = Str(t, "help"), Upper = Bool(t, "upper"),
+                    FlagValues = Str(t, "flagValues"),
                     Total = Bool(t, "total"), ListLabel = Str(t, "listLabel"), ListKind = Str(t, "listKind"),
                     Secondary = Bool(t, "listSecondary"), Search = Bool(t, "search"), Headline = Bool(t, "headline"),
                 };
@@ -471,6 +459,10 @@ public sealed partial class UiDesignerController
                 f.Default = Resolve(t["default"], f.Slot, alias, RoleId, SlotRef)?.ToJsonString();
                 f.Deps = Resolve(t["deps"], f.Slot, alias, RoleId, SlotRef)?.ToJsonString();
                 f.Fill = Resolve(t["fill"], f.Slot, alias, RoleId, SlotRef)?.ToJsonString();
+                // Rules that name a field this screen doesn't have are left out rather than broken.
+                f.VisibleRule = Resolve(t["visible"], f.Slot, alias, RoleId, SlotRef)?.ToJsonString();
+                f.ReadOnlyRule = Resolve(t["readonlyRule"], f.Slot, alias, RoleId, SlotRef)?.ToJsonString();
+                f.RequiredRule = Resolve(t["requiredRule"], f.Slot, alias, RoleId, SlotRef)?.ToJsonString();
                 f.Lookup = Str(t, "lookup") is { } l && lookups.Contains(l) ? l : null;
                 if (t["calc"] is not null && f.Calc is null && f.Column is not null) f.ReadOnly = "N";
                 if (Str(t, "widget") is null && f.Column is not null) Guess(f, s, lookups);
@@ -496,7 +488,7 @@ public sealed partial class UiDesignerController
             }
             if (f.Widget == "toggle")
             {
-                f.FlagValues = "Y,N";
+                f.FlagValues ??= "Y,N";
                 if (f.Default is null && info is { Nullable: false }) f.Default = """{"const":"N"}""";
             }
             // Read-only with nothing to fill it in would never get a value: let the user type it.
@@ -609,6 +601,32 @@ public sealed partial class UiDesignerController
         return plan;
     }
 
+    /// <summary>The UI_FIELD columns of a planned field, as the designer stores them (keys excluded).</summary>
+    private static Dictionary<string, object?> FieldColumns(BField f) => new(StringComparer.Ordinal)
+    {
+        ["FLD_COLUMN"] = f.Column, ["FLD_LABEL_EN"] = Cut(f.Label, 100), ["FLD_LABEL_AR"] = f.LabelAr, ["FLD_WIDGET"] = f.Widget,
+        ["FLD_SEC"] = f.Section, ["FLD_SEQ"] = f.Seq, ["FLD_REQUIRED"] = f.Required ? "Y" : "N", ["FLD_READONLY"] = f.ReadOnly,
+        ["FLD_HIDDEN"] = f.Hidden ? "Y" : "N", ["FLD_UPPER"] = f.Upper ? "Y" : "N", ["FLD_MIN"] = f.Min, ["FLD_MAX"] = f.Max,
+        ["FLD_DEFAULT"] = f.Default, ["FLD_LOOKUP"] = f.Lookup, ["FLD_LOOKUP_DEPS"] = f.Deps, ["FLD_LOOKUP_FILL"] = f.Fill, ["FLD_CALC"] = f.Calc,
+        ["FLD_FLAG_VALUES"] = f.FlagValues, ["FLD_IN_LIST"] = f.ListSeq is null ? "N" : "Y", ["FLD_LIST_SEQ"] = f.ListSeq,
+        ["FLD_LIST_LABEL_EN"] = f.ListLabel, ["FLD_LIST_KIND"] = f.ListKind, ["FLD_LIST_WIDTH"] = f.Width, ["FLD_SECONDARY"] = f.Secondary ? "Y" : "N",
+        ["FLD_SEARCHABLE"] = f.Search ? "Y" : "N", ["FLD_TOTAL"] = f.Total ? "SUM" : null, ["FLD_VISIBLE_RULE"] = f.VisibleRule,
+        ["FLD_READONLY_RULE"] = f.ReadOnlyRule, ["FLD_REQUIRED_RULE"] = f.RequiredRule, ["FLD_OPTIONS"] = f.Options,
+        ["FLD_PLACEHOLDER_EN"] = f.Placeholder, ["FLD_HELP_EN"] = f.Help,
+    };
+
+    private static void InsertField(SqlBatch batch, string scr, BField f, string uid)
+    {
+        var cols = FieldColumns(f);
+        var names = cols.Keys.ToList();
+        var binds = new Dictionary<string, object?>(StringComparer.Ordinal) { ["scr"] = scr, ["src"] = f.Slot, ["id"] = f.Id, ["p_uid"] = uid };
+        for (var i = 0; i < names.Count; i++) binds[$"c{i}"] = cols[names[i]];
+        batch.Add($"""
+            INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_CR_UID, {string.Join(", ", names)})
+            VALUES (:scr, :src, :id, :p_uid, {string.Join(", ", names.Select((_, i) => $":c{i}"))})
+            """, binds);
+    }
+
     /// <summary>
     /// Statements run as one anonymous PL/SQL block; each statement's binds get their own prefix
     /// (:scr → :b3_scr), so the same names can repeat across statements.
@@ -619,12 +637,17 @@ public sealed partial class UiDesignerController
         private readonly DynamicParameters _p = new();
         private int _n;
 
-        public void Add(string sql, object args)
+        public void Add(string sql, object args) =>
+            Add(sql, args.GetType().GetProperties().ToDictionary(p => p.Name, p => p.GetValue(args)));
+
+        public void Add(string sql, IReadOnlyDictionary<string, object?> args)
         {
             var i = _n++;
             _sql.Append(Regex.Replace(sql.Trim(), @":(\w+)", m => $":b{i}_{m.Groups[1].Value}")).Append(";\n");
-            foreach (var prop in args.GetType().GetProperties()) _p.Add($"b{i}_{prop.Name}", prop.GetValue(args));
+            foreach (var (name, value) in args) _p.Add($"b{i}_{name}", value);
         }
+
+        public bool Empty => _n == 0;
 
         public (string Sql, DynamicParameters Params) Build() => (_sql + "END;", _p);
     }
@@ -645,8 +668,8 @@ public sealed partial class UiDesignerController
         if (_templates is { } c && c.Signature == sig) return c.Rows;
         var rows = (await _sql.QueryAsync<TplRow>("""
             SELECT TPL_ID AS Id, TPL_LAYOUT AS Layout, TPL_NAME_EN AS NameEn, TPL_NAME_AR AS NameAr, TPL_DESC_EN AS DescEn,
-                   TPL_ICON AS Icon, TPL_SEQ AS Seq, TPL_VERSION AS Version, TPL_SYSTEM AS SystemYn, TPL_BODY AS Body
-              FROM UI_TEMPLATE WHERE TPL_FRZ_FLAG = 'N'
+                   TPL_ICON AS Icon, TPL_SEQ AS Seq, TPL_VERSION AS Version, TPL_SYSTEM AS SystemYn, TPL_FRZ_FLAG AS FrozenYn, TPL_BODY AS Body
+              FROM UI_TEMPLATE
             """, ct: ct)).ToDictionary(t => t.Id, StringComparer.Ordinal);
         _templates = new TplCache(sig, rows);
         return rows;
@@ -799,6 +822,7 @@ public sealed partial class UiDesignerController
         public int Seq { get; set; }
         public int Version { get; set; }
         public string SystemYn { get; set; } = "N";
+        public string FrozenYn { get; set; } = "N";
         public string Body { get; set; } = "{}";
     }
 
@@ -865,6 +889,12 @@ public sealed partial class UiDesignerController
         public string? Deps { get; set; }
         public string? Fill { get; set; }
         public string? FlagValues { get; set; }
+        public string? VisibleRule { get; set; }
+        public string? ReadOnlyRule { get; set; }
+        public string? RequiredRule { get; set; }
+        public string? Options { get; set; }
+        public string? Placeholder { get; set; }
+        public string? Help { get; set; }
         public string Origin { get; set; } = "role";   // role | key | link | extra
         public bool Matchable { get; set; }
         public bool Dropped { get; set; }

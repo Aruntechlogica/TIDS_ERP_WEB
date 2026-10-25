@@ -1,4 +1,5 @@
--- Built-in Screen Builder templates (run after db/ui/23_UI_TEMPLATE.sql; safe to re-run).
+-- Built-in Screen Builder templates (run after db/ui/23_UI_TEMPLATE.sql and 24_UI_TEMPLATE_VERSION.sql; safe to re-run).
+-- A changed body becomes the next version, and every version is kept in UI_TEMPLATE_VERSION.
 --
 -- TPL_BODY layout:
 --   kind      SCR_KIND of the screen it creates (MASTER / DOCUMENT; absent for a GRID template)
@@ -37,6 +38,9 @@ BEGIN
    WHEN NOT MATCHED THEN INSERT (TPL_ID, TPL_LAYOUT, TPL_NAME_EN, TPL_NAME_AR, TPL_DESC_EN, TPL_ICON, TPL_SEQ, TPL_SYSTEM, TPL_BODY, TPL_CR_UID)
      VALUES ('master', 'MASTER', 'Master', 'بيانات رئيسية',
              'A list with search and a form: codes and names such as Bank, Customer, Item Group.', 'Database', 10, 'Y', b, 'SYSTEM');
+  INSERT INTO UI_TEMPLATE_VERSION (TV_TPL_ID, TV_VERSION, TV_BODY, TV_NOTE, TV_CR_UID)
+  SELECT TPL_ID, TPL_VERSION, TPL_BODY, 'Built-in template', 'SYSTEM' FROM UI_TEMPLATE t
+   WHERE TPL_ID = 'master' AND NOT EXISTS (SELECT 1 FROM UI_TEMPLATE_VERSION v WHERE v.TV_TPL_ID = t.TPL_ID AND v.TV_VERSION = t.TPL_VERSION);
 END;
 /
 
@@ -81,6 +85,9 @@ BEGIN
    WHEN NOT MATCHED THEN INSERT (TPL_ID, TPL_LAYOUT, TPL_NAME_EN, TPL_NAME_AR, TPL_DESC_EN, TPL_ICON, TPL_SEQ, TPL_SYSTEM, TPL_BODY, TPL_CR_UID)
      VALUES ('item_grid', 'GRID', 'Item grid popup', 'نافذة الأصناف',
              'An Items window (item, UOM, quantity, rate, discount, totals) added to an existing transaction screen.', 'Table2', 30, 'Y', b, 'SYSTEM');
+  INSERT INTO UI_TEMPLATE_VERSION (TV_TPL_ID, TV_VERSION, TV_BODY, TV_NOTE, TV_CR_UID)
+  SELECT TPL_ID, TPL_VERSION, TPL_BODY, 'Built-in template', 'SYSTEM' FROM UI_TEMPLATE t
+   WHERE TPL_ID = 'item_grid' AND NOT EXISTS (SELECT 1 FROM UI_TEMPLATE_VERSION v WHERE v.TV_TPL_ID = t.TPL_ID AND v.TV_VERSION = t.TPL_VERSION);
 END;
 /
 
@@ -142,6 +149,9 @@ BEGIN
    WHEN NOT MATCHED THEN INSERT (TPL_ID, TPL_LAYOUT, TPL_NAME_EN, TPL_NAME_AR, TPL_DESC_EN, TPL_ICON, TPL_SEQ, TPL_SYSTEM, TPL_BODY, TPL_CR_UID)
      VALUES ('transaction', 'TRANSACTION', 'Transaction', 'معاملة',
              'A document like Sales Order or MRV: header tabs, a Net Amount card, an Items window and Save / Cancel / Close.', 'FileText', 20, 'Y', b, 'SYSTEM');
+  INSERT INTO UI_TEMPLATE_VERSION (TV_TPL_ID, TV_VERSION, TV_BODY, TV_NOTE, TV_CR_UID)
+  SELECT TPL_ID, TPL_VERSION, TPL_BODY, 'Built-in template', 'SYSTEM' FROM UI_TEMPLATE t
+   WHERE TPL_ID = 'transaction' AND NOT EXISTS (SELECT 1 FROM UI_TEMPLATE_VERSION v WHERE v.TV_TPL_ID = t.TPL_ID AND v.TV_VERSION = t.TPL_VERSION);
 END;
 /
 
