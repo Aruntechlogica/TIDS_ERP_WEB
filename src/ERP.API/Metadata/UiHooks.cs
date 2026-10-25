@@ -562,3 +562,31 @@ public sealed partial class ItemCodeHook : IScreenHook
         return Task.FromResult<UiFieldError?>(null);
     }
 }
+
+/// <summary>
+/// The hook of screens built from the Transaction template (Screen Builder): every grid whose columns
+/// look like item / UOM / quantity / rate gets <see cref="LineValues"/> — the base-unit quantity from
+/// FN_GET_QTY_BU and the value from PROC_CALC_VALUE, the same numbers the hand-made PO / MRV screens
+/// store. Columns are recognised by the template's naming patterns; a grid without them is left alone.
+/// </summary>
+public sealed class TemplateLinesHook : IScreenHook
+{
+    public string Name => "lines";
+
+    public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
+    {
+        foreach (var src in ctx.Screen.Sources.Where(s => s.Role == "LINE"))
+        {
+            if (!doc.Lines.TryGetValue(src.Id, out var lines) || lines.Count == 0) continue;
+            string? Find(string pattern) =>
+                ctx.Screen.Fields.FirstOrDefault(f => f.Source == src.Id && f.Column is { } c && Regex.IsMatch(c, pattern))?.Id;
+            if (Find("_ITEM_CODE$") is not { } item || Find("_UOM_CODE$") is not { } uom
+                || Find("^[A-Z0-9]+_QTY$") is not { } qty || Find("^[A-Z0-9]+_RATE$") is not { } rate) continue;
+            // Roles the grid doesn't have get a scratch key: LineValues sets it and the engine ignores it.
+            await LineValues.ApplyAsync(ctx, lines, new LineValues.Fields(item, uom, qty, Find("_QTY_LS$") ?? "~qtyLs", rate,
+                Find("_DISC_PERC?$") ?? "~discPerc", Find("_(FC_)?DISC_(VAL|AMT)$") ?? "~discVal", Find("_FC_VAL$|_NET_(VAL|AMT)$") ?? "~value",
+                Find("_QTY_BU$")));
+        }
+        return null;
+    }
+}

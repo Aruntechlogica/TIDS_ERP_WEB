@@ -17,16 +17,45 @@ Open **Screens** in the left menu (`/admin/screens`).
 
 ---
 
-## 2. Create the screen
+## 2. Create the screen from a template
 
-1. Click **New** (top of the *Screens* list).
-2. **Table or view**: type part of the name (e.g. `BANK`) and pick the table.
-3. **Screen id**: a short lower-case id without spaces, e.g. `bank` or `bank_branch`. This id is permanent and appears in the URL `/ui/bank`.
-4. **Title (optional)**: what users see, e.g. *Bank*. If you leave it blank, the title comes from the table name.
-5. **Open it from a menu (optional)**: search and pick the menu now, or link it later (step 5).
-6. Click **Create**.
+Click **New** at the top of the *Screens* list. A four-step wizard opens. It only closes when you click **Cancel** or **✕**, so a stray click won't lose your choices.
 
-The designer adds one field for every column, with a label and a widget guessed from the column, and puts the fields in a default layout. The screen is a **draft** (amber badge) until you publish it.
+**Step 1 — Template.** Pick what kind of screen it is:
+
+| Template | Makes | Example |
+|---|---|---|
+| **Master** | A list with search, and a form | Bank, Salesman, Item Group |
+| **Transaction** | Header tabs (Document Info, More Info, Record Info), a Net Amount card, an **Items** window, and Save / Cancel / Close | Sales Order, Purchase Order, MRV |
+| **Item grid popup** | Adds another Items-style grid to an existing transaction screen | An Expenses grid on MRV |
+
+**Step 2 — Tables.**
+- Search for and pick the table for each slot, for example the header table `OT_SO_HEAD` and the items table `OT_SO_ITEM`.
+- For an *Item grid popup*, also pick the screen that gets the grid, and give the grid an id, e.g. `expenses`.
+
+**Step 3 — Fields.** The template has already matched its standard fields to your columns. For example:
+- Document No. → `SOH_NO`
+- Document Date → `SOH_DT`
+- Customer → `SOH_CUST_CODE`, shown as a customer dropdown
+- Item → `SOI_ITEM_CODE`, Quantity → `SOI_QTY`, Rate → `SOI_RATE`
+
+What you can do on this step:
+- **Change a match:** pick a different column in the **Column** box, or pick *— not used —* to leave the field out.
+- **Calculated fields** (Amount, Total Discount, the Net Amount card) are worked out from other fields. A calculated field is left out when a field it needs isn't there.
+- **Key and link** shows how records are numbered and how the items link to the header. If the link isn't found, choose the column.
+- **Other columns** lists the rest of the table. For each one choose *Leave out*, *Show on form* (*Grid column* for items), or *Fixed value*. A fixed value is saved on every record but never shown, e.g. `D`, `0`, or `today` for a date.
+- A column marked **needs a value** is required by the database, so it can't be left out. Show it, or give it a fixed value.
+
+**Step 4 — Name & menu.**
+- **Title**, and **Screen id**: lower-case and permanent. It becomes the address `/ui/<id>`.
+- Optionally pick the **menu** that opens the screen.
+- For a Transaction, also enter that menu's **transaction code**, e.g. `SO` or `LPO`. The screen only shows and numbers documents of that code. Each extra menu can have its own code, set later on the Menus tab.
+
+Click **Create screen**.
+
+The screen is saved as a **draft** and opens in the designer. A violet badge shows which template it came from. Continue below to fine-tune it, then publish.
+
+Screens built from the Transaction template work out the base-unit quantity and line value on save. They use the same database routines as the hand-built PO and MRV screens (`FN_GET_QTY_BU`, `PROC_CALC_VALUE`).
 
 ---
 
@@ -158,7 +187,7 @@ The **History** tab lists every published version and its note.
 
 ## 10. Quick checklist
 
-- [ ] **New** → pick the table → screen id → Create
+- [ ] **New** → template → tables → check the fields → name & menu → Create screen
 - [ ] **Fields**: labels, widgets, required, list columns, lookups
 - [ ] **Layout**: sections or tabs, then set each field's Section
 - [ ] **Menus**: link the menu, set Active and Params → **Save**

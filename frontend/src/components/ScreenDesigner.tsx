@@ -10,11 +10,12 @@ import {
   Link2, Loader2, Plus, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Wand2, X,
 } from 'lucide-react';
 import {
-  KEYS, deleteRow, findMenus, findTables, generate, getDraft, history, listScreens, publish, rollback, saveRow, validate,
+  KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
   type Draft, type Row, type ScreenSummary, type Version,
 } from '../lib/ui/designer';
 import { ICON_NAMES } from '../lib/menuIcons';
 import { PANELS } from '../lib/ui/panels';
+import ScreenWizard from './ScreenWizard';
 
 const ACCENT = '#2a54c0';
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
@@ -60,7 +61,7 @@ export default function ScreenDesigner() {
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
           <h3 className="text-sm font-semibold text-slate-700">Screens <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{screens?.length ?? '…'}</span></h3>
           {scr && <button onClick={() => setListOpen(false)} title="Hide screens" className="ml-auto mr-2 p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><ChevronLeft size={16} /></button>}
-          <button onClick={() => setShowNew(true)} title="New screen from a table" className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
+          <button onClick={() => setShowNew(true)} title="New screen from a template" className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
             <Wand2 size={13} /> New
           </button>
         </div>
@@ -102,7 +103,10 @@ export default function ScreenDesigner() {
           )}
       </main>
 
-      {showNew && <NewScreenDialog onClose={() => setShowNew(false)} onCreated={id => { setShowNew(false); reload(); navigate(`/admin/screens/${id}`); flash('ok', `Screen '${id}' generated — review it, then publish.`); }} />}
+      {showNew && <ScreenWizard onClose={() => setShowNew(false)} onCreated={(id, grid) => {
+        setShowNew(false); reload(); navigate(`/admin/screens/${id}`);
+        flash('ok', grid ? `Grid added to '${id}' — review it, then publish.` : `Screen '${id}' created — review it, then publish.`);
+      }} />}
       {toast && <div className={`fixed bottom-6 right-6 z-[100] px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white max-w-md ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>{toast.msg}</div>}
     </div>
   );
@@ -236,6 +240,7 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
               ? <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">Live v{draft.published.PUB_VERSION}</span>
               : <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100">Not published</span>}
             {dirty > 0 && <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-[#2a54c0] border border-blue-100">{dirty} unsaved</span>}
+            {!!s.SCR_TEMPLATE_ID && <span title="The template this screen was built from" className="text-[11px] px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-100">{str(s.SCR_TEMPLATE_ID)} template v{str(s.SCR_TEMPLATE_VER)}</span>}
           </div>
           <p className="text-xs text-slate-400 font-mono truncate">{id} · {draft.sources.map(x => str(x.SRC_TABLE)).join(', ')}</p>
         </div>
@@ -626,89 +631,6 @@ function HistoryTab({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 'e
         ))}
       </tbody>
     </table>
-  );
-}
-
-// ── New screen from a table ─────────────────────────────────────────────────
-function NewScreenDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
-  const [q, setQ] = useState('');
-  const [tables, setTables] = useState<{ NAME: string; KIND: string }[]>([]);
-  const [table, setTable] = useState('');
-  const [screenId, setScreenId] = useState('');
-  const [title, setTitle] = useState('');
-  const [menuQ, setMenuQ] = useState('');
-  const [menus, setMenus] = useState<{ MENU_ID: string; MENU_SCR_NAME: string; MS_SCR_ID: string | null }[]>([]);
-  const [menuId, setMenuId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  useEffect(() => { const t = setTimeout(() => findTables(q).then(setTables).catch(() => setTables([])), 250); return () => clearTimeout(t); }, [q]);
-  useEffect(() => {
-    if (menuQ.trim().length < 2) { setMenus([]); return; }
-    const t = setTimeout(() => findMenus(menuQ).then(setMenus).catch(() => setMenus([])), 250);
-    return () => clearTimeout(t);
-  }, [menuQ]);
-
-  const pick = (name: string) => {
-    setTable(name);
-    if (!screenId) setScreenId(name.toLowerCase().replace(/^(erp_)?(om|fm|ot|ft|os|or|adm|hrm|hrt|mt|pm)_/, '').slice(0, 40));
-  };
-  const create = async () => {
-    setBusy(true); setErr('');
-    try { onCreated((await generate(table, screenId, title, menuId)).screenId); }
-    catch (e) { setErr((e as Error).message); setBusy(false); }
-  };
-  const valid = !!table && /^[a-z][a-z0-9_]*$/.test(screenId);
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm" onClick={() => !busy && onClose()}>
-      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center gap-3 px-5 py-4 border-b border-slate-100">
-          <div className="h-9 w-9 rounded-xl flex items-center justify-center text-white" style={{ background: GRADIENT }}><Wand2 size={17} /></div>
-          <div>
-            <h2 className="text-base font-semibold text-slate-800">New screen from a table</h2>
-            <p className="text-xs text-slate-400">Fields, keys, lookups and required flags are read from the database.</p>
-          </div>
-        </div>
-        <div className="p-5 space-y-3">
-          <Labeled label="Table or view">
-            <input value={table || q} onChange={e => { setTable(''); setQ(e.target.value); }} placeholder="Search e.g. BANK" className={`${input} font-mono`} />
-            {!table && tables.length > 0 && (
-              <div className="mt-1 border border-slate-200 rounded-lg max-h-44 overflow-auto">
-                {tables.map(t => (
-                  <button key={t.NAME} onClick={() => pick(t.NAME)} className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-sm font-mono text-slate-700">
-                    {t.NAME} <span className="text-[11px] text-slate-400 font-sans">{t.KIND.toLowerCase()}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </Labeled>
-          <div className="grid grid-cols-2 gap-3">
-            <Labeled label="Screen id"><input value={screenId} onChange={e => setScreenId(e.target.value.toLowerCase())} placeholder="bank_branch" className={`${input} font-mono`} /></Labeled>
-            <Labeled label="Title (optional)"><input value={title} onChange={e => setTitle(e.target.value)} placeholder="From the table name" className={input} /></Labeled>
-          </div>
-          <Labeled label="Open it from a menu (optional)">
-            <input value={menuId ? `${menuId}` : menuQ} onChange={e => { setMenuId(''); setMenuQ(e.target.value); }} placeholder="Search menus…" className={input} />
-            {!menuId && menus.length > 0 && (
-              <div className="mt-1 border border-slate-200 rounded-lg max-h-36 overflow-auto">
-                {menus.map(m => (
-                  <button key={m.MENU_ID} onClick={() => setMenuId(m.MENU_ID)} className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-sm">
-                    {m.MENU_SCR_NAME} <span className="text-xs text-slate-400 font-mono">{m.MENU_ID}</span>{m.MS_SCR_ID && <span className="ml-1 text-[11px] text-amber-600">(now {m.MS_SCR_ID})</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </Labeled>
-          {err && <p className="text-sm text-red-600 flex items-center gap-1.5"><AlertTriangle size={14} />{err}</p>}
-        </div>
-        <div className="flex justify-end gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50/60">
-          <button onClick={onClose} disabled={busy} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 hover:bg-white">Cancel</button>
-          <button onClick={create} disabled={!valid || busy} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2 disabled:opacity-50" style={{ background: GRADIENT }}>
-            {busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Generate
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 

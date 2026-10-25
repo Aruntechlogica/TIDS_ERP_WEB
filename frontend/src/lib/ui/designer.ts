@@ -63,5 +63,47 @@ export const rollback = (id: string, version: number) =>
 
 export const findTables = (q: string) => api<{ NAME: string; KIND: string }[]>(`/api/ui/designer/tables?q=${enc(q)}`);
 export const findMenus = (q: string) => api<{ MENU_ID: string; MENU_SCR_NAME: string; MS_SCR_ID: string | null }[]>(`/api/ui/designer/menus?q=${enc(q)}`);
-export const generate = (table: string, screenId: string, title: string, menuId: string) =>
-  api<{ screenId: string }>('/api/ui/designer/generate', { method: 'POST', body: JSON.stringify({ table, screenId, title: title || null, menuId: menuId || null }) });
+
+// ── Screen Builder templates (db/ui/23_UI_TEMPLATE.sql) ──
+
+export interface TemplateSlot { id: string; label: string; hint: string | null; role: 'MAIN' | 'LINE' }
+export interface Template {
+  id: string; layout: 'MASTER' | 'TRANSACTION' | 'GRID'; name: string; nameAr: string | null; description: string | null;
+  icon: string | null; version: number; builtIn: boolean; slots: TemplateSlot[];
+}
+
+/** What the wizard sends: the template, the tables, and every choice the admin changed. */
+export interface TemplateRequest {
+  templateId: string;
+  tables: Record<string, string>;
+  targetScreen?: string | null;
+  slotId?: string | null;
+  map?: Record<string, string>;                                         // "slot.role" → column ('' = leave out)
+  extras?: Record<string, { mode: ExtraMode; value?: string | null }>;  // "slot.COLUMN"
+  links?: Record<string, string>;                                       // slot → "LINE_COL=PARENT_COL"
+  screenId?: string; title?: string; menuId?: string | null; txnCode?: string | null;
+}
+export type ExtraMode = 'show' | 'skip' | 'fixed';
+
+export interface PlanSlot {
+  id: string; label: string; hint: string | null; role: 'MAIN' | 'LINE'; table: string | null; keyGen: string; pk: string[];
+  compCol: string | null; link: string | null; linkCandidates: string[] | null; parentPk: string[] | null; columns: string[];
+}
+export interface PlanField {
+  slot: string; role: string | null; id: string; column: string | null; label: string; widget: string; section: string | null;
+  origin: 'role' | 'key' | 'link'; required: boolean; readOnly: string; hidden: boolean; calculated: boolean; lookup: string | null;
+  active: boolean; note: string | null; matchable: boolean;
+}
+export interface PlanExtra { slot: string; column: string; label: string; widget: string; mode: ExtraMode; value: string | null; mustHave: boolean; dataType: string }
+export interface Plan {
+  template: { templateId: string; layout: string; templateName: string; templateVersion: number };
+  slots: PlanSlot[]; fields: PlanField[]; extras: PlanExtra[];
+  sections: { id: string; kind: string; title: string | null; parent: string | null; grid: string | null }[];
+  errors: string[]; warnings: string[]; suggestedId: string | null; suggestedTitle: string | null; needsTxnCode: boolean;
+}
+
+export const listTemplates = () => api<Template[]>('/api/ui/designer/templates');
+export const planTemplate = (req: TemplateRequest) =>
+  api<Plan>('/api/ui/designer/templates/plan', { method: 'POST', body: JSON.stringify(req) });
+export const createFromTemplate = (req: TemplateRequest) =>
+  api<{ screenId: string }>('/api/ui/designer/templates/create', { method: 'POST', body: JSON.stringify(req) });
