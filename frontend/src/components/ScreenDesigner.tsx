@@ -27,8 +27,8 @@ const keyOf = (table: string, row: Row) => `${table}|${KEYS[table].map(k => str(
 const camel = (col: string) => col.toLowerCase().replace(/[^a-z0-9_]/g, '').replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 const guessLabel = (col: string) => col.split('_').slice(1).join(' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) || col;
 
-const input = 'w-full px-2 py-1.5 text-[13px] rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/15 transition-all disabled:bg-slate-50 disabled:text-slate-400';
-const th = 'text-left font-medium px-2 py-2 whitespace-nowrap';
+const input = 'w-full px-2.5 py-2 text-[13px] rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/15 transition-all disabled:bg-slate-50 disabled:text-slate-400';
+const th = 'text-left font-medium px-4 py-3 whitespace-nowrap';
 
 // ═════════════════════════════ Page ═════════════════════════════
 export default function ScreenDesigner() {
@@ -46,7 +46,7 @@ export default function ScreenDesigner() {
   const shown = (screens ?? []).filter(s => !filter || `${s.id} ${s.title}`.toLowerCase().includes(filter.toLowerCase()));
 
   return (
-    <div className="flex h-full gap-4 min-h-0">
+    <div className="flex h-full gap-5 min-h-0">
       {/* Below lg the list and the editor take turns: an open screen gets the full width. */}
       <aside className={`${scr ? 'hidden lg:flex' : 'flex w-full'} lg:w-72 shrink-0 flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
@@ -61,7 +61,7 @@ export default function ScreenDesigner() {
             <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a screen…" className={`${input} pl-7`} />
           </div>
         </div>
-        <div className="flex-1 overflow-auto p-2 space-y-0.5">
+        <div className="flex-1 overflow-auto p-2 space-y-1">
           {!screens && <div className="py-8 flex justify-center text-slate-300"><Loader2 size={18} className="animate-spin" /></div>}
           {shown.map(s => {
             const on = s.id === scr;
@@ -218,7 +218,7 @@ function ScreenEditor({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 
   return (
     <Card>
       {/* Header */}
-      <div className="flex flex-wrap items-center gap-2 px-5 py-3.5 border-b border-slate-100">
+      <div className="flex flex-wrap items-center gap-2 px-6 py-4 border-b border-slate-100">
         <Link to="/admin/screens" title="All screens" className="lg:hidden h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500"><ChevronLeft size={16} /></Link>
         <div className="min-w-[12rem] flex-1">
           <div className="flex items-center gap-2">
@@ -326,7 +326,7 @@ function FieldsTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-slate-100">
+      <div className="flex flex-wrap items-center gap-2 px-6 py-4 border-b border-slate-100">
         {draft.sources.length > 1 && (
           <select value={src} onChange={e => setSrc(e.target.value)} className={`${input} w-auto`}>
             {draft.sources.map(x => <option key={str(x.SRC_ID)} value={str(x.SRC_ID)}>{str(x.SRC_ID)} — {str(x.SRC_TABLE)}</option>)}
@@ -358,27 +358,27 @@ function FieldsTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
               const frozen = yes(f.FLD_FRZ_FLAG);
               return [
                 <tr key={k} className={`${frozen ? 'opacity-50' : ''} hover:bg-slate-50/60`}>
-                  <td className="px-2 py-1.5 whitespace-nowrap">
+                  <td className="px-4 py-3 whitespace-nowrap">
                     <button onClick={() => move(i, -1)} disabled={i === 0} className="p-0.5 text-slate-400 hover:text-[#2a54c0] disabled:opacity-20"><ArrowUp size={13} /></button>
                     <button onClick={() => move(i, 1)} disabled={i === rows.length - 1} className="p-0.5 text-slate-400 hover:text-[#2a54c0] disabled:opacity-20"><ArrowDown size={13} /></button>
                   </td>
-                  <td className="px-2 py-1.5 min-w-[150px]">
+                  <td className="px-4 py-3 min-w-[150px]">
                     <div className="font-medium text-slate-700">{str(f.FLD_ID)}</div>
                     <div className="text-[11px] text-slate-400 font-mono">{str(f.FLD_COLUMN) || 'virtual'}</div>
                   </td>
-                  <td className="px-2 py-1.5 min-w-[150px]"><Text value={f.FLD_LABEL_EN} onChange={set('FLD_LABEL_EN')} /></td>
-                  <td className="px-2 py-1.5 min-w-[140px]"><Text value={f.FLD_LABEL_AR} onChange={set('FLD_LABEL_AR')} rtl /></td>
-                  <td className="px-2 py-1.5"><Pick value={f.FLD_WIDGET} options={WIDGETS} onChange={set('FLD_WIDGET')} /></td>
-                  <td className="px-2 py-1.5">
+                  <td className="px-4 py-3 min-w-[150px]"><Text value={f.FLD_LABEL_EN} onChange={set('FLD_LABEL_EN')} /></td>
+                  <td className="px-4 py-3 min-w-[140px]"><Text value={f.FLD_LABEL_AR} onChange={set('FLD_LABEL_AR')} rtl /></td>
+                  <td className="px-4 py-3"><Pick value={f.FLD_WIDGET} options={WIDGETS} onChange={set('FLD_WIDGET')} /></td>
+                  <td className="px-4 py-3">
                     <Pick value={f.FLD_SEC} options={['', ...sections.map(x => str(x.SEC_ID))]} labels={{ '': '—', ...Object.fromEntries(sections.map(x => [str(x.SEC_ID), str(x.SEC_TITLE_EN) || str(x.SEC_ID)])) }} onChange={v => set('FLD_SEC')(v || null)} />
                   </td>
-                  <td className="px-2 py-1.5 text-center"><Flag value={f.FLD_REQUIRED} onChange={set('FLD_REQUIRED')} /></td>
-                  <td className="px-2 py-1.5"><Pick value={f.FLD_READONLY} options={['N', 'NEW_ONLY', 'Y']} labels={{ N: 'always', NEW_ONLY: 'on create', Y: 'never' }} onChange={set('FLD_READONLY')} /></td>
-                  <td className="px-2 py-1.5 text-center"><Flag value={f.FLD_HIDDEN} onChange={set('FLD_HIDDEN')} /></td>
-                  <td className="px-2 py-1.5 text-center"><Flag value={f.FLD_IN_LIST} onChange={v => { set('FLD_IN_LIST')(v); if (v === 'Y' && !f.FLD_LIST_SEQ) set('FLD_LIST_SEQ')(Number(f.FLD_SEQ)); }} /></td>
-                  <td className="px-2 py-1.5 min-w-[110px]"><Text value={f.FLD_LIST_LABEL_EN} onChange={set('FLD_LIST_LABEL_EN')} placeholder={yes(f.FLD_IN_LIST) ? 'same as label' : ''} disabled={!yes(f.FLD_IN_LIST)} /></td>
-                  <td className="px-2 py-1.5 text-center"><Flag value={f.FLD_SEARCHABLE} onChange={set('FLD_SEARCHABLE')} /></td>
-                  <td className="px-2 py-1.5 whitespace-nowrap text-right">
+                  <td className="px-4 py-3 text-center"><Flag value={f.FLD_REQUIRED} onChange={set('FLD_REQUIRED')} /></td>
+                  <td className="px-4 py-3"><Pick value={f.FLD_READONLY} options={['N', 'NEW_ONLY', 'Y']} labels={{ N: 'always', NEW_ONLY: 'on create', Y: 'never' }} onChange={set('FLD_READONLY')} /></td>
+                  <td className="px-4 py-3 text-center"><Flag value={f.FLD_HIDDEN} onChange={set('FLD_HIDDEN')} /></td>
+                  <td className="px-4 py-3 text-center"><Flag value={f.FLD_IN_LIST} onChange={v => { set('FLD_IN_LIST')(v); if (v === 'Y' && !f.FLD_LIST_SEQ) set('FLD_LIST_SEQ')(Number(f.FLD_SEQ)); }} /></td>
+                  <td className="px-4 py-3 min-w-[110px]"><Text value={f.FLD_LIST_LABEL_EN} onChange={set('FLD_LIST_LABEL_EN')} placeholder={yes(f.FLD_IN_LIST) ? 'same as label' : ''} disabled={!yes(f.FLD_IN_LIST)} /></td>
+                  <td className="px-4 py-3 text-center"><Flag value={f.FLD_SEARCHABLE} onChange={set('FLD_SEARCHABLE')} /></td>
+                  <td className="px-4 py-3 whitespace-nowrap text-right">
                     <button onClick={() => setOpen(o => (o === k ? null : k))} title="More settings" className="p-1 text-slate-400 hover:text-[#2a54c0]">{open === k ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
                     <button onClick={() => remove('UI_FIELD', f, `field ${str(f.FLD_ID)}`)} title="Remove field" className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button>
                   </td>
@@ -386,8 +386,8 @@ function FieldsTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
                 open === k && (
                   <tr key={`${k}-more`} className="bg-slate-50/50">
                     <td />
-                    <td colSpan={12} className="px-2 py-3">
-                      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+                    <td colSpan={12} className="px-4 py-4">
+                      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
                         <Labeled label="Placeholder"><Text value={f.FLD_PLACEHOLDER_EN} onChange={set('FLD_PLACEHOLDER_EN')} /></Labeled>
                         <Labeled label="Placeholder (AR)"><Text value={f.FLD_PLACEHOLDER_AR} onChange={set('FLD_PLACEHOLDER_AR')} rtl /></Labeled>
                         <Labeled label="Help text"><Text value={f.FLD_HELP_EN} onChange={set('FLD_HELP_EN')} /></Labeled>
@@ -429,7 +429,7 @@ function LayoutTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
   const tabs = rows.filter(x => x.SEC_KIND === 'TAB');
   return (
     <div>
-      <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-100">
+      <div className="flex items-center gap-2 px-6 py-4 border-b border-slate-100">
         <span className="text-xs text-slate-400">Sections group fields on the form, in sequence order. A long form shows its sections as tabs automatically.</span>
         <div className="ml-auto flex items-center gap-2">
           <input value={newId} onChange={e => setNewId(e.target.value.replace(/[^A-Za-z0-9]/g, ''))} placeholder="newSectionId" className={`${input} w-40 font-mono`} />
@@ -447,16 +447,16 @@ function LayoutTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
             const set = (col: string) => (v: unknown) => edit('UI_SECTION', sec, col, v);
             return (
               <tr key={keyOf('UI_SECTION', sec)} className="hover:bg-slate-50/60">
-                <td className="px-2 py-1.5 font-mono text-slate-600">{str(sec.SEC_ID)}</td>
-                <td className="px-2 py-1.5"><Pick value={sec.SEC_KIND} options={['SECTION', 'TAB']} onChange={set('SEC_KIND')} /></td>
-                <td className="px-2 py-1.5 min-w-[150px]"><Text value={sec.SEC_TITLE_EN} onChange={set('SEC_TITLE_EN')} /></td>
-                <td className="px-2 py-1.5 min-w-[140px]"><Text value={sec.SEC_TITLE_AR} onChange={set('SEC_TITLE_AR')} rtl /></td>
-                <td className="px-2 py-1.5 w-20"><Text value={sec.SEC_SEQ} onChange={set('SEC_SEQ')} /></td>
-                <td className="px-2 py-1.5"><Pick value={sec.SEC_PARENT_ID} options={['', ...tabs.map(x => str(x.SEC_ID))]} labels={{ '': '—' }} onChange={v => set('SEC_PARENT_ID')(v || null)} /></td>
-                <td className="px-2 py-1.5"><Pick value={sec.SEC_COMPONENT} options={['', ...Object.keys(PANELS)]} labels={{ '': '—' }} onChange={v => set('SEC_COMPONENT')(v || null)} /></td>
-                <td className="px-2 py-1.5 text-center"><Flag value={sec.SEC_ON_CREATE} onChange={set('SEC_ON_CREATE')} /></td>
-                <td className="px-2 py-1.5 text-center"><Flag value={sec.SEC_FRZ_FLAG} onChange={set('SEC_FRZ_FLAG')} /></td>
-                <td className="px-2 py-1.5 text-right"><button onClick={() => remove('UI_SECTION', sec, `section ${str(sec.SEC_ID)}`)} className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button></td>
+                <td className="px-4 py-3 font-mono text-slate-600">{str(sec.SEC_ID)}</td>
+                <td className="px-4 py-3"><Pick value={sec.SEC_KIND} options={['SECTION', 'TAB']} onChange={set('SEC_KIND')} /></td>
+                <td className="px-4 py-3 min-w-[150px]"><Text value={sec.SEC_TITLE_EN} onChange={set('SEC_TITLE_EN')} /></td>
+                <td className="px-4 py-3 min-w-[140px]"><Text value={sec.SEC_TITLE_AR} onChange={set('SEC_TITLE_AR')} rtl /></td>
+                <td className="px-4 py-3 w-20"><Text value={sec.SEC_SEQ} onChange={set('SEC_SEQ')} /></td>
+                <td className="px-4 py-3"><Pick value={sec.SEC_PARENT_ID} options={['', ...tabs.map(x => str(x.SEC_ID))]} labels={{ '': '—' }} onChange={v => set('SEC_PARENT_ID')(v || null)} /></td>
+                <td className="px-4 py-3"><Pick value={sec.SEC_COMPONENT} options={['', ...Object.keys(PANELS)]} labels={{ '': '—' }} onChange={v => set('SEC_COMPONENT')(v || null)} /></td>
+                <td className="px-4 py-3 text-center"><Flag value={sec.SEC_ON_CREATE} onChange={set('SEC_ON_CREATE')} /></td>
+                <td className="px-4 py-3 text-center"><Flag value={sec.SEC_FRZ_FLAG} onChange={set('SEC_FRZ_FLAG')} /></td>
+                <td className="px-4 py-3 text-right"><button onClick={() => remove('UI_SECTION', sec, `section ${str(sec.SEC_ID)}`)} className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button></td>
               </tr>
             );
           })}
@@ -477,7 +477,7 @@ function VariantsTab({ draft, id, edit, add, remove }: { draft: Draft; id: strin
   };
   return (
     <div>
-      <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-100">
+      <div className="flex items-center gap-2 px-6 py-4 border-b border-slate-100">
         <span className="text-xs text-slate-400">Change the screen for one company, user group, menu or transaction type. Most specific wins: menu / txn &lt; company &lt; group.</span>
         <button onClick={() => add('UI_OVERRIDE', { OVR_SYS_ID: `new-${++tempId}`, OVR_SCR_ID: id, OVR_TARGET_TYPE: 'FIELD', OVR_TARGET_ID: targets.FIELD[0] ?? null, OVR_SCOPE: 'COMPANY', OVR_SCOPE_VAL: '', OVR_PROPS: '{"hidden":true}' })}
           className="ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-white" style={{ background: GRADIENT }}><Plus size={13} /> Add variant</button>
@@ -495,13 +495,13 @@ function VariantsTab({ draft, id, edit, add, remove }: { draft: Draft; id: strin
             const type = str(o.OVR_TARGET_TYPE);
             return (
               <tr key={keyOf('UI_OVERRIDE', o)} className="hover:bg-slate-50/60 align-top">
-                <td className="px-2 py-1.5"><Pick value={type} options={['FIELD', 'SECTION', 'ACTION', 'SCREEN']} onChange={v => { set('OVR_TARGET_TYPE')(v); set('OVR_TARGET_ID')(v === 'SCREEN' ? null : targets[str(v)][0] ?? null); }} /></td>
-                <td className="px-2 py-1.5">{type === 'SCREEN' ? <span className="text-xs text-slate-400">whole screen</span> : <Pick value={o.OVR_TARGET_ID} options={targets[type] ?? []} onChange={set('OVR_TARGET_ID')} />}</td>
-                <td className="px-2 py-1.5"><Pick value={o.OVR_SCOPE} options={['COMPANY', 'GROUP', 'MENU', 'TXN']} labels={{ COMPANY: 'company', GROUP: 'user group', MENU: 'menu', TXN: 'txn code' }} onChange={set('OVR_SCOPE')} /></td>
-                <td className="px-2 py-1.5 w-28"><Text value={o.OVR_SCOPE_VAL} onChange={set('OVR_SCOPE_VAL')} placeholder="e.g. 002" /></td>
-                <td className="px-2 py-1.5 min-w-[260px]"><JsonText value={o.OVR_PROPS} onChange={set('OVR_PROPS')} placeholder='{"hidden":true}  {"label":{"en":"Client"}}  {"required":true}' /></td>
-                <td className="px-2 py-1.5 text-center"><Flag value={o.OVR_FRZ_FLAG} onChange={set('OVR_FRZ_FLAG')} /></td>
-                <td className="px-2 py-1.5 text-right"><button onClick={() => remove('UI_OVERRIDE', o, 'this variant')} className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button></td>
+                <td className="px-4 py-3"><Pick value={type} options={['FIELD', 'SECTION', 'ACTION', 'SCREEN']} onChange={v => { set('OVR_TARGET_TYPE')(v); set('OVR_TARGET_ID')(v === 'SCREEN' ? null : targets[str(v)][0] ?? null); }} /></td>
+                <td className="px-4 py-3">{type === 'SCREEN' ? <span className="text-xs text-slate-400">whole screen</span> : <Pick value={o.OVR_TARGET_ID} options={targets[type] ?? []} onChange={set('OVR_TARGET_ID')} />}</td>
+                <td className="px-4 py-3"><Pick value={o.OVR_SCOPE} options={['COMPANY', 'GROUP', 'MENU', 'TXN']} labels={{ COMPANY: 'company', GROUP: 'user group', MENU: 'menu', TXN: 'txn code' }} onChange={set('OVR_SCOPE')} /></td>
+                <td className="px-4 py-3 min-w-[9rem]"><Text value={o.OVR_SCOPE_VAL} onChange={set('OVR_SCOPE_VAL')} placeholder="e.g. 002" /></td>
+                <td className="px-4 py-3 min-w-[320px] w-full"><JsonText value={o.OVR_PROPS} onChange={set('OVR_PROPS')} placeholder='{"hidden":true}  {"label":{"en":"Client"}}  {"required":true}' /></td>
+                <td className="px-4 py-3 text-center"><Flag value={o.OVR_FRZ_FLAG} onChange={set('OVR_FRZ_FLAG')} /></td>
+                <td className="px-4 py-3 text-right"><button onClick={() => remove('UI_OVERRIDE', o, 'this variant')} className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button></td>
               </tr>
             );
           })}
@@ -526,7 +526,7 @@ function MenusTab({ draft, id, edit, remove, flash, reload }: { draft: Draft; id
   };
   return (
     <div>
-      <div className="px-5 py-3 border-b border-slate-100 space-y-2">
+      <div className="px-6 py-4 border-b border-slate-100 space-y-2">
         <span className="text-xs text-slate-400">Menus that open this screen. Switch a link off to send that menu back to its old hand-built screen.</span>
         <div className="relative max-w-md">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -550,11 +550,11 @@ function MenusTab({ draft, id, edit, remove, flash, reload }: { draft: Draft; id
         <tbody className="divide-y divide-slate-100">
           {draft.menus.map(m => (
             <tr key={str(m.MS_MENU_ID)} className="hover:bg-slate-50/60">
-              <td className="px-2 py-1.5 font-mono text-slate-600">{str(m.MS_MENU_ID)}</td>
-              <td className="px-2 py-1.5 text-slate-700">{str(m.MENU_SCR_NAME)}</td>
-              <td className="px-2 py-1.5 text-center"><Flag value={m.MS_ACTIVE} onChange={v => edit('UI_MENU_SCREEN', m, 'MS_ACTIVE', v)} /></td>
-              <td className="px-2 py-1.5 min-w-[220px]"><JsonText value={m.MS_PARAMS} onChange={v => edit('UI_MENU_SCREEN', m, 'MS_PARAMS', v)} placeholder='{"txnCode":"CDI"}' /></td>
-              <td className="px-2 py-1.5 text-right"><button onClick={() => remove('UI_MENU_SCREEN', m, `menu link ${str(m.MS_MENU_ID)}`)} className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button></td>
+              <td className="px-4 py-3 font-mono text-slate-600">{str(m.MS_MENU_ID)}</td>
+              <td className="px-4 py-3 text-slate-700">{str(m.MENU_SCR_NAME)}</td>
+              <td className="px-4 py-3 text-center"><Flag value={m.MS_ACTIVE} onChange={v => edit('UI_MENU_SCREEN', m, 'MS_ACTIVE', v)} /></td>
+              <td className="px-4 py-3 min-w-[220px]"><JsonText value={m.MS_PARAMS} onChange={v => edit('UI_MENU_SCREEN', m, 'MS_PARAMS', v)} placeholder='{"txnCode":"CDI"}' /></td>
+              <td className="px-4 py-3 text-right"><button onClick={() => remove('UI_MENU_SCREEN', m, `menu link ${str(m.MS_MENU_ID)}`)} className="p-1 text-slate-400 hover:text-red-600"><Trash2 size={14} /></button></td>
             </tr>
           ))}
         </tbody>
@@ -569,7 +569,7 @@ function SettingsTab({ draft, edit, onDelete }: { draft: Draft; edit: Edit; onDe
   const set = (col: string) => (v: unknown) => edit('UI_SCREEN', s, col, v);
   const fieldIds = draft.fields.filter(f => f.FLD_SRC === 'main').map(f => str(f.FLD_ID));
   return (
-    <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 max-w-4xl">
+    <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl">
       <Labeled label="Title"><Text value={s.SCR_TITLE_EN} onChange={set('SCR_TITLE_EN')} /></Labeled>
       <Labeled label="Title (AR)"><Text value={s.SCR_TITLE_AR} onChange={set('SCR_TITLE_AR')} rtl /></Labeled>
       <Labeled label="Subtitle"><Text value={s.SCR_SUBTITLE_EN} onChange={set('SCR_SUBTITLE_EN')} /></Labeled>
