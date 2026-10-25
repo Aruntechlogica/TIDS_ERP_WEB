@@ -140,7 +140,24 @@ Changes collect in **Save N** at the top, exactly like the table views.
 
 ---
 
-## 2c. Your own templates
+## 2c. What the screen does on save (tab **Behaviours**)
+
+A transaction screen needs some logic on save. Until now each document type needed a developer for it; the **Behaviours** tab switches it on and maps it instead. Each card has a switch, plain choices (★ = needed), and **Suggest**, which fills the choices from the column names.
+
+| Behaviour | What it does | You choose |
+|---|---|---|
+| **Document numbering** | Gives a new document the next number for its transaction code: from the company's number range (OM_TXN_DOC_RANGE), or the next free number. Can also take the code from the menu, show each menu only its own code's documents, and fill an accounting month. | The number field, the transaction code field, what happens when the code has no number range, and the two menu switches. Optionally, the accounting month field and the date it comes from. |
+| **Line calculation** (per Items grid) | On save, works out each line's quantity in the base unit and its value with the ERP's own routines (`FN_GET_QTY_BU`, `PROC_CALC_VALUE`), the same numbers the desktop ERP stores. | Which fields are the item, unit, quantity, rate, value and so on. Loose quantity, discounts and base-unit quantity are optional. |
+| **Tax** (per Items grid) | The ERP's tax triggers write each line's tax when lines are saved. This shows it on every line when a document is opened, and the totals add it up. | Where to show it. *Add Tax Value and Tax columns to the grid* creates the columns. Also: the tax table (e.g. `OT_PO_TAX`) and its header id, line id, amount and code columns. |
+| **Reference document** | For documents raised against another one (an MRV against a PO, a return against an MRV). On save it finds that document by code and number in this company, keeps its id, and links each line to the same item on it. A wrong number, or an item not on that document, stops the save with a message on that field. When a document is opened, it can also show the referenced document's date. | The fields holding its code, number and id; *only when* (e.g. Reference From is GRN); its table and columns; what to show; and, for linking lines, the grid, item field, linked-line field and that table's line columns. |
+
+- **Checked on publish:** every field, table and column you choose is checked when you publish, so a wrong choice is reported then and never reaches users.
+- **Built-in templates:** screens made from the **Transaction** template switch on *line calculation* and *tax* automatically. The tax table is found by the house naming: `OT_SO_ITEM` → `OT_SO_TAX`.
+- **Saved templates:** a template saved from a screen carries its behaviours.
+
+---
+
+## 2d. Your own templates
 
 ### Save a screen as a template
 Click **Save as template** at the top of a screen:

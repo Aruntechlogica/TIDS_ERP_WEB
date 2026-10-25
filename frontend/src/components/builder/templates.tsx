@@ -158,7 +158,7 @@ export function ReviewDialog({ screenId, onClose, onApplied }: {
                       <span className={`inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded border ${KIND[c.kind].cls}`}>{KIND[c.kind].icon}{KIND[c.kind].text}</span>
                     </td>
                     <td className="py-2.5 pr-3">
-                      <div className="font-medium text-slate-700">{c.label} <span className="text-[11px] font-normal text-slate-400">{c.what === 'section' ? 'section / tab' : c.slot === 'main' ? 'field' : `${c.slot} column`}</span></div>
+                      <div className="font-medium text-slate-700">{c.label} <span className="text-[11px] font-normal text-slate-400">{c.what === 'section' ? 'section / tab' : c.what === 'behaviours' ? 'line calculation, tax, references' : c.slot === 'main' ? 'field' : `${c.slot} column`}</span></div>
                       {c.props.length > 0 && <div className="text-[11px] text-slate-500">{c.props.join(', ')}</div>}
                     </td>
                     <td className="py-2.5 text-[11px] text-slate-400 text-right">{c.note}</td>

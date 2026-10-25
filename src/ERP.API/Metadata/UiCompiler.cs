@@ -82,7 +82,10 @@ public sealed partial class UiCompiler
         var lkpRows = lookupIds.Count == 0 ? [] : await _sql.QueryAsync<LookupRow>(LookupsSql, new { ids = lookupIds }, ct);
 
         // ── Data dictionary for every table/view this screen names ──────────────
-        var tableNames = srcRows.Select(s => Norm(s.TableName)).Concat(lkpRows.Select(l => Norm(l.SourceName)))
+        // Behaviours (db/ui/25): the tables they read are checked like the screen's own; the fields they set need no other value.
+        var behaviourJson = Json(issues, "screen behaviours", scr.Behaviours);
+        var behaviourFills = UiBehaviours.Filled(behaviourJson);
+        var tableNames = srcRows.Select(s => Norm(s.TableName)).Concat(lkpRows.Select(l => Norm(l.SourceName))).Concat(UiBehaviours.Tables(behaviourJson))
             .Where(t => IdentRx().IsMatch(t)).Distinct().ToList();
         var dict = new Dictionary<string, Dictionary<string, UiColumnInfo>>(StringComparer.Ordinal);
         var rowEstimates = new Dictionary<string, long?>(StringComparer.Ordinal);
@@ -278,7 +281,7 @@ public sealed partial class UiCompiler
                 col = sb.TableCols[column];
             }
             // A virtual input (no column, no formula) is stored by the screen's hook, which reads it from the save body.
-            else if (f.Calc is null && f.Widget != "display" && scr.Hook is null)
+            else if (f.Calc is null && f.Widget != "display" && scr.Hook is null && !behaviourFills.Contains($"{f.Src}.{f.Id}"))
                 issues.Error(where, "needs FLD_COLUMN, FLD_CALC for a virtual field, or a screen hook that stores it");
 
             if (!UiRegistry.Widgets.Contains(f.Widget)) issues.Error(where, $"widget '{f.Widget}' is not registered");
@@ -417,7 +420,8 @@ public sealed partial class UiCompiler
             // A mirror copies another field's value; a toggle always saves on or off.
             var hasValueSource = dflt is not null || f.MirrorFrom is not null || f.Widget == "toggle" || calc is not null
                 || (scr.Hook is not null && f.HiddenYn == "Y")   // a hidden field on a hooked screen is the hook's to fill
-                || (scr.Hook is not null && _hookFills.GetValueOrDefault(scr.Hook)?.Contains(f.Id) == true);   // …as is one it says it fills
+                || (scr.Hook is not null && _hookFills.GetValueOrDefault(scr.Hook)?.Contains(f.Id) == true)   // …as is one it says it fills
+                || behaviourFills.Contains($"{f.Src}.{f.Id}");   // …or one a behaviour sets
             if (col is { Nullable: false, HasDefault: false } && !required && column is not null && !sb.IsSystemColumn(column) && !hasValueSource)
                 issues.Warn(where, $"{column} is NOT NULL with no default — mark it required or give it a default");
             if (f.HiddenYn == "Y" && required && !hasValueSource)
@@ -576,6 +580,8 @@ public sealed partial class UiCompiler
             issues.Error("screen", $"component '{scr.Component}' is not registered");
         if (scr.Hook is not null && !_hooks.Contains(scr.Hook))
             issues.Error("screen", $"hook '{scr.Hook}' is not registered");
+        var behaviours = UiBehaviours.Validate(behaviourJson, issues.Error, s => fieldIds.GetValueOrDefault(s), s => srcs.GetValueOrDefault(s)?.Row.Role,
+            t => dict.GetValueOrDefault(t));
 
         if (issues.Errors.Count > 0) return new UiCompileResult(null, issues.Errors, issues.Warnings);
 
@@ -587,7 +593,7 @@ public sealed partial class UiCompiler
             Sources = srcs.Values.OrderBy(s => s.Row.Seq).ThenBy(s => s.Row.Id, StringComparer.Ordinal).Select(s => s.Build()).ToList(),
             Sections = sections, Fields = fields, Actions = actions,
             Lookups = lookups.Values.OrderBy(l => l.Id, StringComparer.Ordinal).ToList(),
-            Overrides = overrides, Menus = menus,
+            Overrides = overrides, Menus = menus, Behaviours = behaviours,
         };
         return new UiCompileResult(def, issues.Errors, issues.Warnings);
     }
@@ -882,6 +888,7 @@ public sealed partial class UiCompiler
         public string? DisplayFld { get; set; }
         public int PageSize { get; set; }
         public string Frz { get; set; } = "N";
+        public string? Behaviours { get; set; }
     }
 
     private sealed class SourceRow
@@ -1051,7 +1058,7 @@ public sealed partial class UiCompiler
         SELECT SCR_ID AS Id, SCR_KIND AS Kind, SCR_TITLE_EN AS TitleEn, SCR_TITLE_AR AS TitleAr,
                SCR_SUBTITLE_EN AS SubtitleEn, SCR_SUBTITLE_AR AS SubtitleAr, SCR_ICON AS Icon,
                SCR_COMPONENT AS Component, SCR_HOOK AS Hook, SCR_DISPLAY_FLD AS DisplayFld,
-               SCR_PAGE_SIZE AS PageSize, SCR_FRZ_FLAG AS Frz
+               SCR_PAGE_SIZE AS PageSize, SCR_FRZ_FLAG AS Frz, SCR_BEHAVIOURS AS Behaviours
           FROM UI_SCREEN WHERE SCR_ID = :id
         """;
 

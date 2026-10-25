@@ -154,14 +154,23 @@ public sealed partial class UiDesignerController
             var title = string.IsNullOrWhiteSpace(req.Title) ? plan.SuggestedTitle : req.Title.Trim();
             batch.Add("""
                 INSERT INTO UI_SCREEN (SCR_ID, SCR_KIND, SCR_TITLE_EN, SCR_SUBTITLE_EN, SCR_ICON, SCR_HOOK, SCR_DISPLAY_FLD, SCR_PAGE_SIZE,
-                                       SCR_TEMPLATE_ID, SCR_TEMPLATE_VER, SCR_CR_UID)
-                VALUES (:scr, :kind, :title, :sub, :icon, :hook, :headline, 30, :tpl, :ver, :p_uid)
+                                       SCR_TEMPLATE_ID, SCR_TEMPLATE_VER, SCR_BEHAVIOURS, SCR_CR_UID)
+                VALUES (:scr, :kind, :title, :sub, :icon, :hook, :headline, 30, :tpl, :ver, :behaviours, :p_uid)
                 """, new
             {
                 scr, kind = plan.Kind, title = Cut(title, 100), icon = plan.Icon, hook = plan.Hook, headline = plan.Headline,
                 sub = Cut($"Built from the {plan.TemplateName} template ({string.Join(", ", plan.Slots.Select(s => s.Table))}).", 250),
-                tpl = plan.TemplateId, ver = plan.TemplateVersion, p_uid = uid,
+                tpl = plan.TemplateId, ver = plan.TemplateVersion, behaviours = plan.Behaviours.Count > 0 ? plan.Behaviours.ToJsonString() : null, p_uid = uid,
             });
+        }
+        else if (plan.Behaviours.Count > 0)
+        {
+            // A grid added to an existing screen brings its behaviours (its line calculation, its tax) along.
+            var existing = await _sql.ExecuteScalarAsync<string>("SELECT SCR_BEHAVIOURS FROM UI_SCREEN WHERE SCR_ID = :scr", new { scr }, ct);
+            var merged = (existing is null ? null : JsonNode.Parse(existing) as JsonArray) ?? [];
+            foreach (var b in plan.Behaviours) merged.Add(b!.DeepClone());
+            batch.Add("UPDATE UI_SCREEN SET SCR_BEHAVIOURS = :behaviours, SCR_UPD_UID = :p_uid, SCR_UPD_DT = SYSDATE WHERE SCR_ID = :scr",
+                new { behaviours = merged.ToJsonString(), p_uid = uid, scr });
         }
 
         // A grid added to a screen without its own hook gets the template's line calculation.
@@ -360,7 +369,7 @@ public sealed partial class UiDesignerController
                     Section = s.Role == "LINE" ? null : Str(t, "section"), ReadOnly = Str(t, "readonly") ?? "N",
                     Hidden = Bool(t, "hidden"), Min = Num(t, "min"), Max = Num(t, "max"), Width = (int?)Num(t, "width"),
                     Options = t["options"]?.ToJsonString(), Placeholder = Str(t, "placeholder"), Help = Str(t, "help"), Upper = Bool(t, "upper"),
-                    FlagValues = Str(t, "flagValues"),
+                    FlagValues = Str(t, "flagValues"), Virtual = Bool(t, "virtual"),
                     Total = Bool(t, "total"), ListLabel = Str(t, "listLabel"), ListKind = Str(t, "listKind"),
                     Secondary = Bool(t, "listSecondary"), Search = Bool(t, "search"), Headline = Bool(t, "headline"),
                 };
@@ -431,10 +440,62 @@ public sealed partial class UiDesignerController
         }
         string? SlotRef(string slot) => plan.Slots.Any(s => s.Id == slot && s.Table is not null) || (grid && slot == "main") ? slot : null;
 
+        // ── Behaviours: resolved like formulas (a required role missing drops the behaviour) ──
+        var headerPk = main?.Pk.FirstOrDefault() ?? targetMain?.Pk.FirstOrDefault();
+        async Task<JsonObject?> ResolveBehaviourAsync(JsonObject b, Dictionary<string, string> alias)
+        {
+            var type = Str(b, "type");
+            var slot = "main";
+            if (Str(b, "source") is { } srcTok)
+            {
+                if (Resolve(JsonValue.Create(srcTok), "main", alias, RoleId, SlotRef) is not JsonValue sv) return null;
+                slot = sv.GetValue<string>();
+            }
+            string[] required = type switch
+            {
+                "lineValues" => ["item", "uom", "qty", "rate", "value"],
+                "tax" => ["value", "table", "headCol", "lineCol", "valueCol"],
+                "reference" => ["txn", "no", "id", "table", "idCol", "txnCol", "noCol"],
+                _ => [],
+            };
+            var o = new JsonObject { ["type"] = type };
+            if (b["source"] is not null) o["source"] = slot;
+            foreach (var (k, v) in b)
+            {
+                if (k is "type" or "source" or "auto") continue;
+                if (Resolve(v, slot, alias, RoleId, SlotRef) is { } rv) o[k] = rv;
+            }
+            // Tax by the house convention: OT_PO_ITEM's tax rows are in OT_PO_TAX, keyed by the header's and the line's ids.
+            if (type == "tax" && Bool(b, "auto") && plan.Slots.FirstOrDefault(s => s.Id == slot) is { Table: { } lt } ls && headerPk is not null)
+            {
+                var taxTable = Regex.Replace(lt, "_ITEM$", "_TAX");
+                if (taxTable != lt && await TableMetaAsync(taxTable, ct) is { } tm)
+                {
+                    string? C(Func<string, bool> p) => tm.Cols.FirstOrDefault(c => p(c.Name))?.Name;
+                    o["table"] = taxTable;
+                    o["headCol"] = C(c => c.EndsWith("_" + headerPk, StringComparison.Ordinal));
+                    o["lineCol"] = C(c => c.EndsWith("_" + ls.Pk[0], StringComparison.Ordinal));
+                    o["valueCol"] = C(c => Regex.IsMatch(c, "^[A-Z0-9]+_TAX_VAL$"));
+                    o["codeCol"] = C(c => Regex.IsMatch(c, "^[A-Z0-9]+_TAX_CODE$"));
+                }
+            }
+            foreach (var k in o.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList()) o.Remove(k);
+            return required.All(o.ContainsKey) ? o : null;
+        }
+        foreach (var (pb, alias, _) in parts)
+            foreach (var b in Arr(pb, "behaviours").OfType<JsonObject>())
+                if (await ResolveBehaviourAsync(b, alias) is { } rb) plan.Behaviours.Add(rb);
+        var filledByBehaviours = UiBehaviours.Filled(JsonDocument.Parse(plan.Behaviours.ToJsonString()).RootElement.Clone());
+        foreach (var f in plan.Fields.Where(f => !f.Dropped && f.Virtual && !filledByBehaviours.Contains($"{f.Slot}.{f.Id}")))
+        {
+            f.Dropped = true;
+            f.Note = "Nothing on this screen fills it — left out.";
+        }
+
         for (var changed = true; changed;)
         {
             changed = false;
-            foreach (var f in plan.Fields.Where(f => !f.Dropped && f.Template is not null && f.Column is null))
+            foreach (var f in plan.Fields.Where(f => !f.Dropped && f.Template is not null && f.Column is null && !f.Virtual))
             {
                 var alias = parts.First(p => p.Body == FindPart(parts, f.Template!)).Alias;
                 if (PickCalc(f.Template!["calc"], f.Slot, alias, RoleId, SlotRef) is null)
@@ -838,6 +899,7 @@ public sealed partial class UiDesignerController
         public List<BSection> Sections { get; } = [];
         public List<string> Errors { get; } = [];
         public List<string> Warnings { get; } = [];
+        public JsonArray Behaviours { get; } = [];
     }
 
     private sealed class BSlot
@@ -898,6 +960,8 @@ public sealed partial class UiDesignerController
         public string Origin { get; set; } = "role";   // role | key | link | extra
         public bool Matchable { get; set; }
         public bool Dropped { get; set; }
+        /// <summary>No column, no formula: a behaviour fills it (a line's tax, the reference's date). Kept only if one does.</summary>
+        public bool Virtual { get; set; }
         public string? Note { get; set; }
         public JsonNode? Template { get; set; }
     }

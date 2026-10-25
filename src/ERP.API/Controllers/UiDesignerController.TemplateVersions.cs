@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Dapper;
+using ERP.API.Metadata;
 using ERP.Persistence.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -133,6 +134,10 @@ public sealed partial class UiDesignerController
         var kind = Str(screen, "SCR_KIND") ?? "MASTER";
         if (kind is not ("MASTER" or "DOCUMENT")) return (null, "Only master and transaction screens can become templates.");
 
+        // Fields a behaviour fills (a line's tax, the reference's date) travel even though they have no column.
+        var screenBehaviours = Str(screen, "SCR_BEHAVIOURS") is { Length: > 0 } sb0 ? JsonNode.Parse(sb0) as JsonArray : null;
+        var behaviourFills = UiBehaviours.Filled(screenBehaviours is null ? null : JsonDocument.Parse(screenBehaviours.ToJsonString()).RootElement.Clone());
+
         // Roles: the column without its table prefix, unique within the source.
         var role = new Dictionary<string, (string Slot, string Role)>(StringComparer.Ordinal);   // field id → role
         var matchOf = new Dictionary<string, string>(StringComparer.Ordinal);                      // field id → column pattern
@@ -156,7 +161,7 @@ public sealed partial class UiDesignerController
                 // Fields only a hook can fill (no column, no formula) don't travel either.
                 var typedKey = col is not null && keys.Count == 1 && keys[0] == col && keyGen == "NONE";
                 if (Str(f, "FLD_FRZ_FLAG") == "Y" || (col is not null && (keys.Contains(col) && !typedKey || links.Contains(col) || col == comp))
-                    || (col is null && Str(f, "FLD_CALC") is null)) { skip.Add(fid); continue; }
+                    || (col is null && Str(f, "FLD_CALC") is null && !behaviourFills.Contains($"{sid}.{fid}"))) { skip.Add(fid); continue; }
                 string r;
                 if (col is null) r = fid;
                 else
@@ -179,7 +184,7 @@ public sealed partial class UiDesignerController
             null => null,
             JsonObject o => new JsonObject(o.Select(kv => KeyValuePair.Create(
                 parentKey == "fill-map" ? Ref(kv.Key, slot) : kv.Key,
-                Tokenize(kv.Value, slot, kv.Key is "ctx" or "menu" or "const" or "today" or "now" ? "literal" : kv.Key)))),
+                Tokenize(kv.Value, slot, kv.Key is "ctx" or "menu" or "const" or "today" or "now" or "type" ? "literal" : kv.Key == "show" ? "fill-map" : kv.Key)))),
             JsonArray a => new JsonArray(a.Select(x => Tokenize(x, slot, parentKey)).ToArray()),
             JsonValue v when parentKey != "literal" && v.TryGetValue<string>(out var s) => JsonValue.Create(Ref(s, slot)),
             _ => n.DeepClone(),
@@ -219,6 +224,7 @@ public sealed partial class UiDesignerController
             J("visible", "FLD_VISIBLE_RULE"); J("readonlyRule", "FLD_READONLY_RULE"); J("requiredRule", "FLD_REQUIRED_RULE");
             if (Str(f, "FLD_OPTIONS") is { Length: > 0 } opts) o["options"] = JsonNode.Parse(opts);
             if (fid == headline) o["headline"] = true;
+            if (Str(f, "FLD_COLUMN") is null && Str(f, "FLD_CALC") is null) o["virtual"] = true;
             if (r.Slot == Str(main, "SRC_ID") && Str(f, "FLD_COLUMN") is { } c && c == txnCol) o["filterMenu"] = "txnCode";
             tFields.Add(o);
         }
@@ -261,6 +267,7 @@ public sealed partial class UiDesignerController
             ["hook"] = lineIds.Count > 0 ? "lines" : null,
             ["fromScreen"] = scr,
             ["slots"] = slots, ["sections"] = tSections, ["fields"] = tFields, ["rest"] = rest,
+            ["behaviours"] = screenBehaviours is null ? null : Tokenize(screenBehaviours, "main"),
         };
         return (body, kind == "DOCUMENT" ? "TRANSACTION" : "MASTER");
     }
@@ -575,6 +582,25 @@ public sealed partial class UiDesignerController
             review.Changes.Add(c);
         }
 
+        // ── Behaviours: one item, the template's set resolved for this screen ──
+        var oldB = BehavioursOf(oldText is null ? null : JsonNode.Parse(oldText)!.AsObject(), all);
+        var newB = BehavioursOf(newBody, all);
+        if (!JsonNode.DeepEquals(oldB, newB))
+        {
+            var types = plan.Behaviours.Select(b => Str(b, "type")).Where(t => t is not null).Select(t => t switch
+            {
+                "lineValues" => "line calculation", "tax" => "tax", "reference" => "reference document", _ => t!,
+            }).Distinct().ToList();
+            var json = plan.Behaviours.Count > 0 ? plan.Behaviours.ToJsonString() : null;
+            review.Changes.Add(new ReviewChange
+            {
+                Id = "b:behaviours", Kind = "change", What = "behaviours", Label = "Behaviours", Props = types.Count > 0 ? types : ["switched off"],
+                Note = "replaces this screen's behaviours",
+                Apply = (b, uid) => b.Add("UPDATE UI_SCREEN SET SCR_BEHAVIOURS = :json, SCR_UPD_UID = :p_uid, SCR_UPD_DT = SYSDATE WHERE SCR_ID = :scr",
+                    new { json, p_uid = uid, scr }),
+            });
+        }
+
         var versions = await Rows("""
             SELECT TV_VERSION, TV_NOTE, TV_CR_UID, TV_CR_DT FROM UI_TEMPLATE_VERSION
              WHERE TV_TPL_ID = :tplId AND TV_VERSION > :fromVer ORDER BY TV_VERSION
@@ -587,6 +613,18 @@ public sealed partial class UiDesignerController
             changes = review.Changes.Select(c => new { c.Id, c.Kind, c.What, c.Label, c.Slot, c.Props, c.Applicable, c.Note }),
         };
         return review;
+    }
+
+    /// <summary>A template body's behaviours with its grid templates' ones (under their slot) — compared as a whole.</summary>
+    private static JsonArray BehavioursOf(JsonObject? body, Dictionary<string, TplRow> all)
+    {
+        var list = new JsonArray();
+        if (body is null) return list;
+        foreach (var b in Arr(body, "behaviours")) list.Add(new JsonObject { ["slot"] = null, ["b"] = b.DeepClone() });
+        foreach (var (slot, g) in Obj(body, "grids"))
+            if (all.TryGetValue(g?.GetValue<string>() ?? "", out var gt))
+                foreach (var b in Arr(JsonNode.Parse(gt.Body)!.AsObject(), "behaviours")) list.Add(new JsonObject { ["slot"] = slot, ["b"] = b.DeepClone() });
+        return list;
     }
 
     /// <summary>A template body's fields (by "slot.role") and sections (by id), with grid templates folded in under their slot.</summary>

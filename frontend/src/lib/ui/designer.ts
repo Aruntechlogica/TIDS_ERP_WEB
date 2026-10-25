@@ -33,6 +33,7 @@ export const KEYS: Record<string, string[]> = {
   UI_OVERRIDE: ['OVR_SYS_ID'],
   UI_MENU_SCREEN: ['MS_MENU_ID'],
   UI_LOOKUP: ['LKP_ID'],
+  UI_SOURCE: ['SRC_SCR_ID', 'SRC_ID'],
 };
 
 export const listScreens = () => api<ScreenSummary[]>('/api/ui/admin/screens');
@@ -120,7 +121,7 @@ export interface ManagedTemplate {
 }
 export interface TemplateVersion { TV_VERSION: number; TV_NOTE: string | null; TV_CR_UID: string | null; TV_CR_DT: string; BYTES?: number }
 export interface BehindScreen { SCR_ID: string; SCR_TEMPLATE_ID: string; SCR_TEMPLATE_VER: number | null; TPL_VERSION: number; TPL_NAME_EN: string }
-export interface ReviewChange { id: string; kind: 'add' | 'change' | 'remove'; what: 'field' | 'section'; label: string; slot: string; props: string[]; applicable: boolean; note: string | null }
+export interface ReviewChange { id: string; kind: 'add' | 'change' | 'remove'; what: 'field' | 'section' | 'behaviours'; label: string; slot: string; props: string[]; applicable: boolean; note: string | null }
 export interface TemplateReview {
   templateId: string; templateName: string; screenVersion: number; templateVersion: number; upToDate: boolean; baselineMissing: boolean;
   versions: TemplateVersion[]; changes: ReviewChange[];

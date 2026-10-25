@@ -3,7 +3,10 @@
 --
 -- TPL_BODY layout:
 --   kind      SCR_KIND of the screen it creates (MASTER / DOCUMENT; absent for a GRID template)
---   hook      server hook the screen gets: "lines" = base-unit qty and line value (TemplateLinesHook)
+--   behaviours  what the screen does on save / load (UI_SCREEN.SCR_BEHAVIOURS, db/ui/25): lineValues, tax
+--             ("auto": the tax table by the house naming, OT_PO_ITEM → OT_PO_TAX), reference; written with
+--             the same @role / #slot references, and left out when a role they need isn't there
+--   virtual   (field) no column and no formula: kept only when a behaviour fills it (a line's tax)
 --   slots     the tables the admin picks: [{id, label, hint}] — "main" is the screen's MAIN source
 --   grids     {slotId: gridTemplateId} — a TRANSACTION reuses a GRID template for its items
 --   sections  tabs and sections, as UI_SECTION rows ("grid": "#items" = the grid of slot items)
@@ -47,7 +50,6 @@ END;
 DECLARE
   b CLOB := q'~{
   "role": "LINE",
-  "hook": "lines",
   "slots": [{"id": "items", "label": "Items table", "hint": "e.g. OT_SO_ITEM"}],
   "sections": [{"id": "lines", "title": "Items", "titleAr": "الأصناف", "seq": 40, "cols": 1, "grid": "#items"}],
   "fields": [
@@ -73,8 +75,16 @@ DECLARE
        {"round": [{"-": [{"*": [{"var": "@qty"}, {"var": "@rate"}]}, {"/": [{"*": [{"var": "@qty"}, {"var": "@rate"}, {"var": "@discPerc"}]}, 100]}]}, 3]},
        {"round": [{"-": [{"*": [{"var": "@qty"}, {"var": "@rate"}]}, {"var": "@discAmt"}]}, 3]},
        {"round": [{"*": [{"var": "@qty"}, {"var": "@rate"}]}, 3]}]},
+    {"slot": "items", "role": "taxValue", "label": "Tax Value", "labelAr": "قيمة الضريبة", "widget": "money", "readonly": "Y", "virtual": true, "total": true, "width": 100,
+     "help": "Worked out by the ERP tax engine when the document is saved."},
+    {"slot": "items", "role": "taxCode", "label": "Tax", "labelAr": "الضريبة", "widget": "text", "readonly": "Y", "virtual": true, "width": 90},
     {"slot": "items", "role": "remarks", "match": "^[A-Z0-9]+_REMARKS?(_1)?$", "label": "Remarks", "labelAr": "ملاحظات", "widget": "text", "width": 180},
     {"slot": "items", "role": "qtyBu", "match": "_QTY_BU$", "label": "Qty (base unit)", "widget": "number", "readonly": "Y", "hidden": true}
+  ],
+  "behaviours": [
+    {"type": "lineValues", "source": "#items", "item": "@itemCode", "uom": "@uom", "qty": "@qty", "qtyLs": "@qtyLs", "rate": "@rate",
+     "discPerc": "@discPerc", "discVal": "@discAmt", "value": "@netValue", "qtyBu": "@qtyBu"},
+    {"type": "tax", "source": "#items", "auto": true, "value": "@taxValue", "code": "@taxCode"}
   ],
   "rest": {"items": {"mode": "skip"}}
 }~';
@@ -95,7 +105,6 @@ DECLARE
   b CLOB := q'~{
   "kind": "DOCUMENT",
   "icon": "FileText",
-  "hook": "lines",
   "slots": [{"id": "main", "label": "Header table", "hint": "e.g. OT_SO_HEAD"}],
   "grids": {"items": "item_grid"},
   "sections": [
@@ -132,11 +141,14 @@ DECLARE
     {"slot": "main", "role": "updUid", "match": "_UPD_UID$", "label": "Updated By", "labelAr": "عدّل بواسطة", "widget": "text", "section": "record", "readonly": "Y"},
     {"slot": "main", "role": "updDt", "match": "_UPD_DT$", "label": "Updated On", "labelAr": "تاريخ التعديل", "widget": "datetime", "section": "record", "readonly": "Y"},
     {"slot": "main", "role": "netAmount", "label": "Net Amount", "labelAr": "صافي المبلغ", "widget": "money", "section": "summary", "readonly": "Y",
-     "calc": [{"sumOf": ["#items", "@items.netValue"]}, {"sumOf": ["#items", "@items.amount"]}]},
+     "calc": [{"+": [{"sumOf": ["#items", "@items.netValue"]}, {"sumOf": ["#items", "@items.taxValue"]}]},
+              {"sumOf": ["#items", "@items.netValue"]}, {"sumOf": ["#items", "@items.amount"]}]},
     {"slot": "main", "role": "grossAmount", "label": "Amount", "labelAr": "المبلغ", "widget": "money", "section": "summary", "readonly": "Y",
      "calc": {"sumOf": ["#items", "@items.amount"]}},
     {"slot": "main", "role": "discount", "label": "Discount", "labelAr": "الخصم", "widget": "money", "section": "summary", "readonly": "Y",
      "calc": {"sumOf": ["#items", "@items.discTotal"]}},
+    {"slot": "main", "role": "tax", "label": "Tax", "labelAr": "الضريبة", "widget": "money", "section": "summary", "readonly": "Y",
+     "calc": {"sumOf": ["#items", "@items.taxValue"]}},
     {"slot": "main", "role": "docTotal", "match": "_DOC_TOTAL$", "label": "Net Value", "labelAr": "صافي القيمة", "widget": "money", "section": "summary", "readonly": "Y",
      "calc": [{"sumOf": ["#items", "@items.netValue"]}, {"sumOf": ["#items", "@items.amount"]}], "list": true, "listLabel": "Total", "listKind": "money"}
   ],

@@ -140,7 +140,9 @@ public sealed partial class UiDataEngine
             }
             row[LinesKey] = lines;
         }
-        if (Hook(def) is { } hook) await hook.OnLoadAsync(new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, IsNew: false), row);
+        var lctx = new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, IsNew: false);
+        if (Hook(def) is { } hook) await hook.OnLoadAsync(lctx, row);
+        if (def.Behaviours.Count > 0) await UiBehaviours.OnLoadAsync(lctx, row);
         return UiDataResult.Ok(row);
     }
 
@@ -232,6 +234,8 @@ public sealed partial class UiDataEngine
 
             if (hook is not null && await hook.BeforeSaveAsync(hctx, new UiDocument { Header = header, Lines = lines }) is { } beforeErr)
                 return UiDataResult.Bad(beforeErr);
+            if (def.Behaviours.Count > 0 && await UiBehaviours.BeforeSaveAsync(hctx, new UiDocument { Header = header, Lines = lines }) is { } behaviourErr)
+                return UiDataResult.Bad(behaviourErr);
 
             // Header formulas — but a total over lines that weren't sent stays as stored.
             var skip = false;

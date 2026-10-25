@@ -40,6 +40,8 @@ public sealed record UiScreenDef
     public required IReadOnlyList<UiLookupDef> Lookups { get; init; }
     public required IReadOnlyList<UiOverrideDef> Overrides { get; init; }
     public required IReadOnlyList<UiMenuLink> Menus { get; init; }
+    /// <summary>Configured behaviours (UI_SCREEN.SCR_BEHAVIOURS, validated) — server-only, see <see cref="UiBehaviours"/>.</summary>
+    public IReadOnlyList<System.Text.Json.JsonElement> Behaviours { get; init; } = [];
 }
 
 /// <summary>Oracle data-dictionary facts about one column, captured at Publish.</summary>
