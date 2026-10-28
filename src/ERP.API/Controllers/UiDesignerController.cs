@@ -29,11 +29,14 @@ public sealed partial class UiDesignerController : ControllerBase
     private readonly ERP.Persistence.ERPDbContext _db;
     private readonly MetadataStore _store;
 
-    public UiDesignerController(ISqlQuery sql, ERP.Persistence.ERPDbContext db, MetadataStore store)
+    private readonly UiTableDictionary _dictionary;
+
+    public UiDesignerController(ISqlQuery sql, ERP.Persistence.ERPDbContext db, MetadataStore store, UiTableDictionary dictionary)
     {
         _sql = sql;
         _db = db;
         _store = store;
+        _dictionary = dictionary;
     }
 
     /// <summary>Editable UI_* tables and their key columns (UI_OVERRIDE's key comes from its sequence).</summary>
@@ -60,39 +63,73 @@ public sealed partial class UiDesignerController : ControllerBase
 
     // ── Read ────────────────────────────────────────────────────────────────
 
-    /// <summary>Everything the designer shows for one screen: its draft rows, the table's columns, what's live.</summary>
+    /// <summary>
+    /// Everything the designer shows for one screen: its draft rows, the table's columns, what's live.
+    ///
+    /// All eight UI_* reads travel as one statement (JSON_OBJECT(*) per row, tagged by table) because
+    /// the database is ~85 ms away: eight round trips made opening a screen feel slow. The columns come
+    /// from the cached data dictionary (<see cref="UiTableDictionary"/>), so a screen opens in one trip.
+    /// </summary>
     [HttpGet("screens/{scrId}")]
     public async Task<IActionResult> Draft(string scrId, CancellationToken ct)
     {
-        var p = new { id = scrId };
-        var screen = (await Rows("SELECT * FROM UI_SCREEN WHERE SCR_ID = :id", p, ct)).FirstOrDefault();
+        var parts = (await _sql.QueryAsync<(string Kind, string Doc)>(DraftSql, new { id = scrId }, ct))
+            .GroupBy(r => r.Kind, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(r => JsonSerializer.Deserialize<Dictionary<string, object?>>(r.Doc)!).ToList(), StringComparer.Ordinal);
+
+        List<Dictionary<string, object?>> Part(string kind) => parts.GetValueOrDefault(kind) ?? [];
+        var screen = Part("screen").FirstOrDefault();
         if (screen is null) return NotFound($"Screen '{scrId}' does not exist.");
-        var sources = await Rows("SELECT * FROM UI_SOURCE WHERE SRC_SCR_ID = :id ORDER BY SRC_SEQ, SRC_ID", p, ct);
-        var tables = sources.Select(s => s["SRC_TABLE"]?.ToString()).Where(t => t is not null).Distinct().ToList();
+        var sources = Part("source");
+        var tables = sources.Select(s => s.GetValueOrDefault("SRC_TABLE")?.ToString()).Where(t => t is not null).Distinct().ToList();
         return Ok(new
         {
             screen,
             sources,
-            sections = await Rows("SELECT * FROM UI_SECTION WHERE SEC_SCR_ID = :id ORDER BY SEC_SEQ, SEC_ID", p, ct),
-            fields = await Rows("SELECT * FROM UI_FIELD WHERE FLD_SCR_ID = :id ORDER BY FLD_SRC, FLD_SEQ, FLD_ID", p, ct),
-            actions = await Rows("SELECT * FROM UI_ACTION WHERE ACT_SCR_ID = :id ORDER BY ACT_SEQ, ACT_ID", p, ct),
-            overrides = await Rows("SELECT * FROM UI_OVERRIDE WHERE OVR_SCR_ID = :id ORDER BY OVR_SYS_ID", p, ct),
-            menus = await Rows("""
-                SELECT ms.*, m.MENU_SCR_NAME FROM UI_MENU_SCREEN ms
-                  LEFT JOIN ADM_MENU m ON m.MENU_ID = ms.MS_MENU_ID
-                 WHERE ms.MS_SCR_ID = :id ORDER BY ms.MS_MENU_ID
-                """, p, ct),
-            lookups = await Rows("SELECT * FROM UI_LOOKUP ORDER BY LKP_ID", null, ct),
-            columns = tables.Count == 0 ? [] : await Rows("""
-                SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, CHAR_LENGTH, NULLABLE FROM USER_TAB_COLUMNS
-                 WHERE TABLE_NAME IN :tables ORDER BY TABLE_NAME, COLUMN_ID
-                """, new { tables }, ct),
-            published = (await Rows("""
-                SELECT PUB_VERSION, PUB_NOTE, PUB_CR_UID, NVL(PUB_UPD_DT, PUB_CR_DT) AS PUB_AT
-                  FROM UI_PUBLISHED WHERE PUB_SCR_ID = :id AND PUB_ACTIVE = 'Y'
-                """, p, ct)).FirstOrDefault(),
+            sections = Part("section"),
+            fields = Part("field"),
+            actions = Part("action"),
+            overrides = Part("override"),
+            menus = Part("menu"),
+            lookups = Part("lookup"),
+            columns = tables.Count == 0 ? [] : (await _dictionary.FactsAsync(_sql, tables!, ct))
+                .SelectMany(t => t.Value.Columns.Select(c => new
+                {
+                    TABLE_NAME = t.Key, COLUMN_NAME = c.Key, DATA_TYPE = c.Value.DataType,
+                    CHAR_LENGTH = c.Value.Length, NULLABLE = c.Value.Nullable ? "Y" : "N",
+                })).ToList(),
+            published = Part("published").FirstOrDefault(),
         });
     }
+
+    /// <summary>
+    /// Every draft row of one screen, in one statement. KIND tags the list each row belongs to and
+    /// O1..O4 carry that list's own ORDER BY (group, then a text key, a number and a last text key).
+    /// </summary>
+    private const string DraftSql = """
+        SELECT * FROM (
+          SELECT 'screen' AS KIND, JSON_OBJECT(*) AS DOC, 0 AS O1, ' ' AS O2, 0 AS O3, ' ' AS O4 FROM UI_SCREEN WHERE SCR_ID = :id
+          UNION ALL
+          SELECT 'source', JSON_OBJECT(*), 1, ' ', SRC_SEQ, SRC_ID FROM UI_SOURCE WHERE SRC_SCR_ID = :id
+          UNION ALL
+          SELECT 'section', JSON_OBJECT(*), 2, ' ', SEC_SEQ, SEC_ID FROM UI_SECTION WHERE SEC_SCR_ID = :id
+          UNION ALL
+          SELECT 'field', JSON_OBJECT(*), 3, FLD_SRC, FLD_SEQ, FLD_ID FROM UI_FIELD WHERE FLD_SCR_ID = :id
+          UNION ALL
+          SELECT 'action', JSON_OBJECT(*), 4, ' ', ACT_SEQ, ACT_ID FROM UI_ACTION WHERE ACT_SCR_ID = :id
+          UNION ALL
+          SELECT 'override', JSON_OBJECT(*), 5, ' ', OVR_SYS_ID, ' ' FROM UI_OVERRIDE WHERE OVR_SCR_ID = :id
+          UNION ALL
+          SELECT 'menu', JSON_OBJECT(ms.*, 'MENU_SCR_NAME' VALUE m.MENU_SCR_NAME), 6, ' ', 0, ms.MS_MENU_ID
+            FROM UI_MENU_SCREEN ms LEFT JOIN ADM_MENU m ON m.MENU_ID = ms.MS_MENU_ID WHERE ms.MS_SCR_ID = :id
+          UNION ALL
+          SELECT 'lookup', JSON_OBJECT(*), 7, ' ', 0, LKP_ID FROM UI_LOOKUP
+          UNION ALL
+          SELECT 'published', JSON_OBJECT('PUB_VERSION' VALUE PUB_VERSION, 'PUB_NOTE' VALUE PUB_NOTE, 'PUB_CR_UID' VALUE PUB_CR_UID,
+                                          'PUB_AT' VALUE NVL(PUB_UPD_DT, PUB_CR_DT)), 8, ' ', 0, ' '
+            FROM UI_PUBLISHED WHERE PUB_SCR_ID = :id AND PUB_ACTIVE = 'Y'
+        ) ORDER BY O1, O2, O3, O4
+        """;
 
     /// <summary>Tables and views a new screen can be generated from.</summary>
     [HttpGet("tables")]

@@ -3,11 +3,11 @@
 // per-company / group / menu variants, menu links; then Validate → Publish, or roll back.
 // Edits are DRAFT rows in the UI_* tables; users keep seeing the published version until
 // Publish. See docs/METADATA_UI_PLAN.md.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  LayoutTemplate, Link2, Loader2, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Wand2, X, Zap,
+  AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
+  LayoutTemplate, Link2, Loader2, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
@@ -138,6 +138,8 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
   const [note, setNote] = useState<string | null>(null);   // non-null = publish box open
   const [saveTpl, setSaveTpl] = useState<{ linked: { id: string; name: string; version: number } | null } | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  const [focus, setFocus] = useState<(ProblemTarget & { n: number }) | null>(null);
+  const focusN = useRef(0);
   /** Open "Save as template", offering to update the saved template this screen is linked to. */
   const openSaveTemplate = async () => {
     const tid = str(draft?.screen.SCR_TEMPLATE_ID);
@@ -152,6 +154,20 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
   useEffect(() => { load(); }, [load]);
 
   const dirty = Object.keys(changes).length;
+
+  // Unsaved work is only in this browser tab: warn before the tab closes or reloads.
+  useEffect(() => {
+    if (dirty === 0) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  /** Throw away every unsaved change and show the draft as it is stored. */
+  const discard = () => {
+    if (!window.confirm(`Throw away ${dirty} unsaved change${dirty === 1 ? '' : 's'}? The screen goes back to the last saved draft.`)) return;
+    void load();
+  };
 
   /** Edit one cell of a draft row: update what's on screen and remember it for Save. */
   // Functional updates, so two cells of one row changed in the same click both stick.
@@ -252,6 +268,25 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
     finally { setBusy(''); }
   };
 
+  /** A problem names what it is about ("field 'items.piQty'"); send the user straight there. */
+  const jumpTo = (target: ProblemTarget) => {
+    if (target.what === 'behaviour') { setTab('behaviours'); return; }
+    setTab('builder');
+    setFocus({ ...target, n: focusN.current++ });
+  };
+
+  // Ctrl+S / ⌘S saves the draft, as in every editor.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (dirty && !busy) void save();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   if (error) return <Card><div className="p-8 text-center text-sm text-red-600">{error}</div></Card>;
   if (!draft) return <Card><div className="h-full flex items-center justify-center text-slate-300"><Loader2 size={20} className="animate-spin" /></div></Card>;
 
@@ -293,9 +328,14 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
           {busy === 'validate' ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />} Validate
         </button>
         {dirty > 0 && (
-          <button onClick={save} disabled={!!busy} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-[#2a54c0] border border-[#6a96f7]/60 bg-[#6a96f7]/[0.06] hover:bg-[#6a96f7]/10 disabled:opacity-50">
-            {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save {dirty}
-          </button>
+          <>
+            <button onClick={discard} disabled={!!busy} title="Throw away the unsaved changes" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
+              <Undo2 size={14} /> Discard
+            </button>
+            <button onClick={save} disabled={!!busy} title="Save the draft (Ctrl+S)" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-[#2a54c0] border border-[#6a96f7]/60 bg-[#6a96f7]/[0.06] hover:bg-[#6a96f7]/10 disabled:opacity-50">
+              {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save {dirty}
+            </button>
+          </>
         )}
         <button onClick={() => setNote(n => (n === null ? '' : null))} disabled={!!busy} className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-50" style={{ background: GRADIENT }}>
           {busy === 'publish' ? <Loader2 size={14} className="animate-spin" /> : <Rocket size={14} />} Publish
@@ -321,8 +361,8 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
 
       {issues && (issues.errors.length > 0 || issues.warnings.length > 0) && (
         <div className="px-5 py-2.5 border-b border-slate-100 max-h-36 overflow-auto text-xs space-y-1">
-          {issues.errors.map((e, i) => <div key={`e${i}`} className="flex gap-1.5 text-red-700"><AlertTriangle size={12} className="shrink-0 mt-0.5" />{e}</div>)}
-          {issues.warnings.map((w, i) => <div key={`w${i}`} className="flex gap-1.5 text-amber-700"><AlertTriangle size={12} className="shrink-0 mt-0.5" />{w}</div>)}
+          {issues.errors.map((e, i) => <Problem key={`e${i}`} text={e} kind="error" onGo={jumpTo} />)}
+          {issues.warnings.map((w, i) => <Problem key={`w${i}`} text={w} kind="warning" onGo={jumpTo} />)}
         </div>
       )}
 
@@ -337,7 +377,7 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
       </div>
 
       <div className={`flex-1 min-h-0 ${tab === 'builder' ? 'flex flex-col' : 'overflow-auto'}`}>
-        {tab === 'builder' && <ScreenBuilder draft={draft} id={id} edit={edit} add={add} remove={remove} removeAll={removeAll} save={save} dirty={dirty} onAdvanced={() => setTab('fields')} />}
+        {tab === 'builder' && <ScreenBuilder draft={draft} id={id} edit={edit} add={add} remove={remove} removeAll={removeAll} save={save} dirty={dirty} focus={focus} onAdvanced={() => setTab('fields')} />}
         {tab === 'behaviours' && <BehavioursTab draft={draft} id={id} edit={edit} add={add} />}
         {tab === 'fields' && <FieldsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
         {tab === 'layout' && <LayoutTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
@@ -704,6 +744,34 @@ function HistoryTab({ id, flash, onChanged }: { id: string; flash: (k: 'ok' | 'e
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** What a compile message is about, so the designer can jump there. */
+export type ProblemTarget = { what: 'field'; src: string; id: string } | { what: 'section'; id: string } | { what: 'behaviour' };
+
+/** "field 'items.piQty': …" / "section 'info': …" / "behaviour 2 (tax): …" — the part before the colon names it. */
+function targetOf(text: string): ProblemTarget | null {
+  const m = /^(field|section) '([^']+)'/.exec(text);
+  if (m) {
+    const [, what, name] = m;
+    if (what === 'section') return { what: 'section', id: name };
+    const dot = name.indexOf('.');
+    return { what: 'field', src: dot < 0 ? 'main' : name.slice(0, dot), id: dot < 0 ? name : name.slice(dot + 1) };
+  }
+  return /^behaviour /.test(text) ? { what: 'behaviour' } : null;
+}
+
+function Problem({ text, kind, onGo }: { text: string; kind: 'error' | 'warning'; onGo: (t: ProblemTarget) => void }) {
+  const target = targetOf(text);
+  const colour = kind === 'error' ? 'text-red-700' : 'text-amber-700';
+  if (!target) return <div className={`flex gap-1.5 ${colour}`}><AlertTriangle size={12} className="shrink-0 mt-0.5" />{text}</div>;
+  return (
+    <button onClick={() => onGo(target)} title="Show me" className={`flex gap-1.5 text-left w-full rounded px-1 -mx-1 hover:bg-slate-50 ${colour}`}>
+      <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+      <span className="flex-1">{text}</span>
+      <ArrowRight size={12} className="shrink-0 mt-0.5 opacity-60" />
+    </button>
   );
 }
 

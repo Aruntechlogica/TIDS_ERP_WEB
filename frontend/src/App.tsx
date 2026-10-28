@@ -1,19 +1,28 @@
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { Loader2 } from 'lucide-react'
 import Login from './components/Login'
 import MainLayout from './components/MainLayout'
 import Dashboard from './components/Dashboard'
-import UserManagement from './components/UserManagement'
-import MenuManagement from './components/MenuManagement'
 import MasterPage, { MasterForm } from './components/MasterPage'
-import SalesOrder from './components/SalesOrder'
-import SalesInvoice from './components/SalesInvoice'
-import SalesReturn from './components/SalesReturn'
-import MaterialReceipt from './components/MaterialReceipt'
 import { MetaListRoute, MetaFormRoute } from './components/MetaScreen'
-import ScreenDesigner from './components/ScreenDesigner'
 import { getMasterConfig } from './lib/masters/registry'
 import { useParams, Link } from 'react-router-dom'
 import { getToken, isSuperAdmin } from './lib/auth'
+
+// Downloaded only when first opened, so a normal user's login payload carries neither the
+// hand-built document screens nor the SuperAdmin Screen Designer (its biggest single part).
+const UserManagement = lazy(() => import('./components/UserManagement'))
+const MenuManagement = lazy(() => import('./components/MenuManagement'))
+const ScreenDesigner = lazy(() => import('./components/ScreenDesigner'))
+const SalesOrder = lazy(() => import('./components/SalesOrder'))
+const SalesInvoice = lazy(() => import('./components/SalesInvoice'))
+const SalesReturn = lazy(() => import('./components/SalesReturn'))
+const MaterialReceipt = lazy(() => import('./components/MaterialReceipt'))
+
+function Lazy({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-300"><Loader2 size={22} className="animate-spin" /></div>}>{children}</Suspense>
+}
 
 // Friendly fallback when a master isn't registered yet.
 function MasterNotFound({ keyName }: { keyName: string }) {
@@ -68,14 +77,14 @@ export default function App() {
             {/* Config-driven master screens (Company, Currency, …) — see lib/masters/registry.ts */}
             {/* Txn screens read MENU_TXN_CODE from the path; a bare path lets the
                 user pick the code from OM_TXN — see lib/menuRoutes.ts */}
-            <Route path="/sales-order" element={<SalesOrder />} />
-            <Route path="/sales-order/:txnCode" element={<SalesOrder />} />
-            <Route path="/txn/INV" element={<SalesInvoice />} />
-            <Route path="/txn/INV/:txnCode" element={<SalesInvoice />} />
-            <Route path="/txn/SARTN" element={<SalesReturn />} />
-            <Route path="/txn/SARTN/:txnCode" element={<SalesReturn />} />
-            <Route path="/txn/MRV" element={<MaterialReceipt />} />
-            <Route path="/txn/MRV/:txnCode" element={<MaterialReceipt />} />
+            <Route path="/sales-order" element={<Lazy><SalesOrder /></Lazy>} />
+            <Route path="/sales-order/:txnCode" element={<Lazy><SalesOrder /></Lazy>} />
+            <Route path="/txn/INV" element={<Lazy><SalesInvoice /></Lazy>} />
+            <Route path="/txn/INV/:txnCode" element={<Lazy><SalesInvoice /></Lazy>} />
+            <Route path="/txn/SARTN" element={<Lazy><SalesReturn /></Lazy>} />
+            <Route path="/txn/SARTN/:txnCode" element={<Lazy><SalesReturn /></Lazy>} />
+            <Route path="/txn/MRV" element={<Lazy><MaterialReceipt /></Lazy>} />
+            <Route path="/txn/MRV/:txnCode" element={<Lazy><MaterialReceipt /></Lazy>} />
             <Route path="/m/:key" element={<MasterRoute />} />
             <Route path="/m/:key/new" element={<MasterFormRoute mode="new" />} />
             <Route path="/m/:key/:id/edit" element={<MasterFormRoute mode="edit" />} />
@@ -84,10 +93,10 @@ export default function App() {
             <Route path="/ui/:scr/new" element={<MetaFormRoute mode="new" />} />
             <Route path="/ui/:scr/:id/edit" element={<MetaFormRoute mode="edit" />} />
             <Route element={<RequireSuperAdmin />}>
-              <Route path="/users" element={<UserManagement />} />
-              <Route path="/menus" element={<MenuManagement />} />
-              <Route path="/admin/screens" element={<ScreenDesigner />} />
-              <Route path="/admin/screens/:scr" element={<ScreenDesigner />} />
+              <Route path="/users" element={<Lazy><UserManagement /></Lazy>} />
+              <Route path="/menus" element={<Lazy><MenuManagement /></Lazy>} />
+              <Route path="/admin/screens" element={<Lazy><ScreenDesigner /></Lazy>} />
+              <Route path="/admin/screens/:scr" element={<Lazy><ScreenDesigner /></Lazy>} />
             </Route>
           </Route>
         </Route>

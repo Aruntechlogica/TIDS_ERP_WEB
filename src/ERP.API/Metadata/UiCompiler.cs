@@ -25,9 +25,12 @@ public sealed partial class UiCompiler
     private readonly IReadOnlySet<string> _hooks;
     private readonly IReadOnlyDictionary<string, IReadOnlySet<string>> _hookFills;
 
-    public UiCompiler(ISqlQuery sql, IEnumerable<IScreenHook> hooks)
+    private readonly UiTableDictionary _dictionary;
+
+    public UiCompiler(ISqlQuery sql, IEnumerable<IScreenHook> hooks, UiTableDictionary dictionary)
     {
         _sql = sql;
+        _dictionary = dictionary;
         _hooks = hooks.Select(h => h.Name).ToHashSet(StringComparer.Ordinal);
         _hookFills = hooks.ToDictionary(h => h.Name, h => h.Fills, StringComparer.Ordinal);
     }
@@ -91,21 +94,12 @@ public sealed partial class UiCompiler
         var rowEstimates = new Dictionary<string, long?>(StringComparer.Ordinal);
         var indexed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         if (tableNames.Count > 0)
-        {
-            var tables = new { tables = tableNames };
-            foreach (var c in await _sql.QueryAsync<ColumnRow>(ColumnsSql, tables, ct))
+            foreach (var (table, facts) in await _dictionary.FactsAsync(_sql, tableNames, ct))
             {
-                if (!dict.TryGetValue(c.TableName, out var cols)) dict[c.TableName] = cols = new(StringComparer.Ordinal);
-                cols[c.ColumnName] = new UiColumnInfo(c.DataType, c.CharLength is > 0 ? c.CharLength : null,
-                    c.DataPrecision, c.DataScale, c.Nullable == "Y", c.DefaultLength is > 0);
+                if (facts.Columns.Count > 0) dict[table] = facts.Columns;
+                rowEstimates[table] = facts.Rows;
+                indexed[table] = facts.IndexLeads;
             }
-            foreach (var t in await _sql.QueryAsync<TableStatRow>(TableStatsSql, tables, ct)) rowEstimates[t.TableName] = t.NumRows;
-            foreach (var ix in await _sql.QueryAsync<IndexLeadRow>(IndexLeadsSql, tables, ct))
-            {
-                if (!indexed.TryGetValue(ix.TableName, out var set)) indexed[ix.TableName] = set = new(StringComparer.Ordinal);
-                set.Add(ix.ColumnName);
-            }
-        }
 
         // ── Sources (pass 1: structure) ─────────────────────────────────────────
         var srcs = new Dictionary<string, SrcBuild>(StringComparer.Ordinal);

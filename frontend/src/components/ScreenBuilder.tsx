@@ -53,8 +53,11 @@ type RemoveAll = (rows: { table: string; row: Row }[], label: string) => void;
 type Selection = { kind: 'field'; key: string } | { kind: 'section'; id: string } | null;
 type Drag = { kind: 'column'; src: string; column: string } | { kind: 'field'; key: string };
 
-export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll, save, dirty, onAdvanced }: {
-  draft: Draft; id: string; edit: Edit; add: Add; remove: Remove; removeAll: RemoveAll; save: () => Promise<boolean>; dirty: number; onAdvanced: () => void;
+export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll, save, dirty, focus, onAdvanced }: {
+  draft: Draft; id: string; edit: Edit; add: Add; remove: Remove; removeAll: RemoveAll; save: () => Promise<boolean>; dirty: number;
+  /** Clicking a problem sends the user here: select this field or section and scroll to it. */
+  focus?: ({ what: 'field'; src: string; id: string } | { what: 'section'; id: string } | { what: 'behaviour' }) & { n: number } | null;
+  onAdvanced: () => void;
 }) {
   const [mode, setMode] = useState<'design' | 'preview'>('design');
   const [sel, setSel] = useState<Selection>(null);
@@ -75,6 +78,29 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
   const fieldByKey = (k: string) => draft.fields.find(f => keyOf('UI_FIELD', f) === k);
   const selectedField = sel?.kind === 'field' ? fieldByKey(sel.key) : undefined;
   const selectedSection = sel?.kind === 'section' ? sections.find(s => s.SEC_ID === sel.id) : undefined;
+
+  // A problem was clicked in the header: show that field or section (the Design view, right tab, selected).
+  const focusN = useRef(-1);
+  useEffect(() => {
+    if (!focus || focus.what === 'behaviour' || focusN.current === focus.n) return;
+    focusN.current = focus.n;
+    setMode('design');
+    if (focus.what === 'section') { setSel({ kind: 'section', id: focus.id }); return; }
+    const f = draft.fields.find(x => str(x.FLD_SRC) === focus.src && str(x.FLD_ID) === focus.id);
+    if (!f) return;
+    if (focus.src !== 'main') setPaletteSrc(focus.src);
+    // On a tabbed form, open the tab its section sits on.
+    const sec = draft.sections.find(x => x.SEC_ID === f.FLD_SEC);
+    if (sec?.SEC_PARENT_ID) setActiveTab(str(sec.SEC_PARENT_ID));
+    setSel({ kind: 'field', key: keyOf('UI_FIELD', f) });
+  }, [focus, draft]);
+
+  // Bring the selected chip into view once it is on screen.
+  useEffect(() => {
+    if (!sel) return;
+    const id = sel.kind === 'field' ? sel.key : sel.id;
+    requestAnimationFrame(() => document.querySelector(`[data-builder-sel="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [sel]);
 
   // ── Placing fields ──
   /** Put `moving` (an existing field, or a new row) into `list` before `beforeKey`, and renumber the list 10, 20, 30… */
@@ -202,7 +228,7 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
     const k = keyOf('UI_FIELD', f);
     const on = sel?.kind === 'field' && sel.key === k;
     return (
-      <div key={k} draggable onDragStart={startDrag({ kind: 'field', key: k })} onDragEnd={endDrag}
+      <div key={k} data-builder-sel={k} draggable onDragStart={startDrag({ kind: 'field', key: k })} onDragEnd={endDrag}
         {...zone(`before:${k}`, accepts, onDropBefore)}
         onClick={e => { e.stopPropagation(); setSel({ kind: 'field', key: k }); }}
         className={`group relative rounded-lg border bg-white px-2.5 py-2 cursor-pointer transition-all ${on ? 'border-[#6a96f7] ring-2 ring-[#6a96f7]/25' : 'border-slate-200 hover:border-[#6a96f7]/60'}
@@ -230,7 +256,7 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
     const on = sel?.kind === 'section' && sel.id === sid;
     const cols = Math.min(4, Math.max(1, Number(s.SEC_COLS) || 2));
     return (
-      <div key={sid} onClick={e => { e.stopPropagation(); setSel({ kind: 'section', id: sid }); }}
+      <div key={sid} data-builder-sel={sid} onClick={e => { e.stopPropagation(); setSel({ kind: 'section', id: sid }); }}
         className={`rounded-xl border bg-white/70 ${on ? 'border-[#6a96f7] ring-2 ring-[#6a96f7]/20' : 'border-dashed border-slate-300'} ${yes(s.SEC_FRZ_FLAG) ? 'opacity-50' : ''}`}>
         <div className="flex items-center gap-2 px-3 pt-2.5">
           <span className={`text-[11px] font-semibold uppercase tracking-wide ${opts.summary ? 'text-[#4f46e5]' : 'text-slate-500'}`}>

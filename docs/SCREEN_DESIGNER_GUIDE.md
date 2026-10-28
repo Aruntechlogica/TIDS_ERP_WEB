@@ -105,7 +105,11 @@ On a Dropdown field, click **New list from a table…** and answer:
 5. **Speed.** *Automatic* loads small lists (up to 2,000 rows) once and keeps them in memory. Big lists, and lists that depend on another field, are searched as the user types, 50 rows at a time.
 6. **Name.** Every screen can reuse the list under this name.
 
-No SQL is typed: the list only reads the table you picked, with the conditions you chose.
+No SQL is typed: the list only reads the table you picked, with the conditions you chose. Everything about the list — which table, which columns, the conditions, the speed setting — is stored in the database (`UI_LOOKUP`), so it is changed here, never in code.
+
+**When the list needs a real query** (a join, a union, a calculation, "only rows still open"), write it once as a **database view** and point the lookup at the view. The query then lives in the database, where a DBA can change it without touching the app. Several lists already work this way: `UI_V_CURRENCY_BUY_RATE` (today's buying rate), `UI_V_PUR_TAX` (purchase tax codes), `UI_V_SO_INVOICEABLE` (orders still to invoice). A view is used exactly like a table in step 1, and can still take conditions and depend on another field.
+
+Free-typed SQL is deliberately not accepted: a typed query can't be checked at publish, can't be bound safely against the values a user types, and can quietly scan a huge table. A view gives the same power with none of that.
 
 ### Formulas (Calculated value)
 
@@ -303,7 +307,15 @@ When several variants apply, the most specific one wins: menu or txn first, then
 
 Changes you save but don't publish stay in the draft. Users keep seeing the last published version.
 
+A problem that names a field or section — *"field 'items.piQty': …"* — is a **button**: click it and the designer opens the Design view, selects that field and shows its settings. A problem about a behaviour opens the Behaviours tab.
+
 The **History** tab lists every published version and its note.
+
+### Saving, discarding, and not losing work
+
+- **Save** (or **Ctrl+S**, ⌘S on a Mac) saves every change you made since the last save. The button shows how many are waiting.
+- **Discard** throws those changes away and puts the screen back to the last saved draft. It asks first.
+- If you try to close or reload the browser tab with unsaved changes, the browser warns you. Unsaved changes live only in your tab, so they are lost if you ignore the warning.
 
 ---
 
@@ -313,6 +325,23 @@ The **History** tab lists every published version and its note.
 2. Open the menu from the sidebar, or go to `/ui/<screen id>` directly.
 3. Create a record, then save, edit, search the list and delete.
 4. **Open** (top of the designer) opens the screen in a new browser tab.
+
+---
+
+## 9b. Speed
+
+Metadata screens are **not** slower than hand-written ones, because the work happens when you publish, not when a user opens the screen.
+
+| | What happens | Measured |
+|---|---|---|
+| **A user opens a screen** | The server hands over the version compiled at publish, from memory. No metadata is read from the database. | ~20 ms |
+| **The app loads after login** | The Screen Designer, the document screens and the charts are downloaded only when first opened, so they are not part of the login download. | about a third of what it was |
+| **Opening a screen in the designer** | Every draft row comes in one database round trip. | ~0.35 s |
+| **Validate / Publish** | Compiles the whole screen and checks every field, table and column. | ~1.5–2 s |
+
+What the designer reads about your tables (their columns, sizes and indexes) is kept for **one minute**, because those barely ever change and the database is far away. So if someone adds or drops a column while you are working, the designer may take up to a minute to notice it.
+
+Nothing here is cached for users: they always get the published version, and the moment you publish, everyone picks it up within about 15 seconds.
 
 ---
 

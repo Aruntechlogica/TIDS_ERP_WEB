@@ -12,6 +12,7 @@ public static class MetadataServiceCollectionExtensions
         services.AddMemoryCache();
         services.AddSingleton<MetadataStore>();
         services.AddSingleton<UiResolver>();
+        services.AddSingleton<UiTableDictionary>();   // the Oracle data dictionary, cached briefly (Phase 6)
         services.AddScoped<UiCompiler>();
         services.AddScoped<UiPublisher>();
         services.AddScoped<UiDataEngine>();
