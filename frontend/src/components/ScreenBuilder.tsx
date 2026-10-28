@@ -45,6 +45,7 @@ const TYPES: { widget: string; label: string; icon: ReactNode; hint: string; lin
   { widget: 'uom', label: 'Unit picker', icon: <Layers size={16} />, hint: "The item's units", lines: true },
 ];
 const TYPE_LABEL = Object.fromEntries(TYPES.map(t => [t.widget, t.label]));
+const TYPE_ICON = Object.fromEntries(TYPES.map(t => [t.widget, t.icon])) as Record<string, ReactNode>;
 
 type Edit = (table: string, row: Row, col: string, value: unknown) => void;
 type Add = (table: string, row: Row) => void;
@@ -231,19 +232,21 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
       <div key={k} data-builder-sel={k} draggable onDragStart={startDrag({ kind: 'field', key: k })} onDragEnd={endDrag}
         {...zone(`before:${k}`, accepts, onDropBefore)}
         onClick={e => { e.stopPropagation(); setSel({ kind: 'field', key: k }); }}
-        className={`group relative rounded-lg border bg-white px-2.5 py-2 cursor-pointer transition-all ${on ? 'border-[#6a96f7] ring-2 ring-[#6a96f7]/25' : 'border-slate-200 hover:border-[#6a96f7]/60'}
+        title={str(f.FLD_COLUMN) ? `${str(f.FLD_ID)} · ${str(f.FLD_COLUMN)}` : str(f.FLD_ID)}
+        className={`group relative rounded-lg border bg-white px-2.5 py-2 cursor-pointer transition-all ${on ? 'border-[#6a96f7] ring-2 ring-[#6a96f7]/25 shadow-sm' : 'border-slate-200 hover:border-[#6a96f7]/60 hover:shadow-sm'}
           ${over === `before:${k}` ? 'shadow-[inset_3px_0_0_#6a96f7]' : ''} ${yes(f.FLD_FRZ_FLAG) ? 'opacity-50' : ''} ${compact ? 'min-w-[8.5rem]' : ''}`}>
         <div className="flex items-center gap-1.5">
-          <GripVertical size={12} className="text-slate-300 shrink-0 cursor-grab" />
+          <GripVertical size={12} className="text-slate-300 shrink-0 cursor-grab group-hover:text-slate-400" />
           <span className="text-[12px] font-medium text-slate-700 truncate">{str(f.FLD_LABEL_EN) || str(f.FLD_ID)}</span>
-          {yes(f.FLD_REQUIRED) && <span className="text-red-500 text-xs">*</span>}
+          {yes(f.FLD_REQUIRED) && <span className="text-red-500 text-xs" title="Must be filled in">*</span>}
           <span className="ml-auto flex items-center gap-1 text-slate-400">
             {!!f.FLD_CALC && <Calculator size={11} />}
             {f.FLD_READONLY === 'Y' && <Lock size={11} />}
             {yes(f.FLD_FRZ_FLAG) && <span className="text-[9px] uppercase">off</span>}
           </span>
         </div>
-        <div className="mt-1.5 h-7 rounded-md bg-slate-50 border border-slate-100 px-2 flex items-center text-[11px] text-slate-400 truncate">
+        <div className="mt-1.5 h-7 rounded-md bg-slate-50 border border-slate-100 px-2 flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
+          <span className="shrink-0 text-slate-400 [&>svg]:w-3 [&>svg]:h-3">{TYPE_ICON[str(f.FLD_WIDGET)]}</span>
           {TYPE_LABEL[str(f.FLD_WIDGET)] ?? str(f.FLD_WIDGET)}{f.FLD_LOOKUP ? ` · ${str(f.FLD_LOOKUP)}` : ''}
         </div>
       </div>

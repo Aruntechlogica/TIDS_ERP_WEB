@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  LayoutTemplate, Link2, Loader2, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
+  Database, FileText, LayoutTemplate, Link2, Loader2, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
@@ -21,6 +21,12 @@ import { ReviewDialog, SaveTemplateDialog, TemplatesManager } from './builder/te
 import { BehavioursTab } from './builder/behaviours';
 
 const ACCENT = '#2a54c0';
+
+/** The screens list is grouped: documents are designed differently from masters. */
+const GROUPS: { id: 'DOCUMENT' | 'OTHER'; label: string; icon: ReactNode }[] = [
+  { id: 'DOCUMENT', label: 'Documents', icon: <FileText size={11} /> },
+  { id: 'OTHER', label: 'Masters & lists', icon: <Database size={11} /> },
+];
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
 const WIDGETS = ['text', 'number', 'money', 'qty', 'date', 'datetime', 'toggle', 'select', 'lookup', 'textarea', 'color', 'display'];
 const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_LOOKUP_FILL', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS', 'LKP_FILTER', 'SCR_BEHAVIOURS', 'SRC_FILTER']);
@@ -66,36 +72,65 @@ export default function ScreenDesigner() {
         </button>
       )}
       <aside className={`${scr ? (listOpen ? 'hidden lg:flex' : 'hidden') : 'flex w-full'} lg:w-72 shrink-0 flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden`}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-          <h3 className="text-sm font-semibold text-slate-700">Screens <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{screens?.length ?? '…'}</span></h3>
-          {scr && <button onClick={() => setListOpen(false)} title="Hide screens" className="ml-auto mr-2 p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><ChevronLeft size={16} /></button>}
-          <button onClick={() => setShowTemplates(true)} title="Templates" className="mr-1.5 p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><LayoutTemplate size={15} /></button>
-          <button onClick={() => setShowNew(true)} title="New screen from a template" className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>
-            <Wand2 size={13} /> New
-          </button>
-        </div>
-        <div className="px-3 py-2 border-b border-slate-100">
-          <div className="relative">
+        <div className="px-4 pt-4 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <span className="h-8 w-8 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0" style={{ background: GRADIENT }}><Layers size={16} /></span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-800 leading-tight">Screens</h3>
+              <p className="text-[11px] text-slate-400 leading-tight">{screens ? `${screens.length} in this database` : 'Loading…'}</p>
+            </div>
+            {scr && <button onClick={() => setListOpen(false)} title="Hide the list" className="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-[#2a54c0] hover:bg-slate-50"><ChevronLeft size={16} /></button>}
+          </div>
+          <div className="flex items-center gap-2 mt-3">
+            <button onClick={() => setShowNew(true)} className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-white shadow-sm hover:opacity-95" style={{ background: GRADIENT }}>
+              <Wand2 size={13} /> New screen
+            </button>
+            <button onClick={() => setShowTemplates(true)} title="Templates" className="p-2 rounded-lg text-slate-500 border border-slate-200 hover:text-[#2a54c0] hover:border-[#6a96f7]/60"><LayoutTemplate size={15} /></button>
+          </div>
+          <div className="relative mt-2">
             <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a screen…" className={`${input} pl-7`} />
+            <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a screen…" className={`${input} pl-7 py-1.5`} />
           </div>
         </div>
-        <div className="flex-1 overflow-auto p-2 space-y-1">
+        <div className="flex-1 overflow-auto p-2 space-y-3">
           {!screens && <div className="py-8 flex justify-center text-slate-300"><Loader2 size={18} className="animate-spin" /></div>}
-          {shown.map(s => {
-            const on = s.id === scr;
+          {screens && shown.length === 0 && (
+            <p className="text-xs text-slate-400 text-center py-8">No screen matches “{filter}”.</p>
+          )}
+          {/* Documents first, then masters: the two kinds are designed and thought about differently. */}
+          {GROUPS.map(g => {
+            const rows = shown.filter(s => (g.id === 'DOCUMENT' ? s.kind === 'DOCUMENT' : s.kind !== 'DOCUMENT'));
+            if (rows.length === 0) return null;
             return (
-              <button key={s.id} onClick={() => navigate(`/admin/screens/${s.id}`)}
-                className={`w-full text-left px-3 py-2 rounded-lg transition-colors ${on ? 'bg-[#2a54c0]/[0.07]' : 'hover:bg-slate-50'}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-sm truncate ${on ? 'font-semibold text-[#2a54c0]' : 'text-slate-700'}`}>{s.title}</span>
-                  {behind.some(b => b.SCR_ID === s.id) && <span title="Its template has changed — review" className="ml-auto h-2 w-2 shrink-0 rounded-full bg-violet-500" />}
-                  {s.activeVersion
-                    ? <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">v{s.activeVersion}</span>
-                    : <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-100">draft</span>}
+              <div key={g.id}>
+                <div className="flex items-center gap-1.5 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  {g.icon}{g.label}<span className="text-slate-300">{rows.length}</span>
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono truncate">{s.id}{s.frozen ? ' · frozen' : ''}</div>
-              </button>
+                <div className="space-y-0.5">
+                  {rows.map(s => {
+                    const on = s.id === scr;
+                    return (
+                      <button key={s.id} onClick={() => navigate(`/admin/screens/${s.id}`)}
+                        className={`group w-full text-left px-2.5 py-2 rounded-lg border transition-all ${on
+                          ? 'border-[#6a96f7]/60 bg-[#6a96f7]/[0.08] shadow-[0_1px_4px_rgba(42,84,192,0.10)]'
+                          : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}`}>
+                        <div className="flex items-center gap-2">
+                          <span className={`h-6 w-6 shrink-0 rounded-md flex items-center justify-center ${on ? 'text-white' : 'text-slate-400 bg-slate-100 group-hover:text-[#2a54c0]'}`}
+                            style={on ? { background: GRADIENT } : undefined}>
+                            {s.kind === 'DOCUMENT' ? <FileText size={13} /> : <Database size={13} />}
+                          </span>
+                          <span className={`text-[13px] truncate flex-1 ${on ? 'font-semibold text-[#2a54c0]' : 'text-slate-700'}`}>{s.title}</span>
+                          {behind.some(b => b.SCR_ID === s.id) && <span title="Its template has changed — review" className="h-2 w-2 shrink-0 rounded-full bg-violet-500" />}
+                          {s.activeVersion
+                            ? <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">v{s.activeVersion}</span>
+                            : <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-100">draft</span>}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono truncate pl-8">{s.id}{s.frozen ? ' · switched off' : ''}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </div>
@@ -105,10 +140,29 @@ export default function ScreenDesigner() {
         {scr
           ? <ScreenEditor key={scr} id={scr} flash={flash} onChanged={reload} behind={behind.find(b => b.SCR_ID === scr)} />
           : (
-            <div className="h-full flex flex-col items-center justify-center text-center gap-3 bg-white rounded-2xl border border-slate-200/70">
-              <div className="h-12 w-12 rounded-2xl flex items-center justify-center text-white" style={{ background: GRADIENT }}><Layers size={22} /></div>
-              <h2 className="text-base font-semibold text-slate-800">Screen Designer</h2>
-              <p className="text-sm text-slate-500 max-w-md">Pick a screen to change its fields, labels, layout and variants — or generate a new screen from any table. Changes go live when you publish.</p>
+            <div className="h-full overflow-auto bg-white rounded-2xl border border-slate-200/70">
+              <div className="max-w-2xl mx-auto px-6 py-12 text-center">
+                <div className="h-14 w-14 mx-auto rounded-2xl flex items-center justify-center text-white shadow-lg shadow-[#2a54c0]/20" style={{ background: GRADIENT }}><Layers size={26} /></div>
+                <h2 className="text-xl font-bold text-slate-800 mt-4">Screen Designer</h2>
+                <p className="text-sm text-slate-500 mt-1.5">Build and change the ERP's screens from the database — no code, no deployment. Nothing reaches users until you publish.</p>
+                <button onClick={() => setShowNew(true)} className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white shadow-md hover:opacity-95" style={{ background: GRADIENT }}>
+                  <Wand2 size={15} /> New screen
+                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-10 text-left">
+                  {[
+                    { icon: <LayoutTemplate size={16} />, title: 'Start from a template', body: 'Master, Transaction or an Items grid — the fields are matched to your tables for you.' },
+                    { icon: <Pencil size={16} />, title: 'Design it visually', body: 'Drag columns onto the form, set the type and rules in plain questions, preview the real screen.' },
+                    { icon: <Zap size={16} />, title: 'Switch on the logic', body: 'Document numbering, line calculation, tax and reference documents — mapped, not coded.' },
+                  ].map(c => (
+                    <div key={c.title} className="rounded-xl border border-slate-200 p-4">
+                      <span className="h-8 w-8 rounded-lg flex items-center justify-center text-[#2a54c0] bg-[#6a96f7]/10">{c.icon}</span>
+                      <p className="text-[13px] font-semibold text-slate-800 mt-2.5">{c.title}</p>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">{c.body}</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400 mt-8">Pick a screen on the left to change it.</p>
+              </div>
             </div>
           )}
       </main>
@@ -307,14 +361,17 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
       {/* Header */}
       <div className="flex flex-wrap items-center gap-2 px-6 py-4 border-b border-slate-100">
         <Link to="/admin/screens" title="All screens" className="lg:hidden h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500"><ChevronLeft size={16} /></Link>
+        <span className="h-10 w-10 shrink-0 rounded-xl hidden sm:flex items-center justify-center text-white shadow-sm" style={{ background: GRADIENT }}>
+          {str(s.SCR_KIND) === 'DOCUMENT' ? <FileText size={18} /> : <Database size={18} />}
+        </span>
         <div className="min-w-[12rem] flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-base font-semibold text-slate-800 truncate">{str(s.SCR_TITLE_EN)}</h1>
             {draft.published
               ? <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">Live v{draft.published.PUB_VERSION}</span>
               : <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100">Not published</span>}
-            {dirty > 0 && <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-[#2a54c0] border border-blue-100">{dirty} unsaved</span>}
-            {!!s.SCR_TEMPLATE_ID && <span title="The template this screen was built from" className="text-[11px] px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-100">{str(s.SCR_TEMPLATE_ID)} template v{str(s.SCR_TEMPLATE_VER)}</span>}
+            {dirty > 0 && <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-[#2a54c0] border border-blue-100"><span className="h-1.5 w-1.5 rounded-full bg-[#2a54c0]" />{dirty} unsaved</span>}
+            {!!s.SCR_TEMPLATE_ID && <span title="The template this screen was built from" className="text-[11px] px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-100">{str(s.SCR_TEMPLATE_ID)} v{str(s.SCR_TEMPLATE_VER)}</span>}
           </div>
           <p className="text-xs text-slate-400 font-mono truncate">{id} · {draft.sources.map(x => str(x.SRC_TABLE)).join(', ')}</p>
         </div>
@@ -370,8 +427,11 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
       <div className="flex items-center gap-1 px-4 border-b border-slate-100 overflow-x-auto">
         {tabs.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`flex items-center gap-1.5 px-3 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors ${tab === t.id ? 'border-[#2a54c0] text-[#2a54c0] font-medium' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
-            {t.icon}{t.label}{t.count !== undefined && <span className="text-[11px] text-slate-400">{t.count}</span>}
+            className={`group flex items-center gap-1.5 px-3 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px transition-colors ${tab === t.id ? 'border-[#2a54c0] text-[#2a54c0] font-semibold' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-200'}`}>
+            {t.icon}{t.label}
+            {t.count !== undefined && (
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${tab === t.id ? 'bg-[#6a96f7]/15 text-[#2a54c0]' : 'bg-slate-100 text-slate-500'}`}>{t.count}</span>
+            )}
           </button>
         ))}
       </div>
