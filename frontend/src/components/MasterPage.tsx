@@ -824,18 +824,30 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
               {summaryFields.length > 0 && (
                 <aside className="hidden lg:flex w-72 shrink-0 flex-col gap-4 border-l border-slate-100 bg-slate-50/40 p-5 overflow-auto">
-                  <div className="rounded-xl overflow-hidden border border-slate-200">
-                    <div className="grid grid-cols-2 bg-[#4f46e5] text-white text-xs font-semibold uppercase tracking-wide">
-                      <div className="px-3 py-2">Currency</div>
-                      <div className="px-3 py-2 text-right">{curr}</div>
+                  {/* Totals: what the amount is made of, then the amount itself. The parts are quiet
+                      and the payable figure is the one thing that stands out — the order and weight
+                      an accounts person reads down to. */}
+                  <div className="rounded-xl overflow-hidden border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
+                    <div className="flex items-center justify-between px-4 py-2.5 bg-[#4f46e5] text-white">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide opacity-90">{config.summary?.title || 'Totals'}</span>
+                      <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white/20">{curr}</span>
                     </div>
-                    {/* The headline (Net Amount) closes the table, as on the Sales Order page. */}
-                    {[...summaryFields.slice(1), ...summaryFields.slice(0, 1)].map(f => (
-                      <div key={f.name} title={f.description} className="grid grid-cols-2 text-sm border-t border-slate-100 bg-white">
-                        <div className="px-3 py-2 text-slate-600">{f.label}</div>
-                        <div className="px-3 py-2 text-right tabular-nums text-slate-700">{money(valueOf(f))}</div>
+                    {summaryFields.length > 1 && (
+                      <div className="px-4 py-2.5 space-y-1.5">
+                        {summaryFields.slice(1).map(f => (
+                          <div key={f.name} title={f.description} className="flex items-baseline justify-between gap-3 text-[13px]">
+                            <span className="text-slate-500 truncate">{f.label}</span>
+                            <span className="tabular-nums text-slate-700 shrink-0">{money(valueOf(f))}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
+                    {head && (
+                      <div className={`flex items-baseline justify-between gap-3 px-4 py-3 bg-slate-50/70 ${summaryFields.length > 1 ? 'border-t-2 border-slate-100' : ''}`}>
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 truncate">{head.label}</span>
+                        <span className="text-lg font-bold tabular-nums text-[#2a54c0] shrink-0">{money(valueOf(head))}</span>
+                      </div>
+                    )}
                   </div>
                 </aside>
               )}
@@ -903,10 +915,17 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
                   onChange={rows => setLines(openGrid.source, rows)} />
               </div>
               <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/60">
-                <div className="flex items-center gap-6 text-sm">
-                  {summaryFields.map(f => (
-                    <span key={f.name} className="text-slate-500">{f.label} <b className="tabular-nums text-slate-800">{money(valueOf(f))}</b></span>
+                {/* Same reading order as the totals card: the parts, then the payable figure. */}
+                <div className="flex items-center gap-5 text-sm">
+                  {summaryFields.slice(1).map(f => (
+                    <span key={f.name} className="text-slate-500">{f.label} <b className="tabular-nums font-semibold text-slate-700">{money(valueOf(f))}</b></span>
                   ))}
+                  {head && (
+                    <span className="flex items-baseline gap-2 pl-5 border-l border-slate-200">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{head.label}</span>
+                      <b className="text-base tabular-nums font-bold text-[#2a54c0]">{curr} {money(valueOf(head))}</b>
+                    </span>
+                  )}
                 </div>
                 <button onClick={() => setItemsOpen(null)} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2" style={{ background: GRADIENT }}>
                   <Check size={15} /> Done

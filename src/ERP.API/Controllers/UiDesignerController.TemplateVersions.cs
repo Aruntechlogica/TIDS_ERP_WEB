@@ -25,6 +25,9 @@ namespace ERP.API.Controllers;
 /// </summary>
 public sealed partial class UiDesignerController
 {
+    /// <summary>A reference no screen can resolve: it makes the expression holding it drop out when a template builds.</summary>
+    private const string Unresolvable = "@missing.missing";
+
     public sealed record SaveTemplateRequest(string ScreenId, string? TemplateId, string? Name, string? Description, string? Note);
     public sealed record TemplateMetaRequest(string? Name, string? Description, bool? Hidden);
     public sealed record ReviewApplyRequest(List<string>? Apply);
@@ -194,6 +197,10 @@ public sealed partial class UiDesignerController
         {
             if (role.TryGetValue(s, out var r)) return r.Slot == slot ? $"@{r.Role}" : $"@{r.Slot}.{r.Role}";
             if (s.StartsWith("$parent.", StringComparison.Ordinal) && role.TryGetValue(s[8..], out var pr)) return $"$parent.@{pr.Slot}.{pr.Role}";
+            // A field this screen keeps but the template leaves out — one a server hook fills, or the
+            // company column. Point at a role nothing can resolve, so the formula, rule or default that
+            // mentions it is dropped when the template builds a screen, rather than naming a missing field.
+            if (skip.Contains(s) || (s.StartsWith("$parent.", StringComparison.Ordinal) && skip.Contains(s[8..]))) return Unresolvable;
             return lineIds.Contains(s) ? $"#{s}" : s;
         }
         JsonNode? JsonCol(Dictionary<string, object?> f, string col, string slot, bool fillMap = false) =>
