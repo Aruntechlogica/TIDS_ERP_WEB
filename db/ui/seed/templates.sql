@@ -18,6 +18,11 @@
 --   rest      what happens to the table's other columns: {slotId: {section, mode: show | skip}}
 --             (NOT NULL columns without a default are always offered).
 --   group     roles that stand in for each other (supplier / customer): one found is enough.
+--
+-- A PANEL template (db/ui/28) is different: it brings no table, only a block added to a screen that
+-- already exists — {"section": …, "rows": [{key, label, grid, column}]} for the totals card, where
+-- "grid" and "column" are patterns that suggest which grid column each row totals ("gridNot"
+-- rules one out; "pick" is the order in which the rows claim a column, so the vaguest asks last).
 -- Statements end with a "/" line so the file runs as-is in SQL*Plus / SQL Developer.
 
 DECLARE
@@ -164,6 +169,34 @@ BEGIN
   INSERT INTO UI_TEMPLATE_VERSION (TV_TPL_ID, TV_VERSION, TV_BODY, TV_NOTE, TV_CR_UID)
   SELECT TPL_ID, TPL_VERSION, TPL_BODY, 'Built-in template', 'SYSTEM' FROM UI_TEMPLATE t
    WHERE TPL_ID = 'transaction' AND NOT EXISTS (SELECT 1 FROM UI_TEMPLATE_VERSION v WHERE v.TV_TPL_ID = t.TPL_ID AND v.TV_VERSION = t.TPL_VERSION);
+END;
+/
+
+DECLARE
+  b CLOB := q'~{
+  "section": {"id": "summary", "title": "Net Amount", "titleAr": "صافي المبلغ", "seq": 5},
+  "rows": [
+    {"key": "net", "label": "Net Amount", "labelAr": "صافي المبلغ", "pick": 1,
+     "grid": "net(value|total|amount|amt)?$|fcval$|_fc_val$|_net_(val|amt)$",
+     "column": "_DOC_TOTAL$|_NET_(VAL|AMT|TOTAL)$|_TOT_INC_TAX$", "columnNot": "_LC_"},
+    {"key": "gross", "label": "Gross Amount", "labelAr": "إجمالي المبلغ", "pick": 4,
+     "grid": "amount$|gross", "gridNot": "disc|tax|qty"},
+    {"key": "discount", "label": "Discount", "labelAr": "الخصم", "pick": 2,
+     "grid": "disc", "gridNot": "perc"},
+    {"key": "tax", "label": "Tax", "labelAr": "الضريبة", "pick": 3,
+     "grid": "tax"}
+  ]
+}~';
+BEGIN
+  MERGE INTO UI_TEMPLATE t USING DUAL ON (t.TPL_ID = 'totals_card')
+   WHEN MATCHED THEN UPDATE SET t.TPL_BODY = b, t.TPL_VERSION = t.TPL_VERSION + 1, t.TPL_UPD_UID = 'SYSTEM', t.TPL_UPD_DT = SYSDATE
+     WHERE DBMS_LOB.COMPARE(t.TPL_BODY, b) <> 0
+   WHEN NOT MATCHED THEN INSERT (TPL_ID, TPL_LAYOUT, TPL_NAME_EN, TPL_NAME_AR, TPL_DESC_EN, TPL_ICON, TPL_SEQ, TPL_SYSTEM, TPL_BODY, TPL_CR_UID)
+     VALUES ('totals_card', 'PANEL', 'Totals card', 'بطاقة الإجماليات',
+             'The card at the top right of a document: Gross Amount, Discount, Tax and the amount payable, each totalled from an items column.', 'Calculator', 40, 'Y', b, 'SYSTEM');
+  INSERT INTO UI_TEMPLATE_VERSION (TV_TPL_ID, TV_VERSION, TV_BODY, TV_NOTE, TV_CR_UID)
+  SELECT TPL_ID, TPL_VERSION, TPL_BODY, 'Built-in template', 'SYSTEM' FROM UI_TEMPLATE t
+   WHERE TPL_ID = 'totals_card' AND NOT EXISTS (SELECT 1 FROM UI_TEMPLATE_VERSION v WHERE v.TV_TPL_ID = t.TPL_ID AND v.TV_VERSION = t.TPL_VERSION);
 END;
 /
 

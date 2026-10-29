@@ -71,8 +71,25 @@ export const findMenus = (q: string) => api<{ MENU_ID: string; MENU_SCR_NAME: st
 
 export interface TemplateSlot { id: string; label: string; hint: string | null; role: 'MAIN' | 'LINE' }
 export interface Template {
-  id: string; layout: 'MASTER' | 'TRANSACTION' | 'GRID'; name: string; nameAr: string | null; description: string | null;
+  id: string; layout: 'MASTER' | 'TRANSACTION' | 'GRID' | 'PANEL'; name: string; nameAr: string | null; description: string | null;
   icon: string | null; version: number; builtIn: boolean; slots: TemplateSlot[];
+  /** PANEL only (db/ui/28): the block this template adds to a screen that already exists. */
+  panel: PanelBody | null;
+}
+
+/** One row of a PANEL template's block: which grid column it totals, and the header column that stores it. */
+export interface PanelRow {
+  key: string; label: string; labelAr?: string | null;
+  /** Patterns on the grid column's field id and column name: what this row totals, and what it never is. */
+  grid?: string | null; gridNot?: string | null;
+  /** A pattern on the header table's unused columns: where the total is stored. */
+  column?: string | null; columnNot?: string | null;
+  /** The order in which rows claim a grid column, so a vague pattern asks after the specific ones. */
+  pick?: number | null;
+}
+export interface PanelBody {
+  section: { id: string; title: string; titleAr?: string | null; seq?: number };
+  rows: PanelRow[];
 }
 
 /** What the wizard sends: the template, the tables, and every choice the admin changed. */

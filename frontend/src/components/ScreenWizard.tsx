@@ -42,7 +42,8 @@ export default function ScreenWizard({ onClose, onCreated }: { onClose: () => vo
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  useEffect(() => { listTemplates().then(setTemplates).catch(e => setErr((e as Error).message)); }, []);
+  // PANEL templates make no screen: they are blocks added to a screen that already exists (the totals card).
+  useEffect(() => { listTemplates().then(all => setTemplates(all.filter(t => t.layout !== 'PANEL'))).catch(e => setErr((e as Error).message)); }, []);
 
   const grid = tpl?.layout === 'GRID';
   const request = useMemo((): TemplateRequest | null => {

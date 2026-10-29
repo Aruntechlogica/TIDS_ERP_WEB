@@ -3,38 +3,14 @@
 // built from it. The server side is UiDesignerController.TemplateVersions.cs.
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, Eye, EyeOff, FileText, History, LayoutTemplate, Loader2, Minus, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X,
+  AlertTriangle, Check, Eye, EyeOff, FileText, History, LayoutTemplate, Loader2, Minus, Pencil, Plus, RefreshCw, RotateCcw, Trash2,
 } from 'lucide-react';
 import {
   applyTemplateReview, deleteTemplate, manageTemplates, rollbackTemplate, saveAsTemplate, templateMeta, templateReview, templateVersions,
   type ManagedTemplate, type ReviewChange, type TemplateReview, type TemplateVersion,
 } from '../../lib/ui/designer';
-import { Segment } from './controls';
+import { Modal, Segment, btnGhost, btnMain } from './controls';
 import { GRADIENT, input } from './util';
-
-function Modal({ title, subtitle, icon, onClose, children, footer, wide }: {
-  title: string; subtitle?: string; icon: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-      <div className={`w-full ${wide ? 'max-w-4xl' : 'max-w-xl'} max-h-[88vh] flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden`}>
-        <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-100">
-          <div className="h-9 w-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: GRADIENT }}>{icon}</div>
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-slate-800">{title}</h2>
-            {subtitle && <p className="text-xs text-slate-400 truncate">{subtitle}</p>}
-          </div>
-          <button onClick={onClose} className="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-50"><X size={18} /></button>
-        </div>
-        <div className="flex-1 overflow-auto px-6 py-5">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/60">{footer}</div>}
-      </div>
-    </div>
-  );
-}
-
-const btnGhost = 'px-4 py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50';
-const btnMain = 'flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium text-white disabled:opacity-50';
 
 // ── Save as template ────────────────────────────────────────────────────────
 export function SaveTemplateDialog({ screenId, screenTitle, linked, dirty, save, onClose, onSaved }: {

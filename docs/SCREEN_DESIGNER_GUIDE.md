@@ -220,6 +220,37 @@ What you bring in becomes draft changes, and the publish box opens. Check them, 
 
 ---
 
+## 2f. Add a totals card (button **Totals card**)
+
+A document's totals card is the block at the **top right**: the amounts above, and the amount the
+customer pays in large type at the bottom. It is not special — it is simply the one section that sits
+on **no tab**, holding a read-only field per amount, each one the total of a column of the items grid.
+
+Screens built from **Transaction** (or from a saved document template) come with it. For a screen
+that has an items grid but no card, the **Totals card** button at the top of the screen builds one:
+
+1. Pick the **grid** the amounts come from, and the card's **title** (what shows in its header; the
+   currency sits beside it).
+2. Each row — *Net Amount, Gross Amount, Discount, Tax* — is matched to a grid column for you.
+   Change any of them, or choose **leave this row out**. The **first** row is the amount payable.
+3. **Stored in** writes that total to a column of the header table on save, so reports and other
+   screens read it. Left as *Shown only*, the amount is worked out for display.
+4. Click **Add N rows**. They arrive as unsaved changes: look at the card in the **Builder**, then
+   **Save** and **Publish**.
+
+Two things to know:
+
+- A row whose column the screen hasn't got is left out. **Tax** usually is, until you switch on the
+  **Tax** behaviour (tab *Behaviours*), which fills a tax value per line; add the row afterwards.
+- A screen has only one card, so the button is hidden once it has one. To change a card you have,
+  edit its section in the **Builder** — **+ Calculated field** adds another amount, with a **Σ** total
+  over a grid column.
+
+The card's rows come from the built-in **Totals card** template (layout *panel*), so what it suggests
+is data, not code: the Templates manager lists it like any other.
+
+---
+
 ## 3. Shape the fields (tab **Fields**)
 
 Each row is one field. Change a value, then click **Save** at the top; the button shows how many changes are unsaved.

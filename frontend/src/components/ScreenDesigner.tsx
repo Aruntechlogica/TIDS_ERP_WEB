@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  Database, FileText, LayoutTemplate, Link2, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
+  Calculator, Database, FileText, LayoutTemplate, Link2, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
@@ -18,6 +18,7 @@ import { PANELS } from '../lib/ui/panels';
 import ScreenWizard from './ScreenWizard';
 import ScreenBuilder from './ScreenBuilder';
 import { ReviewDialog, SaveTemplateDialog, TemplatesManager } from './builder/templates';
+import { TotalsCardDialog } from './builder/totals';
 import { BehavioursTab } from './builder/behaviours';
 import { ActionsTab } from './builder/actions';
 
@@ -193,6 +194,7 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
   const [note, setNote] = useState<string | null>(null);   // non-null = publish box open
   const [saveTpl, setSaveTpl] = useState<{ linked: { id: string; name: string; version: number } | null } | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  const [totals, setTotals] = useState(false);
   const [focus, setFocus] = useState<(ProblemTarget & { n: number }) | null>(null);
   const focusN = useRef(0);
   /** Open "Save as template", offering to update the saved template this screen is linked to. */
@@ -346,6 +348,9 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
   if (!draft) return <Card><div className="h-full flex items-center justify-center text-slate-300"><Loader2 size={20} className="animate-spin" /></div></Card>;
 
   const s = draft.screen;
+  // The totals card totals a grid, and a screen has only one card: the section that sits on no tab.
+  const canAddCard = draft.sources.some(x => str(x.SRC_ROLE) !== 'MAIN')
+    && !draft.sections.some(x => str(x.SEC_KIND) === 'SECTION' && !x.SEC_PARENT_ID && !x.SEC_SRC && !x.SEC_COMPONENT);
   const tabs: { id: Tab; label: string; icon: ReactNode; count?: number }[] = [
     { id: 'builder', label: 'Builder', icon: <LayoutTemplate size={14} /> },
     { id: 'actions', label: 'Buttons', icon: <MousePointerClick size={14} />, count: draft.actions.length },
@@ -379,6 +384,12 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
         </div>
         {draft.published && (
           <Link to={`/ui/${id}`} target="_blank" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50"><ExternalLink size={14} /> Open</Link>
+        )}
+        {canAddCard && (
+          <button onClick={() => setTotals(true)} disabled={!!busy} title="Add the totals card: a row per amount, totalled from the items grid"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
+            <Calculator size={14} /> Totals card
+          </button>
         )}
         <button onClick={openSaveTemplate} disabled={!!busy} title="Save this screen as a reusable template" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm text-slate-600 border border-slate-200 hover:bg-slate-50 disabled:opacity-50">
           <LayoutTemplate size={14} /> Save as template
@@ -461,6 +472,13 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
             setSaveTpl(null);
             flash('ok', isNew ? `Saved as the template '${tid}' — it is in the New screen wizard now.` : `Template '${tid}' is now v${ver}. Screens built from it can review the changes.`);
             load(); onChanged();
+          }} />
+      )}
+      {totals && (
+        <TotalsCardDialog draft={draft} id={id} add={add} onClose={() => setTotals(false)}
+          onAdded={rows => {
+            setTotals(false);
+            flash('ok', `Totals card added with ${rows} row${rows === 1 ? '' : 's'} — look at it in the Builder, then Save.`);
           }} />
       )}
       {reviewing && (

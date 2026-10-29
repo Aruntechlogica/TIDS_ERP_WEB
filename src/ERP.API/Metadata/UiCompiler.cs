@@ -742,6 +742,18 @@ public sealed partial class UiCompiler
             if (props.Count != 1 || !UiLogic.Ops.Contains(props[0].Name))
             { issues.Error(where, $"not a JSON-Logic operator: {Trim(e.GetRawText())}"); return; }
             var (op, arg) = (props[0].Name, props[0].Value);
+            if (op == "sumOf")
+            {
+                // Its two arguments are plain strings, a line source and one of its columns — not
+                // {"var":…}, so they would otherwise go unchecked and silently total nothing.
+                var sumSrc = arg.ValueKind == JsonValueKind.Array && arg.GetArrayLength() == 2
+                    && arg[0].ValueKind == JsonValueKind.String && arg[1].ValueKind == JsonValueKind.String ? arg[0].GetString() : null;
+                if (sumSrc is null) issues.Error(where, $"total: name the grid and the column to add up, as [\"items\", \"amount\"] — got {Trim(arg.GetRawText())}");
+                else if (!srcs.ContainsKey(sumSrc)) issues.Error(where, $"totals '{sumSrc}', which is not a grid on this screen");
+                else if (fieldIds.GetValueOrDefault(sumSrc)?.Contains(arg[1].GetString()!) != true)
+                    issues.Error(where, $"totals '{arg[1].GetString()}', which is not a column of {sumSrc}");
+                return;
+            }
             if (op == "var")
             {
                 var name = arg.ValueKind == JsonValueKind.String ? arg.GetString()

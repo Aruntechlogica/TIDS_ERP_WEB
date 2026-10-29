@@ -69,6 +69,9 @@ public sealed partial class UiDesignerController
             {
                 id = r.Id, layout = r.Layout, name = r.NameEn, nameAr = r.NameAr, description = r.DescEn, icon = r.Icon,
                 version = r.Version, builtIn = r.SystemYn == "Y", slots,
+                // A PANEL has no slots: its block is dropped onto a screen that already exists, and the
+                // designer (not the wizard) reads its body to suggest what each row totals.
+                panel = r.Layout == "PANEL" ? body : null,
             };
         }));
     }
@@ -280,6 +283,12 @@ public sealed partial class UiDesignerController
         var tplId = (req.TemplateId ?? "").Trim();
         var all = await TemplatesAsync(ct);
         if (!all.TryGetValue(tplId, out var tpl)) { plan.Fatal = $"Template '{tplId}' does not exist."; return plan; }
+        if (tpl.Layout == "PANEL")
+        {
+            // A panel brings no table, so there is nothing to plan: it is added to a screen that already exists.
+            plan.Fatal = $"'{tpl.NameEn}' is added to a screen you already have, from the Screen Designer — not from the New screen wizard.";
+            return plan;
+        }
         plan.TemplateId = tpl.Id;
         plan.TemplateName = tpl.NameEn;
         plan.TemplateVersion = tpl.Version;
