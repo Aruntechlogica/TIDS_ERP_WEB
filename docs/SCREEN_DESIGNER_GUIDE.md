@@ -144,7 +144,33 @@ Changes collect in **Save N** at the top, exactly like the table views.
 
 ---
 
-## 2c. What the screen does on save (tab **Behaviours**)
+## 2c. Buttons on a record (tab **Buttons**)
+
+Beside Save and Close, a saved record can carry buttons of its own — **Confirm**, **Post**, **Print**. Until now each one had to be written in SQL; the **Buttons** tab adds them.
+
+Two kinds:
+
+| Button | What it does |
+|---|---|
+| **Run a database procedure** | Runs one of your existing PL/SQL procedures, e.g. `PROC_TIDS_OPR_CONFIRM`. |
+| **Open a document** | Opens what an address on the server returns — a print-out or PDF. Put a field in `{ }` and the record's value is used, e.g. `/api/invoices/{invhSysId}/print`. |
+
+**Adding a procedure button**
+1. Click **Run a database procedure**.
+2. **Search for the procedure** by name. Only procedures that exist in this schema are offered.
+3. Its **parameters appear by themselves**, with their types. For each one, say what fills it: a field of this record, a fixed value, the logged-in company or user, the menu's transaction code, today's date, or the date and time now. **Suggest** fills in the ones whose names match a column.
+4. Set the **label** (English and Arabic), an **icon** and the **order** on the form.
+5. **Ask first** gives a confirmation message, e.g. *"Confirm this invoice? It posts the stock."*
+6. **Only available when…** hides or greys the button by a condition, written as sentences — e.g. *Status is empty*, so Confirm only shows on a document that isn't confirmed yet.
+7. **Who can press it** ties the button to a menu permission (who may change, who may print…). The server checks it again when the button is pressed, so it can't be bypassed.
+
+Everything is checked when you publish: the procedure must exist, and **each parameter name must be one the procedure actually takes** — a typo is reported as *"PROC_X has no parameter 'NOPE' (it takes SOSYSID)"*, rather than failing later in front of a user. The condition and the fields are checked the same way.
+
+Buttons travel with a template saved from the screen, and the template review offers them like anything else.
+
+---
+
+## 2d. What the screen does on save (tab **Behaviours**)
 
 A transaction screen needs some logic on save. Until now each document type needed a developer for it; the **Behaviours** tab switches it on and maps it instead. Each card has a switch, plain choices (★ = needed), and **Suggest**, which fills the choices from the column names.
 
@@ -161,7 +187,7 @@ A transaction screen needs some logic on save. Until now each document type need
 
 ---
 
-## 2d. Your own templates
+## 2e. Your own templates
 
 ### Save a screen as a template
 Click **Save as template** at the top of a screen:

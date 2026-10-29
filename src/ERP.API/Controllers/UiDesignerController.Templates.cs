@@ -95,6 +95,38 @@ public sealed partial class UiDesignerController
         });
     }
 
+    /// <summary>
+    /// Stored procedures a button can run (Actions tab). Standalone procedures and the procedures
+    /// inside packages, named the way UI_ACTION.ACT_TARGET wants them: PROC_X or PKG.PROC_X.
+    /// </summary>
+    [HttpGet("procedures")]
+    public async Task<IActionResult> ProcedureList([FromQuery] string? q, CancellationToken ct) =>
+        Ok(await Rows("""
+            SELECT OBJECT_NAME || NVL2(PROCEDURE_NAME, '.' || PROCEDURE_NAME, '') AS NAME, OBJECT_TYPE AS KIND
+              FROM USER_PROCEDURES
+             WHERE OBJECT_TYPE IN ('PROCEDURE', 'PACKAGE')
+               AND (OBJECT_TYPE = 'PROCEDURE' OR PROCEDURE_NAME IS NOT NULL)
+               AND OBJECT_NAME || NVL2(PROCEDURE_NAME, '.' || PROCEDURE_NAME, '') LIKE :q
+             ORDER BY NAME FETCH FIRST 40 ROWS ONLY
+            """, new { q = $"%{(q ?? "").Trim().ToUpperInvariant()}%" }, ct));
+
+    /// <summary>One procedure's parameters, so the Actions tab can ask what each should be filled with.</summary>
+    [HttpGet("procedures/{name}/arguments")]
+    public async Task<IActionResult> ProcedureArguments(string name, CancellationToken ct)
+    {
+        var parts = (name ?? "").Trim().ToUpperInvariant().Split('.');
+        if (parts.Length > 2 || parts.Any(p => !IdentRx().IsMatch(p))) return BadRequest(new { message = "Not a procedure name." });
+        var (pkg, proc) = parts.Length == 2 ? (parts[0], parts[1]) : (null, parts[0]);
+        var args = await Rows("""
+            SELECT ARGUMENT_NAME AS NAME, DATA_TYPE AS DATATYPE, IN_OUT AS INOUT, POSITION
+              FROM USER_ARGUMENTS
+             WHERE OBJECT_NAME = :proc AND (:pkg IS NULL AND PACKAGE_NAME IS NULL OR PACKAGE_NAME = :pkg)
+               AND ARGUMENT_NAME IS NOT NULL
+             ORDER BY POSITION
+            """, new { proc, pkg }, ct);
+        return Ok(new { name = parts.Length == 2 ? $"{pkg}.{proc}" : proc, arguments = args });
+    }
+
     /// <summary>What the template would build from these tables: matched roles, keys, links, the other columns.</summary>
     [HttpPost("templates/plan")]
     public async Task<IActionResult> TemplatePlan([FromBody] TemplateRequest req, CancellationToken ct)
@@ -210,6 +242,19 @@ public sealed partial class UiDesignerController
             });
 
         foreach (var f in plan.Fields.Where(f => !f.Dropped)) InsertField(batch, scr, f, uid);
+
+        foreach (var act in plan.Actions.OfType<JsonObject>())
+            batch.Add("""
+                INSERT INTO UI_ACTION (ACT_SCR_ID, ACT_ID, ACT_LABEL_EN, ACT_LABEL_AR, ACT_ICON, ACT_PLACE, ACT_TYPE, ACT_TARGET,
+                                       ACT_PARAMS, ACT_CONFIRM_EN, ACT_ENABLE_RULE, ACT_PERM, ACT_SEQ, ACT_CR_UID)
+                VALUES (:scr, :id, :lbl, :lblAr, :icon, :place, :type, :target, :prm, :confirm, :enable, :perm, :seq, :p_uid)
+                """, new
+            {
+                scr, id = Str(act, "id"), lbl = Cut(Str(act, "label") ?? Str(act, "id")!, 60), lblAr = Str(act, "labelAr"),
+                icon = Str(act, "icon"), place = Str(act, "place") ?? "FORM", type = Str(act, "type"), target = Str(act, "target"),
+                prm = act["params"]?.ToJsonString(), confirm = Str(act, "confirm"), enable = act["enable"]?.ToJsonString(),
+                perm = Str(act, "perm") ?? "VIEW", seq = (int?)Num(act, "seq") ?? 0, p_uid = uid,
+            });
 
         if (!grid && menuId.Length > 0)
             batch.Add("""
@@ -485,6 +530,24 @@ public sealed partial class UiDesignerController
         foreach (var (pb, alias, _) in parts)
             foreach (var b in Arr(pb, "behaviours").OfType<JsonObject>())
                 if (await ResolveBehaviourAsync(b, alias) is { } rb) plan.Behaviours.Add(rb);
+        // Buttons: a button whose procedure parameters name a field this screen hasn't got is left out.
+        foreach (var (pb, alias, _) in parts)
+            foreach (var act in Arr(pb, "actions").OfType<JsonObject>())
+            {
+                var o = new JsonObject();
+                var ok = true;
+                foreach (var (k, v) in act)
+                {
+                    if (k is "params" or "enable")
+                    {
+                        if (Resolve(v, "main", alias, RoleId, SlotRef) is { } rv) o[k] = rv;
+                        else if (k == "params") ok = false;   // a parameter with nowhere to come from
+                    }
+                    else o[k] = v?.DeepClone();
+                }
+                if (ok) plan.Actions.Add(o);
+            }
+
         var filledByBehaviours = UiBehaviours.Filled(JsonDocument.Parse(plan.Behaviours.ToJsonString()).RootElement.Clone());
         foreach (var f in plan.Fields.Where(f => !f.Dropped && f.Virtual && !filledByBehaviours.Contains($"{f.Slot}.{f.Id}")))
         {
@@ -900,6 +963,7 @@ public sealed partial class UiDesignerController
         public List<string> Errors { get; } = [];
         public List<string> Warnings { get; } = [];
         public JsonArray Behaviours { get; } = [];
+        public JsonArray Actions { get; } = [];
     }
 
     private sealed class BSlot

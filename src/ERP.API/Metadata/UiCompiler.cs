@@ -487,6 +487,14 @@ public sealed partial class UiCompiler
         var procTargets = actRows.Where(a => a.ActType == "PROC").Select(a => Norm(a.Target)).ToList();
         var procs = procTargets.Count == 0 ? new HashSet<string>() :
             (await _sql.QueryAsync<string>(ProceduresSql, new { objs = procTargets.Select(p => p.Split('.')[0]).Distinct().ToList() }, ct)).ToHashSet();
+        // The IN parameters of each procedure a button runs, so a mistyped parameter is caught here, not at run time.
+        var procArgs = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        if (procTargets.Count > 0)
+            foreach (var g in (await _sql.QueryAsync<ProcArgRow>(ProcedureArgsSql,
+                         new { objs = procTargets.Select(p => p.Split('.')[^1]).Distinct().ToList() }, ct))
+                     .GroupBy(a => a.PackageName is null ? a.ObjectName : $"{a.PackageName}.{a.ObjectName}", StringComparer.Ordinal))
+                procArgs[g.Key] = g.Select(a => a.ArgumentName).ToHashSet(StringComparer.Ordinal);
+
         var navTargets = actRows.Where(a => a.ActType == "NAVIGATE").Select(a => a.Target).Distinct().ToList();
         var screens = navTargets.Count == 0 ? new HashSet<string>() :
             (await _sql.QueryAsync<string>(ScreenIdsSql, new { ids = navTargets }, ct)).ToHashSet();
@@ -519,8 +527,13 @@ public sealed partial class UiCompiler
             if (prm is { } pj) CheckActionParams(issues, where, pj, fieldIds.GetValueOrDefault("main") ?? []);
             // PROC params are bound by name (ARG => :value), so each key must be a plain argument name.
             if (a.ActType == "PROC" && prm is { ValueKind: JsonValueKind.Object } pn)
-                foreach (var p in pn.EnumerateObject().Where(p => !ArgRx().IsMatch(p.Name)))
-                    issues.Error(where, $"'{p.Name}' is not a procedure argument name");
+                foreach (var p in pn.EnumerateObject())
+                {
+                    if (!ArgRx().IsMatch(p.Name)) { issues.Error(where, $"'{p.Name}' is not a procedure argument name"); continue; }
+                    // Known procedure: the name must be one of its IN parameters, or the call fails at run time.
+                    if (procArgs.TryGetValue(target, out var known) && !known.Contains(p.Name))
+                        issues.Error(where, $"{target} has no parameter '{p.Name}' (it takes {(known.Count == 0 ? "none" : string.Join(", ", known.Order(StringComparer.Ordinal)))})");
+                }
             var enable = Json(issues, $"{where} enable rule", a.EnableRule);
             CheckLogic(issues, $"{where} enable rule", enable, "main", srcs, fieldIds);
             actions.Add(new UiActionDef
@@ -868,6 +881,13 @@ public sealed partial class UiCompiler
 
     // ── Draft rows (Dapper maps the upper-case aliases case-insensitively) ─────
 
+    private sealed class ProcArgRow
+    {
+        public string ObjectName { get; set; } = "";
+        public string? PackageName { get; set; }
+        public string ArgumentName { get; set; } = "";
+    }
+
     private sealed class ScreenRow
     {
         public string Id { get; set; } = "";
@@ -1131,6 +1151,11 @@ public sealed partial class UiCompiler
     private const string ProceduresSql = """
         SELECT OBJECT_NAME || NVL2(PROCEDURE_NAME, '.' || PROCEDURE_NAME, '')
           FROM USER_PROCEDURES WHERE OBJECT_TYPE IN ('PROCEDURE', 'PACKAGE') AND OBJECT_NAME IN :objs
+        """;
+
+    private const string ProcedureArgsSql = """
+        SELECT OBJECT_NAME AS ObjectName, PACKAGE_NAME AS PackageName, ARGUMENT_NAME AS ArgumentName
+          FROM USER_ARGUMENTS WHERE OBJECT_NAME IN :objs AND ARGUMENT_NAME IS NOT NULL AND IN_OUT = 'IN'
         """;
 
     private const string ScreenIdsSql = "SELECT SCR_ID FROM UI_SCREEN WHERE SCR_ID IN :ids";

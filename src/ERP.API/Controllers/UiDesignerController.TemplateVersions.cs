@@ -130,6 +130,7 @@ public sealed partial class UiDesignerController
         var sources = await Rows("SELECT * FROM UI_SOURCE WHERE SRC_SCR_ID = :scr ORDER BY CASE SRC_ROLE WHEN 'MAIN' THEN 0 ELSE 1 END, SRC_SEQ, SRC_ID", new { scr }, ct);
         var sections = await Rows("SELECT * FROM UI_SECTION WHERE SEC_SCR_ID = :scr ORDER BY SEC_SEQ, SEC_ID", new { scr }, ct);
         var fields = await Rows("SELECT * FROM UI_FIELD WHERE FLD_SCR_ID = :scr ORDER BY FLD_SRC, FLD_SEQ, FLD_ID", new { scr }, ct);
+        var actRows = await Rows("SELECT * FROM UI_ACTION WHERE ACT_SCR_ID = :scr ORDER BY ACT_SEQ, ACT_ID", new { scr }, ct);
         if (sources.Count == 0) return (null, "The screen has no tables.");
         var kind = Str(screen, "SCR_KIND") ?? "MASTER";
         if (kind is not ("MASTER" or "DOCUMENT")) return (null, "Only master and transaction screens can become templates.");
@@ -229,6 +230,20 @@ public sealed partial class UiDesignerController
             tFields.Add(o);
         }
 
+        var tActions = new JsonArray();
+        foreach (var act in actRows)
+        {
+            var o = new JsonObject { ["id"] = Str(act, "ACT_ID"), ["type"] = Str(act, "ACT_TYPE"), ["target"] = Str(act, "ACT_TARGET") };
+            void S(string key, string col) { if (Str(act, col) is { Length: > 0 } v) o[key] = v; }
+            S("label", "ACT_LABEL_EN"); S("labelAr", "ACT_LABEL_AR"); S("icon", "ACT_ICON"); S("place", "ACT_PLACE");
+            S("confirm", "ACT_CONFIRM_EN"); S("perm", "ACT_PERM");
+            o["seq"] = Dec(act.GetValueOrDefault("ACT_SEQ")) ?? 0;
+            // "params" maps the procedure's argument names to field values: the names stay, the values become roles.
+            if (JsonCol(act, "ACT_PARAMS", "main") is { } prm) o["params"] = prm;
+            if (JsonCol(act, "ACT_ENABLE_RULE", "main") is { } en) o["enable"] = en;
+            tActions.Add(o);
+        }
+
         var tSections = new JsonArray();
         foreach (var s in sections.Where(s => Str(s, "SEC_FRZ_FLAG") != "Y" && Str(s, "SEC_COMPONENT") is null))
         {
@@ -268,6 +283,7 @@ public sealed partial class UiDesignerController
             ["fromScreen"] = scr,
             ["slots"] = slots, ["sections"] = tSections, ["fields"] = tFields, ["rest"] = rest,
             ["behaviours"] = screenBehaviours is null ? null : Tokenize(screenBehaviours, "main"),
+            ["actions"] = tActions.Count > 0 ? tActions : null,
         };
         return (body, kind == "DOCUMENT" ? "TRANSACTION" : "MASTER");
     }
@@ -373,7 +389,7 @@ public sealed partial class UiDesignerController
         var applied = 0;
         var skipped = new List<string>();
         // Sections before fields (a new field may sit in a new section); tabs before their sections.
-        foreach (var c in review.Changes.Where(c => want.Contains(c.Id)).OrderBy(c => c.What == "section" ? c.Kind == "add" && c.SectionKind == "TAB" ? 0 : 1 : 2))
+        foreach (var c in review.Changes.Where(c => want.Contains(c.Id)).OrderBy(c => c.What == "section" ? c.Kind == "add" && c.SectionKind == "TAB" ? 0 : 1 : c.What == "action" ? 3 : 2))
         {
             if (!c.Applicable) { skipped.Add($"{c.Label}: {c.Note}"); continue; }
             // A new field whose new section wasn't brought in goes to the top of the form instead.
@@ -582,6 +598,60 @@ public sealed partial class UiDesignerController
             review.Changes.Add(c);
         }
 
+        // ── Buttons ──
+        var oldActs = ActionsOf(oldText is null ? null : JsonNode.Parse(oldText)!.AsObject());
+        var newActs = ActionsOf(newBody);
+        var screenActs = (await Rows("SELECT ACT_ID FROM UI_ACTION WHERE ACT_SCR_ID = :scr", new { scr }, ct))
+            .Select(r => Str(r, "ACT_ID")!).ToHashSet(StringComparer.Ordinal);
+        foreach (var (actId, na) in newActs)
+        {
+            var label = Str(na, "label") ?? actId;
+            if (!oldActs.TryGetValue(actId, out var oa))
+            {
+                var c = new ReviewChange { Id = $"a:{actId}", Kind = "add", What = "action", Label = label };
+                var planned = plan.Actions.OfType<JsonObject>().FirstOrDefault(x => Str(x, "id") == actId);
+                if (screenActs.Contains(actId)) { c.Applicable = false; c.Note = "already on the screen"; }
+                else if (planned is null) { c.Applicable = false; c.Note = "it needs fields this screen hasn't got"; }
+                else c.Apply = (b, uid) => b.Add("""
+                    INSERT INTO UI_ACTION (ACT_SCR_ID, ACT_ID, ACT_LABEL_EN, ACT_LABEL_AR, ACT_ICON, ACT_PLACE, ACT_TYPE, ACT_TARGET,
+                                           ACT_PARAMS, ACT_CONFIRM_EN, ACT_ENABLE_RULE, ACT_PERM, ACT_SEQ, ACT_CR_UID)
+                    VALUES (:scr, :id, :lbl, :lblAr, :icon, :place, :type, :target, :prm, :confirm, :enable, :perm, :seq, :p_uid)
+                    """, new
+                {
+                    scr, id = actId, lbl = Cut(Str(planned, "label") ?? actId, 60), lblAr = Str(planned, "labelAr"), icon = Str(planned, "icon"),
+                    place = Str(planned, "place") ?? "FORM", type = Str(planned, "type"), target = Str(planned, "target"),
+                    prm = planned["params"]?.ToJsonString(), confirm = Str(planned, "confirm"), enable = planned["enable"]?.ToJsonString(),
+                    perm = Str(planned, "perm") ?? "VIEW", seq = (int?)Num(planned, "seq") ?? 0, p_uid = uid,
+                });
+                review.Changes.Add(c);
+                continue;
+            }
+            if (JsonNode.DeepEquals(na, oa)) continue;
+            var ch = new ReviewChange { Id = $"a:{actId}", Kind = "change", What = "action", Label = label, Props = ["what the button does"] };
+            var pl = plan.Actions.OfType<JsonObject>().FirstOrDefault(x => Str(x, "id") == actId);
+            if (!screenActs.Contains(actId) || pl is null) { ch.Applicable = false; ch.Note = "not on the screen"; }
+            else ch.Apply = (b, uid) => b.Add("""
+                UPDATE UI_ACTION SET ACT_LABEL_EN = :lbl, ACT_LABEL_AR = :lblAr, ACT_ICON = :icon, ACT_PLACE = :place, ACT_TYPE = :type,
+                       ACT_TARGET = :target, ACT_PARAMS = :prm, ACT_CONFIRM_EN = :confirm, ACT_ENABLE_RULE = :enable, ACT_PERM = :perm,
+                       ACT_SEQ = :seq, ACT_UPD_UID = :p_uid, ACT_UPD_DT = SYSDATE
+                 WHERE ACT_SCR_ID = :scr AND ACT_ID = :id
+                """, new
+            {
+                scr, id = actId, lbl = Cut(Str(pl, "label") ?? actId, 60), lblAr = Str(pl, "labelAr"), icon = Str(pl, "icon"),
+                place = Str(pl, "place") ?? "FORM", type = Str(pl, "type"), target = Str(pl, "target"),
+                prm = pl["params"]?.ToJsonString(), confirm = Str(pl, "confirm"), enable = pl["enable"]?.ToJsonString(),
+                perm = Str(pl, "perm") ?? "VIEW", seq = (int?)Num(pl, "seq") ?? 0, p_uid = uid,
+            });
+            review.Changes.Add(ch);
+        }
+        foreach (var (actId, oa) in oldActs.Where(kv => !newActs.ContainsKey(kv.Key)))
+        {
+            var c = new ReviewChange { Id = $"a:{actId}", Kind = "remove", What = "action", Label = Str(oa, "label") ?? actId };
+            if (!screenActs.Contains(actId)) { c.Applicable = false; c.Note = "not on the screen"; }
+            else { c.Note = "the button is removed from this screen"; c.Apply = (b, _) => b.Add("DELETE FROM UI_ACTION WHERE ACT_SCR_ID = :scr AND ACT_ID = :id", new { scr, id = actId }); }
+            review.Changes.Add(c);
+        }
+
         // ── Behaviours: one item, the template's set resolved for this screen ──
         var oldB = BehavioursOf(oldText is null ? null : JsonNode.Parse(oldText)!.AsObject(), all);
         var newB = BehavioursOf(newBody, all);
@@ -613,6 +683,15 @@ public sealed partial class UiDesignerController
             changes = review.Changes.Select(c => new { c.Id, c.Kind, c.What, c.Label, c.Slot, c.Props, c.Applicable, c.Note }),
         };
         return review;
+    }
+
+    /// <summary>A template body's buttons, by id.</summary>
+    private static Dictionary<string, JsonObject> ActionsOf(JsonObject? body)
+    {
+        var map = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var a in Arr(body, "actions").OfType<JsonObject>())
+            if (Str(a, "id") is { } id) map[id] = a;
+        return map;
     }
 
     /// <summary>A template body's behaviours with its grid templates' ones (under their slot) — compared as a whole.</summary>

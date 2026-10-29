@@ -1,16 +1,16 @@
-# Graph Report - great-mcclintock-67bcb3  (2026-10-28)
+# Graph Report - great-mcclintock-67bcb3  (2026-10-29)
 
 ## Corpus Check
-- 332 files · ~449,528 words
+- 333 files · ~453,290 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 3406 nodes · 7270 edges · 246 communities (172 shown, 74 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 447 edges (avg confidence: 0.79)
+- 3425 nodes · 7347 edges · 229 communities (178 shown, 51 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 455 edges (avg confidence: 0.79)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f93d71b0`
+- Built from commit: `8f362b3f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -187,36 +187,19 @@
 - OmUom
 - OmCustGroupType
 - OmCustomer
-- OmCustPaymentTerm
 - OtGrHead
-- OmItemType
-- OmItem
-- OmItemGroupDivision
-- OtInvoiceTax
 - npm
 - npx
 - rules/graphify.md
 - CLAUDE.md
 - corepack
-- OmItemUom
-- OmSalesman
-- OmItemUomBarcode
 - OmPriceList
 - OmSuppBank
 - OmSuppItem
-- OmSalesmanComp
-- OmSupplier
-- OmSuppTerm
-- OtCustSaleRetItem
-- OsStkLedger
-- OtCustSaleRetTax
 - AGENTS.md
-- OtGrExp
 - OtGrItem
-- OtInvoiceItem
 - OtInvoiceTax
 - OmCustPayType
-- OmItemUomBarcode
 
 ## God Nodes (most connected - your core abstractions)
 1. `Node.js Changelog` - 315 edges
@@ -226,9 +209,9 @@
 5. `InvoiceController` - 51 edges
 6. `ERP.Application.Common.Interfaces` - 47 edges
 7. `getToken()` - 44 edges
-8. `UiCompiler` - 43 edges
+8. `UiCompiler` - 44 edges
 9. `IApplicationDbContext` - 42 edges
-10. `UiDesignerController` - 39 edges
+10. `UiDesignerController` - 41 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `CompanySwitcher()` --indirect_call--> `q()`  [INFERRED]
@@ -245,11 +228,11 @@
 ## Import Cycles
 - None detected.
 
-## Communities (246 total, 74 thin omitted)
+## Communities (229 total, 51 thin omitted)
 
 ### Community 0 - ".Success"
-Cohesion: 0.29
-Nodes (3): ERPDbContext, IApplicationDbContext, IdentityDbContext
+Cohesion: 0.14
+Nodes (7): AggregateRoot, AuditableEntity, IMultiTenant, Entity, ERPDbContext, IApplicationDbContext, IdentityDbContext
 
 ### Community 1 - "TIDS_ERP_WEB/frontend/src/components/Login.tsx"
 Cohesion: 0.10
@@ -260,12 +243,12 @@ Cohesion: 0.10
 Nodes (24): TableInput(), LookupWizard(), Choice, ICONS, NameStep(), ScreenWizard(), STEPS, TablePicker() (+16 more)
 
 ### Community 3 - "AuthService"
-Cohesion: 0.20
-Nodes (5): AdmLoginRequest, AuthController, GeneratePasswordRequest, AuthService, IAuthService
+Cohesion: 0.13
+Nodes (7): AdmLoginRequest, AuthController, GeneratePasswordRequest, AuthService, ControllerBase, IAuthService, MenuController
 
 ### Community 4 - "AggregateRoot"
-Cohesion: 0.29
-Nodes (4): AggregateRoot, AuditableEntity, IMultiTenant, Entity
+Cohesion: 0.17
+Nodes (11): Description, IHttpContextAccessor, McpServerTool, CancellationToken, JsonElement, Task, ErpMcpTools, Guid (+3 more)
 
 ### Community 5 - ".MapResult"
 Cohesion: 0.21
@@ -281,7 +264,7 @@ Nodes (5): Icon, isActive, location, navigation, [sidebarOpen, setSidebarOpen]
 
 ### Community 11 - "Entity"
 Cohesion: 0.07
-Nodes (31): Fold(), Group(), Segment(), TextIn(), Toggle(), formulaInputs(), DepRow, FillAdder() (+23 more)
+Nodes (31): Fold(), Group(), Segment(), TextIn(), Toggle(), DepRow, FillAdder(), FillRow (+23 more)
 
 ### Community 13 - "TIDS_ERP_WEB/frontend/src/components/Dashboard.tsx"
 Cohesion: 0.50
@@ -292,64 +275,64 @@ Cohesion: 0.01
 Nodes (315): 2009.06.11, Version 0.0.3, 2009.06.13, Version 0.0.4, 2009.06.18, Version 0.0.5, 2009.06.24, Version 0.0.6, 2009.06.30, Version 0.1.0, 2009.07.27, Version 0.1.1, 2009.08.01, Version 0.1.2, 2009.08.06, Version 0.1.3 (+307 more)
 
 ### Community 71 - ".Ok"
-Cohesion: 0.16
-Nodes (13): CancellationToken, HttpDelete, HttpGet, HttpPost, IActionResult, string, Task, AddCustCompDivnDto (+5 more)
+Cohesion: 0.12
+Nodes (21): CancellationToken, DateTime, HttpDelete, HttpGet, HttpPost, IActionResult, lines, net (+13 more)
 
 ### Community 72 - "UiDesignerController"
-Cohesion: 0.20
-Nodes (11): Alias, GenColumn, GridSlot, Body, Dictionary, Func, GenFk, HashSet (+3 more)
+Cohesion: 0.12
+Nodes (18): Alias, BExtra, BSection, BSlot, GenColumn, GridSlot, SqlBatch, BField (+10 more)
 
 ### Community 73 - "MenusController"
-Cohesion: 0.08
-Nodes (28): Authorize, HttpGet, HttpPost, HttpPut, IActionResult, List, string, Task (+20 more)
+Cohesion: 0.15
+Nodes (15): Authorize, HttpGet, HttpPost, HttpPut, IActionResult, List, string, Task (+7 more)
 
 ### Community 74 - ".NotFound"
 Cohesion: 0.14
 Nodes (21): CancellationToken, DateTime, HttpDelete, HttpGet, HttpPost, HttpPut, IActionResult, lines (+13 more)
 
 ### Community 75 - "UiCompiler"
-Cohesion: 0.07
-Nodes (34): Issues, JavaScriptEncoder, JsonSerializerOptions, Source, CancellationToken, Field, Func, GeneratedRegex (+26 more)
+Cohesion: 0.12
+Nodes (16): IReadOnlyDictionary, long, string, ActionRow, ColumnRow, FieldRow, IndexLeadRow, LookupRow (+8 more)
 
 ### Community 76 - "SalesInvoice.tsx"
-Cohesion: 0.12
-Nodes (37): InvoiceForm(), ReturnForm(), addCustomerCompanyDivision(), api(), cached(), confirmInvoice(), createInvoice(), EligibleCustomer (+29 more)
+Cohesion: 0.10
+Nodes (43): InvoiceForm(), SalesOrderForm(), ReturnForm(), clearDirty(), entries, registerDirty(), addCustomerCompanyDivision(), api() (+35 more)
 
 ### Community 77 - "UiDesignerController"
-Cohesion: 0.06
-Nodes (37): ERP.API.Mcp, ERP.API.Ai, Description, HttpContext, IApplicationBuilder, McpServerTool, CancellationToken, IConfiguration (+29 more)
+Cohesion: 0.26
+Nodes (12): CancellationToken, IConfiguration, IHttpClientFactory, ILogger, IReadOnlyList, List, Task, AiAssistant (+4 more)
 
 ### Community 78 - "SalesReturn.tsx"
-Cohesion: 0.09
-Nodes (46): asStr(), csvCell(), DATE_PRESETS, DateFilterModal(), DatePreset, dateRangeFor(), emptyHeader(), formatPrettyDate() (+38 more)
+Cohesion: 0.08
+Nodes (47): asStr(), csvCell(), DATE_PRESETS, DateFilterModal(), DatePreset, dateRangeFor(), emptyHeader(), formatPrettyDate() (+39 more)
 
 ### Community 79 - "UiFieldError"
 Cohesion: 0.07
 Nodes (46): Fields, Action, Func, GeneratedRegex, HashSet, IDictionary, IEnumerable, IReadOnlyDictionary (+38 more)
 
 ### Community 80 - "ERP.Domain.Entities"
-Cohesion: 0.06
-Nodes (26): ERP.Domain.Entities, DbSet, IApplicationDbContext, AdmClient, AdmClientMenu, AdmCompanyMenu, AdmGroup, DateTime (+18 more)
+Cohesion: 0.04
+Nodes (37): ERP.Domain.Entities, DbSet, IApplicationDbContext, AdmClient, AdmClientMenu, AdmCompanyMenu, AdmGroup, DateTime (+29 more)
 
 ### Community 81 - "master.ts"
 Cohesion: 0.12
-Nodes (34): asStr(), blankRow(), DivisionDepartments(), KEY_FIELDS, asNum(), asStr(), ItemChildren(), NAV_META (+26 more)
+Nodes (35): asStr(), blankRow(), DivisionDepartments(), KEY_FIELDS, asNum(), asStr(), ItemChildren(), NAV_META (+27 more)
 
 ### Community 82 - "frontend/src/App.tsx"
-Cohesion: 0.13
-Nodes (25): MetaFormRoute(), MetaListRoute(), useScreen(), getActiveCompCode(), MasterPage, seed(), today(), toMasterConfig() (+17 more)
+Cohesion: 0.14
+Nodes (25): MetaFormRoute(), MetaListRoute(), useScreen(), getUserId(), getActiveCompCode(), seed(), today(), toMasterConfig() (+17 more)
 
 ### Community 83 - "MasterController"
-Cohesion: 0.13
-Nodes (18): char, hasMore, rows, SaveError, Dictionary, HttpDelete, HttpGet, HttpPost (+10 more)
+Cohesion: 0.11
+Nodes (24): char, hasMore, Label, rows, SaveError, Dictionary, Field, HttpDelete (+16 more)
 
 ### Community 84 - "devDependencies"
 Cohesion: 0.04
 Nodes (47): eslint, @eslint/js, eslint-plugin-react-hooks, eslint-plugin-react-refresh, dependencies, lucide-react, react, react-dom (+39 more)
 
 ### Community 85 - "ERPDbContext"
-Cohesion: 0.05
-Nodes (25): IdentityRole, IPublisher, ModelBuilder, DateTime, OmCustCompDivn, DateTime, OmCustCompPriceList, DateTime (+17 more)
+Cohesion: 0.02
+Nodes (58): IdentityRole, IPublisher, ModelBuilder, DateTime, FmCurrency, DateTime, FmMainAccount, DateTime (+50 more)
 
 ### Community 86 - "AiChat"
 Cohesion: 0.10
@@ -361,39 +344,39 @@ Nodes (18): asStr(), Cell(), emptyForm(), FieldInput(), groupFields(), Lines, Ma
 
 ### Community 88 - "menus.ts"
 Cohesion: 0.14
-Nodes (33): blank(), MenuEntryForm(), Props, toOptions(), emptyPerm(), MenuManagement(), PERM_FIELDS, PermKey (+25 more)
+Nodes (34): blank(), MenuEntryForm(), Props, toOptions(), emptyPerm(), MenuManagement(), PERM_FIELDS, PermKey (+26 more)
 
 ### Community 89 - "UiDataEngine"
-Cohesion: 0.11
-Nodes (21): ConditionalWeakTable, ScreenPlan, Action, Dictionary, Error, Exception, Func, IDictionary (+13 more)
+Cohesion: 0.14
+Nodes (16): ConditionalWeakTable, Dictionary, Error, Func, IMemoryCache, int, JsonElement, long (+8 more)
 
 ### Community 90 - "getToken"
 Cohesion: 0.15
 Nodes (20): App(), ProfileDialog(), Props, clearRememberedUser(), getRememberedUser(), setRememberedUser(), api(), b64ToBuf() (+12 more)
 
 ### Community 91 - "SalesOrder.tsx"
-Cohesion: 0.15
-Nodes (29): asStr(), creditLimitOf(), CSV_COLS, csvCell(), htmlEsc(), InlineSoTax(), money(), num() (+21 more)
+Cohesion: 0.13
+Nodes (28): asStr(), creditLimitOf(), CSV_COLS, csvCell(), htmlEsc(), InlineSoTax(), money(), num() (+20 more)
 
 ### Community 92 - "DapperSqlQuery"
 Cohesion: 0.17
 Nodes (17): Add, B, BehavioursTab(), byColumn(), colOpts(), Ctx, Edit, fieldOpts() (+9 more)
 
 ### Community 93 - "AiAssistant"
-Cohesion: 0.20
-Nodes (10): P, CancellationToken, DynamicParameters, GeneratedRegex, List, Regex, Task, UiDataResult (+2 more)
+Cohesion: 0.18
+Nodes (12): P, Action, CancellationToken, DynamicParameters, IDictionary, IEnumerable, IReadOnlyList, List (+4 more)
 
 ### Community 94 - ".DeleteAsync"
-Cohesion: 0.12
+Cohesion: 0.11
 Nodes (23): GenerateRequest, RowRequest, CancellationToken, Dictionary, DynamicParameters, GeneratedRegex, GenFk, HttpDelete (+15 more)
 
 ### Community 95 - "frontend/src/components/MainLayout.tsx"
 Cohesion: 0.13
-Nodes (25): cacheKeyFor(), hrefFor(), MainLayout(), MenuNode, readMenuCache(), writeMenuCache(), basePath(), MenuTabs() (+17 more)
+Nodes (23): cacheKeyFor(), hrefFor(), MainLayout(), MenuNode, readMenuCache(), writeMenuCache(), basePath(), MenuTabs() (+15 more)
 
 ### Community 96 - "MaterialReceiptController"
-Cohesion: 0.13
-Nodes (20): CancellationToken, DateTime, HttpDelete, HttpGet, HttpPost, HttpPut, IActionResult, lines (+12 more)
+Cohesion: 0.18
+Nodes (16): CancellationToken, DateTime, HttpDelete, HttpGet, HttpPost, HttpPut, IActionResult, lines (+8 more)
 
 ### Community 97 - "MasterMcpService"
 Cohesion: 0.13
@@ -404,8 +387,8 @@ Cohesion: 0.07
 Nodes (33): Preview(), Add, addRow(), camel(), Change, dropRow(), Edit, FieldsTab() (+25 more)
 
 ### Community 99 - "MaterialReceipt.tsx"
-Cohesion: 0.17
-Nodes (23): asStr(), MaterialReceipt(), money(), MrvForm(), num(), Opt, today(), fetchLocations() (+15 more)
+Cohesion: 0.19
+Nodes (21): asStr(), MaterialReceipt(), money(), MrvForm(), num(), Opt, today(), fetchLocations() (+13 more)
 
 ### Community 100 - "MetadataStore"
 Cohesion: 0.11
@@ -417,11 +400,11 @@ Nodes (23): DivOpt, EditTarget, emptyForm(), LocOpt, UserFormModal(), UserManage
 
 ### Community 102 - "ERP.SharedKernel"
 Cohesion: 0.10
-Nodes (12): Branch, Guid, IReadOnlyCollection, List, Company, DateTime, Guid, ApplicationUser (+4 more)
+Nodes (13): Guid, Branch, Guid, IReadOnlyCollection, List, Company, DateTime, Guid (+5 more)
 
 ### Community 103 - "UiScreenDef"
-Cohesion: 0.18
-Nodes (15): AuthenticatorAssertionRawResponse, AuthenticatorAttestationRawResponse, IFido2, AllowAnonymous, Authorize, HttpDelete, HttpGet, HttpPost (+7 more)
+Cohesion: 0.16
+Nodes (17): AuthenticatorAssertionRawResponse, AuthenticatorAttestationRawResponse, IFido2, AllowAnonymous, Authorize, HttpDelete, HttpGet, HttpPost (+9 more)
 
 ### Community 104 - "companies.ts"
 Cohesion: 0.16
@@ -432,24 +415,24 @@ Cohesion: 0.08
 Nodes (24): compilerOptions, allowImportingTsExtensions, erasableSyntaxOnly, jsx, lib, module, moduleDetection, moduleResolution (+16 more)
 
 ### Community 106 - "Result"
-Cohesion: 0.18
-Nodes (9): RoleManager, DateTime, Guid, IJwtTokenGenerator, Guid, ERPDbContext, Task, IdentityService (+1 more)
+Cohesion: 0.21
+Nodes (8): RoleManager, DateTime, Guid, IJwtTokenGenerator, ERPDbContext, Task, IdentityService, UserManager
 
 ### Community 107 - ".MapResult"
-Cohesion: 0.25
-Nodes (8): IRequest, CancellationToken, Task, GetCompanyByIdQuery, GetCompanyByIdQueryHandler, CompanyDto, CreateCompanyRequest, UpdateCompanyRequest
+Cohesion: 0.18
+Nodes (14): ERP.API.Ai, CancellationToken, Dictionary, HttpGet, HttpPost, IActionResult, JsonElement, List (+6 more)
 
 ### Community 108 - "Node.js"
 Cohesion: 0.08
 Nodes (23): API documentation, Building Node.js, Collaborator emeriti, Collaborators, Contributing to Node.js, Current and LTS releases, Current project team members, Download (+15 more)
 
 ### Community 109 - "WebAuthnController"
-Cohesion: 0.19
-Nodes (20): SourceRow, Dictionary, SrcBuild, IReadOnlyDictionary, IReadOnlyList, JsonElement, LocalText, UiActionDef (+12 more)
+Cohesion: 0.16
+Nodes (21): SourceRow, Dictionary, HashSet, SrcBuild, IReadOnlyDictionary, IReadOnlyList, JsonElement, LocalText (+13 more)
 
 ### Community 110 - "ERP.Application.Common.Interfaces"
-Cohesion: 0.10
-Nodes (15): ERP.API.Controllers, ERP.API.Metadata, ERP.Identity, ERP.Persistence.Services, ERP.Persistence, ERP.Application.Common.Interfaces, ERP.API.Masters, SelectCompanyRequest (+7 more)
+Cohesion: 0.08
+Nodes (16): ERP.API.Controllers, ERP.API.Metadata, ERP.Identity, ERP.Persistence.Services, ERP.Application.Companies.Queries.GetCompanyById, ERP.Persistence, ERP.Application.Common.Interfaces, ERP.Application.Companies.Commands.CreateCompany (+8 more)
 
 ### Community 111 - "Metadata-Driven UI — Plan"
 Cohesion: 0.09
@@ -465,7 +448,7 @@ Nodes (20): 1. ERP‑as‑MCP‑server (`ErpMcpTools`), 2. Oracle developer MCP 
 
 ### Community 114 - "ScreenWizard.tsx"
 Cohesion: 0.12
-Nodes (29): KIND, ReviewDialog(), SaveTemplateDialog(), TemplatesManager(), HistoryTab(), api(), getMaster(), listMasterPage() (+21 more)
+Nodes (28): KIND, ReviewDialog(), SaveTemplateDialog(), TemplatesManager(), HistoryTab(), api(), getMaster(), listMasterPage() (+20 more)
 
 ### Community 115 - "compilerOptions"
 Cohesion: 0.10
@@ -488,12 +471,12 @@ Cohesion: 0.21
 Nodes (15): AddCustCompDivnDto, CancellationToken, DateTime, HttpDelete, HttpGet, HttpPost, HttpPut, IActionResult (+7 more)
 
 ### Community 120 - "src/ERP.Infrastructure/DependencyInjection.cs"
-Cohesion: 0.09
-Nodes (22): ItemSnap, DateTime, Exception, HttpPut, lines, List, net, Queue (+14 more)
+Cohesion: 0.15
+Nodes (12): ItemSnap, Exception, HttpPut, List, DivisionOpt, EligibleCustomer, InvoiceDto, InvoiceItemDto (+4 more)
 
 ### Community 121 - "menuRoutes.ts"
-Cohesion: 0.10
-Nodes (35): asStr(), creditLimitOf(), CSV_COLS, csvCell(), DATE_PRESETS, DateFilterModal(), DatePreset, dateRangeFor() (+27 more)
+Cohesion: 0.12
+Nodes (31): asStr(), creditLimitOf(), CSV_COLS, csvCell(), DATE_PRESETS, DateFilterModal(), DatePreset, dateRangeFor() (+23 more)
 
 ### Community 122 - "UiResolver.cs"
 Cohesion: 0.15
@@ -505,11 +488,11 @@ Nodes (10): CancellationToken, DateTime, ILogger, IReadOnlyList, string, Task, A
 
 ### Community 124 - "IAuthService"
 Cohesion: 0.07
-Nodes (31): CommandDefinition, IDbConnection, IDbTransaction, CancellationToken, HttpGet, IActionResult, Task, CancellationToken (+23 more)
+Nodes (32): CommandDefinition, IDbConnection, IDbTransaction, CancellationToken, HttpGet, IActionResult, IWebHostEnvironment, string (+24 more)
 
 ### Community 125 - "ERP.Contracts"
-Cohesion: 0.19
-Nodes (11): ERP.Application.Branches.Queries.GetBranches, ERP.Application.Branches.Commands.CreateBranch, ERP.Contracts, CancellationToken, IReadOnlyList, Task, GetBranchesQuery, GetBranchesQueryHandler (+3 more)
+Cohesion: 0.18
+Nodes (10): CreateBranchCommandHandler, GetBranchesQueryHandler, GetCompanyByIdQueryHandler, IRequestHandler, CancellationToken, IReadOnlyList, Task, GetBranchesQuery (+2 more)
 
 ### Community 126 - "http"
 Cohesion: 0.13
@@ -532,72 +515,72 @@ Cohesion: 0.28
 Nodes (11): CancellationToken, Dictionary, Func, HttpDelete, HttpGet, HttpPost, HttpPut, IActionResult (+3 more)
 
 ### Community 131 - "IRequestHandler"
-Cohesion: 0.19
-Nodes (5): AbstractValidator, CreateBranchCommandHandler, CreateBranchCommandValidator, CreateCompanyCommandHandler, CreateCompanyCommandValidator
+Cohesion: 0.18
+Nodes (4): CreateCompanyCommandHandler, IdentityService, IIdentityService, Result
 
 ### Community 132 - "TIDS ERP — MCP Integration"
 Cohesion: 0.14
 Nodes (13): 1. What it is, 2. Endpoint & URL, 3. Authentication, 4. Tools exposed, 5. Safety model, 6. Connecting a client, 7. Operations checklist, 8. Extending the tool surface (+5 more)
 
 ### Community 133 - "Screen Designer — create a screen and put it on a menu"
-Cohesion: 0.08
-Nodes (25): 10. Quick checklist, 1. Before you start, 2. Create the screen from a template, 2b. Design it visually (tab **Builder**), 2c. What the screen does on save (tab **Behaviours**), 2d. Your own templates, 3. Shape the fields (tab **Fields**), 4. Arrange the layout (tab **Layout**) (+17 more)
+Cohesion: 0.07
+Nodes (26): 10. Quick checklist, 1. Before you start, 2. Create the screen from a template, 2b. Design it visually (tab **Builder**), 2c. Buttons on a record (tab **Buttons**), 2d. What the screen does on save (tab **Behaviours**), 2e. Your own templates, 3. Shape the fields (tab **Fields**) (+18 more)
 
 ### Community 134 - "dashboard.ts"
 Cohesion: 0.17
 Nodes (11): Dashboard(), DashboardCharts, DIST_COLORS, pct(), api(), DashboardSummary, DistributionSlice, fetchDashboard() (+3 more)
 
 ### Community 135 - "ICurrentUserService"
-Cohesion: 0.15
-Nodes (10): IHttpContextAccessor, CancellationToken, HttpGet, IActionResult, Task, DashboardController, Guid, ICurrentUserService (+2 more)
+Cohesion: 0.33
+Nodes (5): CancellationToken, HttpGet, IActionResult, Task, DashboardController
 
 ### Community 136 - "CompaniesController"
-Cohesion: 0.41
-Nodes (6): CancellationToken, HttpGet, HttpPost, IActionResult, Task, CompaniesController
+Cohesion: 0.36
+Nodes (7): CancellationToken, HttpGet, HttpPost, IActionResult, Task, CompaniesController, SelectCompanyRequest
 
 ### Community 137 - ".Eval"
-Cohesion: 0.16
-Nodes (10): Dictionary, IReadOnlyList, JsonElement, List, ok, PropertyInfo, result, Task (+2 more)
+Cohesion: 0.14
+Nodes (12): Dictionary, IReadOnlyList, JsonElement, List, ok, PropertyInfo, result, Task (+4 more)
 
 ### Community 138 - "admin.ts"
 Cohesion: 0.44
 Nodes (10): AdminDashboard(), AdminUser, api(), Company, fetchAllMenus(), fetchCompanies(), fetchPermissions(), fetchUsersByCompany() (+2 more)
 
 ### Community 139 - "MenuController"
-Cohesion: 0.16
-Nodes (9): MenuDto, HttpGet, IActionResult, IEnumerable, Task, MenuController, MenuDto, DateTime (+1 more)
+Cohesion: 0.22
+Nodes (7): MenuDto, HttpGet, IActionResult, IEnumerable, Task, MenuController, MenuDto
 
 ### Community 140 - "api"
-Cohesion: 0.14
-Nodes (39): FormulaEditor(), TokenInput(), BinOp, describeFormula(), Grid, logicToTokens(), Model, modelFrom() (+31 more)
+Cohesion: 0.13
+Nodes (41): ActionCard(), FormulaEditor(), TokenInput(), BinOp, describeFormula(), formulaInputs(), Grid, logicToTokens() (+33 more)
 
 ### Community 141 - "designer.ts"
 Cohesion: 0.11
-Nodes (23): BPlan, JsonNode, KeyValuePair, CancellationToken, ConcurrentDictionary, HttpGet, HttpPost, IActionResult (+15 more)
+Nodes (26): BPlan, JsonNode, KeyValuePair, CancellationToken, ConcurrentDictionary, Func, GeneratedRegex, HttpGet (+18 more)
 
 ### Community 142 - "MasterDef"
-Cohesion: 0.12
-Nodes (11): ERP.Infrastructure.Security, ERP.Infrastructure.Services, ERP.Infrastructure, IConfiguration, IServiceCollection, DependencyInjection, DateTime, Guid (+3 more)
+Cohesion: 0.25
+Nodes (6): ERP.Infrastructure.Security, DateTime, Guid, string, JwtSettings, JwtTokenGenerator
 
 ### Community 143 - "ERP.Application.csproj"
 Cohesion: 0.18
 Nodes (9): AutoMapper (16.1.1), FluentValidation (12.1.1), FluentValidation.DependencyInjectionExtensions (12.1.1), Microsoft.EntityFrameworkCore (10.0.9), net10.0, MediatR (14.1.0), Microsoft.NET.Sdk, net10.0 (+1 more)
 
 ### Community 144 - "FavoritesController"
-Cohesion: 0.31
-Nodes (6): HttpDelete, HttpGet, HttpPost, IActionResult, Task, FavoritesController
+Cohesion: 0.27
+Nodes (7): HttpDelete, HttpGet, HttpPost, IActionResult, Task, FavoritesController, PinRequest
 
 ### Community 145 - "ControllerBase"
 Cohesion: 0.20
 Nodes (17): asStr(), csvCell(), depField(), fmt(), MetaGrid(), minWidth(), num(), NUMERIC (+9 more)
 
 ### Community 146 - ".Handle"
-Cohesion: 0.24
-Nodes (8): GetBranchesQueryHandler, IRequestHandler, CancellationToken, Guid, Task, CreateCompanyCommand, CreateCompanyCommandHandler, CreateCompanyCommandValidator
+Cohesion: 0.20
+Nodes (10): AbstractValidator, CreateBranchCommandValidator, CreateCompanyCommandValidator, CreateBranchCommandValidator, CancellationToken, Guid, Task, CreateCompanyCommand (+2 more)
 
 ### Community 147 - "GetCompanyByIdQueryHandler"
-Cohesion: 0.11
-Nodes (15): BExtra, BSection, BSlot, Params, Sql, SqlBatch, BField, DynamicParameters (+7 more)
+Cohesion: 0.25
+Nodes (7): Params, Sql, DynamicParameters, int, IReadOnlyDictionary, SqlBatch, StringBuilder
 
 ### Community 148 - "index.mjs"
 Cohesion: 0.20
@@ -608,15 +591,15 @@ Cohesion: 0.25
 Nodes (9): bool, object, Action, BField, int, List, string, Review (+1 more)
 
 ### Community 150 - "AuthService"
-Cohesion: 0.20
-Nodes (8): Label, Field, IReadOnlyDictionary, IReadOnlyList, Type, MasterDef, MasterField, MasterRegistry
+Cohesion: 0.35
+Nodes (6): HttpGet, HttpPut, IActionResult, Task, GroupDto, UsersController
 
 ### Community 151 - "ERP.Modules.Purchase.Application.csproj"
 Cohesion: 0.22
 Nodes (6): net10.0, Microsoft.NET.Sdk, net10.0, Microsoft.NET.Sdk, net10.0, Microsoft.NET.Sdk
 
 ### Community 152 - "ERP.Modules.Sales.Application.csproj"
-Cohesion: 0.24
+Cohesion: 0.22
 Nodes (6): net10.0, Microsoft.NET.Sdk, net10.0, Microsoft.NET.Sdk, net10.0, Microsoft.NET.Sdk
 
 ### Community 153 - "extract-registry.mjs"
@@ -636,8 +619,8 @@ Cohesion: 0.25
 Nodes (7): FastReport.Core (2025.1.18), Fido2.AspNet (4.0.1), Microsoft.AspNetCore.OpenApi (10.0.9), ModelContextProtocol.AspNetCore (2.0.0), Scalar.AspNetCore (2.16.10), Microsoft.NET.Sdk.Web, net10.0
 
 ### Community 157 - ".Handle"
-Cohesion: 0.18
-Nodes (9): ConcurrentDictionary, string, TimeSpan, ColumnRow, Entry, IndexLeadRow, TableFacts, TableStatRow (+1 more)
+Cohesion: 0.12
+Nodes (14): CancellationToken, ConcurrentDictionary, Dictionary, IReadOnlyCollection, string, Task, TimeSpan, ColumnRow (+6 more)
 
 ### Community 158 - "MetadataPoller"
 Cohesion: 0.29
@@ -651,20 +634,24 @@ Nodes (6): main(), Strip an identity column from an Oracle export script.  Expor
 Cohesion: 0.29
 Nodes (6): ORACLE_CONNECT, ORACLE_MCP_ALLOW_WRITES, ORACLE_PASSWORD, ORACLE_USER, node, tids-oracle
 
+### Community 161 - "assistant.ts"
+Cohesion: 0.32
+Nodes (5): DateTime, HttpPost, List, DivisionDto, SaveUserRequest
+
 ### Community 162 - "McpApiKeyMiddleware"
 Cohesion: 0.12
-Nodes (10): ERP.SharedKernel, Entity, IEquatable, IReadOnlyCollection, List, AggregateRoot, DateTime, DomainEvent (+2 more)
+Nodes (9): Entity, IEquatable, IReadOnlyCollection, List, AggregateRoot, DateTime, DomainEvent, IDomainEvent (+1 more)
 
 ### Community 163 - "ERP.Infrastructure.csproj"
 Cohesion: 0.29
 Nodes (6): BCrypt.Net-Next (4.2.0), Microsoft.AspNetCore.Authentication.JwtBearer (10.0.9), Serilog.AspNetCore (10.0.0), net10.0, System.IdentityModel.Tokens.Jwt (8.19.1), Microsoft.NET.Sdk
 
 ### Community 164 - ".AddSalesModule"
-Cohesion: 0.11
-Nodes (11): ERP.Modules.Sales.Infrastructure, ERP.Modules.Purchase.Infrastructure, ERP.Application, IServiceCollection, DependencyInjection, IConfiguration, IServiceCollection, DependencyInjection (+3 more)
+Cohesion: 0.07
+Nodes (17): ERP.Modules.Sales.Infrastructure, ERP.API.Mcp, ERP.Modules.Purchase.Infrastructure, ERP.Infrastructure.Services, ERP.Application, ERP.Infrastructure, IServiceCollection, DependencyInjection (+9 more)
 
 ### Community 165 - ".AddPurchaseModule"
-Cohesion: 0.15
+Cohesion: 0.17
 Nodes (11): AdmLoginRequest, AllowAnonymous, CancellationToken, HttpPost, IActionResult, Task, AdmLoginRequest, AuthController (+3 more)
 
 ### Community 166 - "ERP.Persistence.csproj"
@@ -675,8 +662,12 @@ Nodes (5): Dapper (2.1.79), Oracle.EntityFrameworkCore (10.23.26200), net10.0, M
 Cohesion: 0.33
 Nodes (5): Microsoft.IdentityModel.Tokens (8.19.1), net10.0, Microsoft.AspNetCore.Identity.EntityFrameworkCore (10.0.9), System.IdentityModel.Tokens.Jwt (8.19.1), Microsoft.NET.Sdk
 
+### Community 169 - "SrcPlan"
+Cohesion: 0.20
+Nodes (11): ActionsTab(), Add, Edit, KINDS, PERMS, ProcEditor(), Remove, SOURCES (+3 more)
+
 ### Community 170 - "ERP.Application"
-Cohesion: 0.32
+Cohesion: 0.36
 Nodes (4): Func, IReadOnlySet, JsonElement, UiLogic
 
 ### Community 171 - ".AddUiMetadata"
@@ -684,8 +675,8 @@ Cohesion: 0.40
 Nodes (3): IConfiguration, IServiceCollection, MetadataServiceCollectionExtensions
 
 ### Community 172 - "src/ERP.Contracts/AuthContracts.cs"
-Cohesion: 0.18
-Nodes (14): Hit, MenuSearch(), Props, MenuItem, MASTERS, MENU_ROUTES, NAME_ALIASES, nameVariants() (+6 more)
+Cohesion: 0.20
+Nodes (13): Hit, MenuSearch(), Props, MenuItem, MASTERS, MENU_ROUTES, NAME_ALIASES, nameVariants() (+5 more)
 
 ### Community 173 - "ERP.Modules.Purchase.Infrastructure.csproj"
 Cohesion: 0.40
@@ -696,44 +687,64 @@ Cohesion: 0.40
 Nodes (4): net10.0, Microsoft.Extensions.Configuration.Abstractions (10.0.9), Microsoft.Extensions.DependencyInjection.Abstractions (10.0.9), Microsoft.NET.Sdk
 
 ### Community 180 - "AdmGroupMenu"
-Cohesion: 0.31
+Cohesion: 0.33
 Nodes (7): HttpGet, HttpPost, IActionResult, List, Task, AdminController, SavePermissionsRequest
 
 ### Community 181 - "FmCompany"
-Cohesion: 0.22
-Nodes (3): GetCompanyByIdQueryHandler, IdentityService, IIdentityService
+Cohesion: 0.44
+Nodes (3): Issues, IReadOnlySet, JsonElement
 
 ### Community 182 - "FmDivision"
-Cohesion: 0.14
-Nodes (12): MasterFormRoute(), MasterRoute(), MaterialReceipt, MenuManagement, RequireSuperAdmin(), SalesInvoice, SalesOrder, SalesReturn (+4 more)
+Cohesion: 0.12
+Nodes (20): GuestOnly(), MasterFormRoute(), MasterRoute(), MaterialReceipt, MenuManagement, RequireAuth(), RequireSuperAdmin(), SalesInvoice (+12 more)
+
+### Community 183 - "FmExchangeRate"
+Cohesion: 0.05
+Nodes (18): DateTime, FmDepartment, DateTime, FmExchangeRate, DateTime, OmCity, DateTime, OmItemType (+10 more)
+
+### Community 184 - "FmMainAccount"
+Cohesion: 0.36
+Nodes (3): CancellationToken, Task, SrcBuild
+
+### Community 185 - "FmMainSub"
+Cohesion: 0.36
+Nodes (3): Func, GeneratedRegex, Regex
+
+### Community 186 - "FmSubCurr"
+Cohesion: 0.25
+Nodes (3): List, Issues, UiCompileResult
 
 ### Community 187 - "OmCity"
-Cohesion: 0.12
-Nodes (16): ActionResult, ERP.Application.Companies.Queries.GetCompanyById, ERP.Application.Companies.Commands.CreateCompany, ISender, ApiControllerBase, HttpGet, HttpPost, IActionResult (+8 more)
+Cohesion: 0.11
+Nodes (18): ActionResult, ISender, ApiControllerBase, HttpGet, HttpPost, IActionResult, Task, BranchController (+10 more)
+
+### Community 188 - "OmCustComp"
+Cohesion: 0.38
+Nodes (4): HttpContext, IApplicationBuilder, string, McpApiKeyMiddleware
 
 ### Community 190 - ".InsertRowsAsync"
-Cohesion: 0.33
-Nodes (5): Column, ParentField, IReadOnlyDictionary, IReadOnlyList, SrcPlan
+Cohesion: 0.24
+Nodes (6): Column, ParentField, GeneratedRegex, IReadOnlyDictionary, Regex, SrcPlan
 
 ### Community 191 - "OmCustCreditDiv"
 Cohesion: 0.33
 Nodes (4): ICustomQueryParameter, IDbCommand, string, OracleClobParameter
 
 ### Community 192 - "OmCustGroup"
-Cohesion: 0.18
-Nodes (5): ApplicationUser, AuditableEntity, Branch, IdentityUser, IMultiTenant
-
-### Community 193 - "ItemChildren.tsx"
-Cohesion: 0.10
-Nodes (10): DateTime, OmCountry, DateTime, OmSalesmanCompDivn, DateTime, OmTxnDivision, DateTime, OtCustSaleRetTax (+2 more)
+Cohesion: 0.12
+Nodes (6): ApplicationUser, AuditableEntity, Branch, Company, IdentityUser, IMultiTenant
 
 ### Community 194 - "OmCustPaymentTerm"
-Cohesion: 0.29
-Nodes (11): GuestOnly(), RequireAuth(), AskErp(), api(), askErp(), AskResult, fetchSuggestions(), decodeJwt() (+3 more)
+Cohesion: 0.62
+Nodes (5): AskErp(), api(), askErp(), AskResult, fetchSuggestions()
 
 ### Community 195 - ".AddPersistence"
+Cohesion: 0.22
+Nodes (13): IRequest, CancellationToken, Guid, Task, CreateBranchCommand, CreateBranchCommandHandler, CancellationToken, Task (+5 more)
+
+### Community 196 - "AdmGroupMenu"
 Cohesion: 0.33
-Nodes (8): CancellationToken, Guid, Task, CreateBranchCommand, CreateBranchCommandHandler, CreateBranchCommandValidator, Error, Result
+Nodes (4): JavaScriptEncoder, JsonSerializerOptions, JsonElement, UiJson
 
 ### Community 197 - "OmItemSubGroup"
 Cohesion: 0.67
@@ -744,8 +755,8 @@ Cohesion: 0.25
 Nodes (7): Task, IIdentityService, AuthResponse, LoginRequest, RefreshTokenRequest, RegisterRequest, UserDto
 
 ### Community 201 - "FmDivision"
-Cohesion: 0.27
-Nodes (9): asNum(), asStr(), CustomerCompanies(), KEY_FIELDS, Nav, NAV_META, NAVS, CustCompDivnRow (+1 more)
+Cohesion: 0.31
+Nodes (8): asNum(), asStr(), CustomerCompanies(), KEY_FIELDS, Nav, NAV_META, NAVS, deleteCustomerCompanyDivision()
 
 ### Community 208 - "OmCustCompPriceList"
 Cohesion: 0.25
@@ -755,29 +766,25 @@ Nodes (7): FieldType, LookupOption, MasterColumnConfig, MasterConfig, MasterExtr
 Cohesion: 0.42
 Nodes (4): CancellationToken, IConfiguration, Task, AuthService
 
-### Community 229 - "OmItemUomBarcode"
-Cohesion: 0.25
-Nodes (5): ControllerBase, MenuController, IWebHostEnvironment, string, InvoiceReportController
-
 ## Knowledge Gaps
-- **844 isolated node(s):** `node`, `ORACLE_USER`, `ORACLE_PASSWORD`, `ORACLE_CONNECT`, `ORACLE_MCP_ALLOW_WRITES` (+839 more)
+- **851 isolated node(s):** `node`, `ORACLE_USER`, `ORACLE_PASSWORD`, `ORACLE_CONNECT`, `ORACLE_MCP_ALLOW_WRITES` (+846 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **74 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **51 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `ERPDbContext` connect `ERPDbContext` to `.Success`, `ICurrentUserService`, `CompaniesController`, `.Eval`, `MenuController`, `SrcPlan`, `findMenus`, `FmExchangeRate`, `FmMainAccount`, `FmMainSub`, `FmSubCurr`, `OmCustComp`, `OmCustCompDivn`, `ItemChildren.tsx`, `AdmGroupMenu`, `.Ok`, `FmCompany`, `FmDepartment`, `.NotFound`, `FmMainSub`, `OmSalesmanCompDivn`, `OmSuppBank`, `OmSuppCategory`, `OmCustComp`, `ERP.Domain.Entities`, `OmCustCreditDiv`, `OmTerm`, `MasterController`, `OmCustGroupType`, `OmCustomer`, `OmCustPaymentTerm`, `OtGrHead`, `OmItemType`, `UiDataEngine`, `OmItem`, `OmItemGroupDivision`, `OtInvoiceTax`, `src/ERP.Infrastructure/DependencyInjection.cs`, `.DeleteAsync`, `MaterialReceiptController`, `OmItemUom`, `OmSalesman`, `OmItemUomBarcode`, `ERP.SharedKernel`, `OmPriceList`, `OmSuppItem`, `OmSalesmanComp`, `OmSupplier`, `OtCustSaleRetItem`, `OsStkLedger`, `ERP.Application.Common.Interfaces`, `OtCustSaleRetTax`, `OtGrExp`, `OtGrItem`, `OtInvoiceItem`, `OtInvoiceTax`, `UiController`, `OmCustPayType`, `.Run`, `AssistantController`, `OmItemUomBarcode`, `UiPublisher`?**
-  _High betweenness centrality (0.077) - this node is a cross-community bridge._
-- **Why does `UiDesignerController` connect `designer.ts` to `UiDesignerController`, `assistant.ts`, `GetCompanyByIdQueryHandler`, `ERP.Application.Common.Interfaces`?**
-  _High betweenness centrality (0.025) - this node is a cross-community bridge._
-- **Why does `ERP.Application.Common.Interfaces` connect `ERP.Application.Common.Interfaces` to `ICurrentUserService`, `MenuController`, `MasterDef`, `.Handle`, `.Handle`, `.AddPurchaseModule`, `AdmGroupMenu`, `.AddPersistence`, `MenusController`, `.NotFound`, `UiCompiler`, `UiDesignerController`, `UiFieldError`, `ERP.Domain.Entities`, `AiAssistant`, `MaterialReceiptController`, `MetadataStore`, `OmItemUomBarcode`, `UiScreenDef`, `Result`, `.MapResult`, `.Run`, `src/ERP.Infrastructure/DependencyInjection.cs`, `IAuthService`, `ERP.Contracts`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
+- **Why does `ERPDbContext` connect `ERPDbContext` to `.Success`, `AggregateRoot`, `ICurrentUserService`, `CompaniesController`, `.Eval`, `findMenus`, `FmExchangeRate`, `OmCustCompDivn`, `ItemChildren.tsx`, `.Ok`, `.NotFound`, `OmReason`, `OmSalesmanCompDivn`, `OmSuppBank`, `OmSuppCategory`, `OmCustComp`, `ERP.Domain.Entities`, `OmCustCreditDiv`, `FmMainSub`, `MasterController`, `OmCustGroupType`, `OmCustomer`, `OmTerm`, `OtGrHead`, `UiDataEngine`, `.DeleteAsync`, `MaterialReceiptController`, `ERP.SharedKernel`, `OmPriceList`, `OmSuppItem`, `ERP.Application.Common.Interfaces`, `OtGrItem`, `OtInvoiceTax`, `UiController`, `OmCustPayType`, `.Run`, `AssistantController`, `src/ERP.Infrastructure/DependencyInjection.cs`, `UiPublisher`, `IAuthService`?**
+  _High betweenness centrality (0.064) - this node is a cross-community bridge._
+- **Why does `ERP.Application.Common.Interfaces` connect `ERP.Application.Common.Interfaces` to `AggregateRoot`, `MasterDef`, `.Handle`, `.Handle`, `assistant.ts`, `.AddSalesModule`, `.AddPurchaseModule`, `FmSubCurr`, `MenusController`, `.NotFound`, `UiDesignerController`, `UiFieldError`, `ERP.Domain.Entities`, `AiAssistant`, `MetadataStore`, `UiScreenDef`, `Result`, `.MapResult`, `.Run`, `src/ERP.Infrastructure/DependencyInjection.cs`, `IAuthService`?**
+  _High betweenness centrality (0.037) - this node is a cross-community bridge._
+- **Why does `ERP.Domain.Entities` connect `ERP.Domain.Entities` to `.Handle`, `assistant.ts`, `.AddSalesModule`, `findMenus`, `FmExchangeRate`, `OmCustCompDivn`, `ItemChildren.tsx`, `MenusController`, `.NotFound`, `OmReason`, `OmSalesmanCompDivn`, `OmSuppBank`, `OmSuppCategory`, `OmCustComp`, `FmMainSub`, `OmCustCreditDiv`, `OmTerm`, `MasterController`, `OmCustGroupType`, `ERPDbContext`, `OmCustomer`, `OtGrHead`, `ERP.SharedKernel`, `UiScreenDef`, `OmPriceList`, `OmSuppItem`, `ERP.Application.Common.Interfaces`, `OtGrItem`, `OtInvoiceTax`, `OmCustPayType`, `.Run`, `src/ERP.Infrastructure/DependencyInjection.cs`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **What connects `node`, `ORACLE_USER`, `ORACLE_PASSWORD` to the rest of the system?**
-  _844 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _851 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `.Success` be split into smaller, more focused modules?**
+  _Cohesion score 0.14285714285714285 - nodes in this community are weakly interconnected._
 - **Should `TIDS_ERP_WEB/frontend/src/components/Login.tsx` be split into smaller, more focused modules?**
   _Cohesion score 0.09523809523809523 - nodes in this community are weakly interconnected._
 - **Should `Branch` be split into smaller, more focused modules?**
   _Cohesion score 0.09852216748768473 - nodes in this community are weakly interconnected._
-- **Should `Entity` be split into smaller, more focused modules?**
-  _Cohesion score 0.06923076923076923 - nodes in this community are weakly interconnected._

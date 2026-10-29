@@ -75,7 +75,7 @@ public sealed partial class UiDesignerController : ControllerBase
     {
         var parts = (await _sql.QueryAsync<(string Kind, string Doc)>(DraftSql, new { id = scrId }, ct))
             .GroupBy(r => r.Kind, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(r => JsonSerializer.Deserialize<Dictionary<string, object?>>(r.Doc)!).ToList(), StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => g.Select(r => Flatten(JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(r.Doc)!)).ToList(), StringComparer.Ordinal);
 
         List<Dictionary<string, object?>> Part(string kind) => parts.GetValueOrDefault(kind) ?? [];
         var screen = Part("screen").FirstOrDefault();
@@ -101,6 +101,22 @@ public sealed partial class UiDesignerController : ControllerBase
             published = Part("published").FirstOrDefault(),
         });
     }
+
+    /// <summary>
+    /// One row as the designer expects it. Oracle renders a column it knows is JSON (an IS JSON check
+    /// constraint) as nested JSON inside JSON_OBJECT(*), but the designer edits those columns as text —
+    /// so they go back to being their JSON text, and everything else to a plain .NET value.
+    /// </summary>
+    private static Dictionary<string, object?> Flatten(Dictionary<string, JsonElement> row) =>
+        row.ToDictionary(kv => kv.Key, kv => (object?)(kv.Value.ValueKind switch
+        {
+            JsonValueKind.Object or JsonValueKind.Array => kv.Value.GetRawText(),
+            JsonValueKind.String => kv.Value.GetString(),
+            JsonValueKind.Number => kv.Value.GetDecimal(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        }), StringComparer.Ordinal);
 
     /// <summary>
     /// Every draft row of one screen, in one statement. KIND tags the list each row belongs to and

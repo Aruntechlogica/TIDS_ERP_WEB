@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  Database, FileText, LayoutTemplate, Link2, Loader2, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
+  Database, FileText, LayoutTemplate, Link2, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
@@ -19,6 +19,7 @@ import ScreenWizard from './ScreenWizard';
 import ScreenBuilder from './ScreenBuilder';
 import { ReviewDialog, SaveTemplateDialog, TemplatesManager } from './builder/templates';
 import { BehavioursTab } from './builder/behaviours';
+import { ActionsTab } from './builder/actions';
 
 const ACCENT = '#2a54c0';
 
@@ -29,7 +30,7 @@ const GROUPS: { id: 'DOCUMENT' | 'OTHER'; label: string; icon: ReactNode }[] = [
 ];
 const GRADIENT = 'linear-gradient(135deg, #6a96f7, #2a54c0)';
 const WIDGETS = ['text', 'number', 'money', 'qty', 'date', 'datetime', 'toggle', 'select', 'lookup', 'textarea', 'color', 'display'];
-const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_LOOKUP_FILL', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS', 'LKP_FILTER', 'SCR_BEHAVIOURS', 'SRC_FILTER']);
+const JSON_COLS = new Set(['FLD_DEFAULT', 'FLD_OPTIONS', 'FLD_LOOKUP_DEPS', 'FLD_LOOKUP_FILL', 'FLD_VISIBLE_RULE', 'FLD_READONLY_RULE', 'FLD_REQUIRED_RULE', 'FLD_CALC', 'SEC_VISIBLE_RULE', 'OVR_PROPS', 'MS_PARAMS', 'LKP_FILTER', 'SCR_BEHAVIOURS', 'SRC_FILTER', 'ACT_PARAMS', 'ACT_ENABLE_RULE']);
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 const yes = (v: unknown) => v === 'Y';
@@ -178,7 +179,7 @@ export default function ScreenDesigner() {
 }
 
 // ═════════════════════════════ Editor ═════════════════════════════
-type Tab = 'builder' | 'behaviours' | 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
+type Tab = 'builder' | 'behaviours' | 'actions' | 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
 type Change = { table: string; row: Row; isNew?: boolean; changed: Set<string> };
 
 function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k: 'ok' | 'err', m: string) => void; onChanged: () => void; behind?: BehindScreen }) {
@@ -347,6 +348,7 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
   const s = draft.screen;
   const tabs: { id: Tab; label: string; icon: ReactNode; count?: number }[] = [
     { id: 'builder', label: 'Builder', icon: <LayoutTemplate size={14} /> },
+    { id: 'actions', label: 'Buttons', icon: <MousePointerClick size={14} />, count: draft.actions.length },
     { id: 'behaviours', label: 'Behaviours', icon: <Zap size={14} />, count: (() => { try { return (JSON.parse(str(draft.screen.SCR_BEHAVIOURS) || '[]') as unknown[]).length; } catch { return 0; } })() },
     { id: 'fields', label: 'Fields', icon: <Table2 size={14} />, count: draft.fields.length },
     { id: 'layout', label: 'Layout', icon: <Layers size={14} />, count: draft.sections.length },
@@ -438,6 +440,7 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
 
       <div className={`flex-1 min-h-0 ${tab === 'builder' ? 'flex flex-col' : 'overflow-auto'}`}>
         {tab === 'builder' && <ScreenBuilder draft={draft} id={id} edit={edit} add={add} remove={remove} removeAll={removeAll} save={save} dirty={dirty} focus={focus} onAdvanced={() => setTab('fields')} />}
+        {tab === 'actions' && <ActionsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
         {tab === 'behaviours' && <BehavioursTab draft={draft} id={id} edit={edit} add={add} />}
         {tab === 'fields' && <FieldsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
         {tab === 'layout' && <LayoutTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
@@ -883,11 +886,11 @@ function Pick({ value, options, labels, onChange }: { value: unknown; options: s
 
 // ── Draft row helpers ───────────────────────────────────────────────────────
 const TABLE_ARRAY: Record<string, keyof Draft> = {
-  UI_SECTION: 'sections', UI_FIELD: 'fields', UI_OVERRIDE: 'overrides', UI_MENU_SCREEN: 'menus', UI_LOOKUP: 'lookups', UI_SOURCE: 'sources',
+  UI_SECTION: 'sections', UI_FIELD: 'fields', UI_OVERRIDE: 'overrides', UI_MENU_SCREEN: 'menus', UI_LOOKUP: 'lookups', UI_SOURCE: 'sources', UI_ACTION: 'actions',
 };
 
 /** Save order: a lookup before the fields that use it, then parents before children (stable within a table). */
-const SAVE_ORDER: Record<string, number> = { UI_LOOKUP: 0, UI_SCREEN: 1, UI_SECTION: 2, UI_FIELD: 3 };
+const SAVE_ORDER: Record<string, number> = { UI_LOOKUP: 0, UI_SCREEN: 1, UI_SECTION: 2, UI_FIELD: 3, UI_ACTION: 4 };
 
 function updateRow(d: Draft, table: string, key: string, update: (r: Row) => Row): Draft {
   if (table === 'UI_SCREEN') return { ...d, screen: update(d.screen) };
