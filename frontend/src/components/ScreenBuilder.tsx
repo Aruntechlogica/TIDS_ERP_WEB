@@ -779,11 +779,16 @@ const previewApi: MasterApi = {
 function Preview({ id, save, dirty }: { id: string; save: () => Promise<boolean>; dirty: number }) {
   const [state, setState] = useState<{ config?: MasterConfig; errors?: string[]; loading: boolean }>({ loading: true });
   const [n, setN] = useState(0);
+  // One save per Refresh, shared by both runs: in dev React mounts the effect twice, and two
+  // identical saves racing each other make Oracle's MERGE insert twice — the loser comes back a
+  // duplicate key, and the preview wrongly said the save had failed.
+  const saving = useRef<{ n: number; done: Promise<boolean> } | null>(null);
   useEffect(() => {
     let live = true;
     (async () => {
       setState({ loading: true });
-      if (dirty && !(await save())) { setState({ loading: false, errors: ['Save failed — fix it, then refresh the preview.'] }); return; }
+      if (saving.current?.n !== n) saving.current = { n, done: dirty ? save() : Promise.resolve(true) };
+      if (!(await saving.current.done)) { setState({ loading: false, errors: ['Save failed — fix it, then refresh the preview.'] }); return; }
       const r = await validate(id).catch(e => ({ status: 'error', errors: [(e as Error).message] }) as { status: string; errors?: string[]; screen?: unknown });
       if (r.errors?.length || !r.screen) { setState({ loading: false, errors: r.errors?.length ? r.errors : ['The draft could not be compiled.'] }); return; }
       const base = toMasterConfig(r.screen as UiScreen, null);
