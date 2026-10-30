@@ -11,6 +11,9 @@ export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | '
 /** A lookup option; `fill` holds the values picking it copies into other fields (e.g. a customer's address). */
 export interface LookupOption { value: string; label: string; fill?: Record<string, unknown> }
 
+/** q: search text (a searched list); value: fetch just this one option (the label of a stored value); signal: abort when superseded. */
+export interface LookupLoadOpts { q?: string; value?: string; signal?: AbortSignal }
+
 export interface MasterFieldConfig {
   /** Must match the camelCase field name the API returns (e.g. "compCode"). */
   name: string;
@@ -70,10 +73,19 @@ export interface MasterFieldConfig {
   /** Editable on create, read-only once the record exists (UI_FIELD.FLD_READONLY = NEW_ONLY). */
   readonlyOnEdit?: boolean;
   /**
-   * Options loaded from a metadata lookup. Re-loaded whenever a `deps` field changes, and
-   * the field is cleared then, like optionsFrom's filterBy.
+   * Options loaded from a metadata lookup. Re-loaded whenever a `deps` field changes, and the field
+   * (and everything below it) is cleared then, like optionsFrom's filterBy. `cache` NONE lists are
+   * searched on the server as the user types once they may hold more than `maxRows` rows.
    */
-  lookup?: { load: (form: Record<string, unknown>) => Promise<LookupOption[]>; deps: string[] };
+  lookup?: {
+    load: (form: Record<string, unknown>, opts?: LookupLoadOpts) => Promise<LookupOption[]>;
+    deps: string[];
+    /** The parents' labels, for "Select Country first". */
+    parents?: string[];
+    cache?: string;
+    maxRows?: number;
+    minChars?: number;
+  };
   /** JSON-Logic rules evaluated against the form (lib/ui/logic.ts); the server applies the same ones. */
   rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
   /** A formula (JSON-Logic): the field shows its result live; the server computes it again on save. */
@@ -95,8 +107,14 @@ export interface GridColumn {
   upper?: boolean;
   width?: number;
   options?: { value: string; label: string }[];
-  /** Options loaded from the server once per form (a line field's lookup, e.g. the return reason). */
-  lookup?: { load: () => Promise<{ value: string; label: string }[]> };
+  /**
+   * Options loaded from the server (a line field's lookup, e.g. the return reason). With `deps` the list
+   * depends on other cells of the row (or "$parent.<field>" of the header) and is loaded per their values.
+   */
+  lookup?: {
+    deps: { param: string; field: string }[];
+    load: (params: Record<string, string>, signal?: AbortSignal) => Promise<{ value: string; label: string }[]>;
+  };
   /** item ← $parent.<location field>; uom ← itemCode; description ← itemName. */
   deps?: { param: string; field: string }[];
   calc?: unknown;

@@ -11,6 +11,7 @@ import { evaluate, truthy } from '../lib/ui/logic';
 import { isSuperAdmin } from '../lib/auth';
 import MetaGrid from './MetaGrid';
 import { cellValue, columnTotal } from '../lib/ui/grid';
+import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -324,6 +325,13 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.key, routeId, isEdit]);
 
+  // What each field's list depends on — metadata lookups (deps) and registry lists (filterBy) alike.
+  const depMap = useMemo<DepMap>(() => Object.fromEntries(config.fields.flatMap(f => {
+    const fb = f.optionsFrom?.filterBy;
+    const parents = [...(f.lookup?.deps ?? []), ...(fb ? (Array.isArray(fb) ? fb : [fb]).map(c => c.field) : [])];
+    return parents.length ? [[f.name, parents]] : [];
+  })), [config.fields]);
+
   /** `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options. */
   const set = (name: string, v: unknown, picked?: LookupOption) => {
     const fill = (picked ?? lookupOptsRef.current[name]?.find(o => o.value === v))?.fill;
@@ -338,24 +346,19 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         .catch(e => setErr((e as Error).message));
     }
     setForm(prev => {
-      const next = { ...prev, [name]: v };
-      // Clear dependents: a sub account valid for the old main account is not
-      // necessarily a legal pairing under the new one.
+      // Everything below this field is cleared, transitively (Country → City → Area): a City valid
+      // for the old Country is not necessarily valid for the new one.
+      const next = applyChange(prev, name, v, depMap);
+      // Mirror the source into fields that track it, but only while the user
+      // hasn't typed their own value (still blank or still equal to the old source).
       for (const dep of config.fields) {
-        const fb = dep.optionsFrom?.filterBy;
-        const parents = fb ? (Array.isArray(fb) ? fb : [fb]) : [];
-        if (parents.some(c => c.field === name) || dep.lookup?.deps.includes(name)) next[dep.name] = '';
-        // Mirror the source into fields that track it, but only while the user
-        // hasn't typed their own value (still blank or still equal to the old source).
-        if (dep.mirrorFrom === name) {
-          const cur = prev[dep.name];
-          if (cur === undefined || cur === '' || cur === prev[name]) next[dep.name] = v;
-        }
+        if (dep.mirrorFrom !== name) continue;
+        const cur = prev[dep.name];
+        if (cur === undefined || cur === '' || cur === prev[name]) next[dep.name] = v;
       }
       // What picking the option copies (a customer's address, a currency's rate) — after the
       // clearing above, so a filled field that also depends on this one keeps its new value.
-      if (fill) Object.assign(next, fill);
-      return next;
+      return fill ? applyFill(next, depMap, fill) : next;
     });
     setFieldErr(prev => (prev[name] ? { ...prev, [name]: '' } : prev));
   };
@@ -562,40 +565,129 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   // Metadata lookups load from the server, and again whenever a field they depend on changes
   // (City reloads when Country changes). Keyed by the dependency values, so an unrelated
-  // keystroke never refetches.
-  const [lookupOpts, setLookupOpts] = useState<Record<string, LookupOption[]>>({});
-  const lookupOptsRef = useRef(lookupOpts);
-  lookupOptsRef.current = lookupOpts;
+  // keystroke never refetches. Per field: the list for the current parents ('waiting' while a
+  // parent is empty), what a server search found (big lists), and the option of a stored value
+  // the list doesn't show (edit mode). A newer request aborts the older one, and a late answer
+  // for an old parent value is dropped — never shown.
+  type ListState = { status: 'waiting' | 'loading' | 'ready' | 'error'; options: LookupOption[]; complete: boolean; key: string };
+  const [lists, setLists] = useState<Record<string, ListState>>({});
+  const [found, setFound] = useState<Record<string, { q: string; options: LookupOption[] }>>({});
+  const [stored, setStored] = useState<Record<string, { key: string; option?: LookupOption; checked: boolean }>>({});
+  const requests = useRef<Record<string, ReturnType<typeof latestRequest>>>({});
+  const slot = (name: string) => (requests.current[name] ??= latestRequest());
+  useEffect(() => () => Object.values(requests.current).forEach(r => r.cancel()), []);
   const formRef = useRef(form);
   formRef.current = form;
+  const lockedRef = useRef(false);
+  lockedRef.current = locked;
   const lookupKeys = useRef<Record<string, string>>({});
-  const lookupDepsKey = config.fields.filter(f => f.lookup)
-    .map(f => `${f.name}=${f.lookup!.deps.map(d => asStr(form[d])).join('|')}`).join(';');
+  const lookupFields = useMemo(() => config.fields.filter(f => f.lookup), [config.fields]);
+  const lookupDepsKey = lookupFields.map(f => `${f.name}=${depKey(f.lookup!.deps.map(d => form[d]))}`).join(';');
   useEffect(() => {
-    for (const f of config.fields) {
-      if (!f.lookup) continue;
-      const k = f.lookup.deps.map(d => asStr(form[d])).join('|');
+    for (const f of lookupFields) {
+      const lk = f.lookup!;
+      const k = depKey(lk.deps.map(d => form[d]));
       if (lookupKeys.current[f.name] === k) continue;
       lookupKeys.current[f.name] = k;
-      // Apply only if the parent values haven't moved on since — a slow answer for the old
-      // Country must not overwrite the cities of the new one.
-      const current = () => lookupKeys.current[f.name] === k;
-      f.lookup.load(form)
+      slot(`?${f.name}`).cancel();
+      setFound(prev => (prev[f.name] ? { ...prev, [f.name]: { q: '', options: [] } } : prev));
+      if (lk.deps.some(d => !asStr(form[d]))) {
+        slot(f.name).cancel();
+        setLists(prev => ({ ...prev, [f.name]: { status: 'waiting', options: [], complete: true, key: k } }));
+        continue;
+      }
+      // A big list waits for the user to type (a stored value's label is fetched on its own, below).
+      if (lk.cache === 'NONE' && (lk.minChars ?? 0) > 0) {
+        slot(f.name).cancel();
+        setLists(prev => ({ ...prev, [f.name]: { status: 'ready', options: [], complete: false, key: k } }));
+        continue;
+      }
+      const req = slot(f.name).start();
+      // The old parent's options go at once: they're not valid choices under the new one.
+      setLists(prev => ({ ...prev, [f.name]: { status: 'loading', options: [], complete: false, key: k } }));
+      lk.load(form, { signal: req.signal })
         .then(opts => {
-          if (!current()) return;
-          setLookupOpts(prev => ({ ...prev, [f.name]: opts }));
+          if (!req.isCurrent()) return;
+          const complete = isComplete(opts.length, { cache: lk.cache ?? 'STATIC', maxRows: lk.maxRows });
+          setLists(prev => ({ ...prev, [f.name]: { status: 'ready', options: opts, complete, key: k } }));
           // A required dependent list with exactly one valid choice (the customer's only term or
           // currency) is picked for the user — through set(), so its fill applies too.
-          if (f.required && f.lookup!.deps.length > 0 && opts.length === 1 && !asStr(formRef.current[f.name])) set(f.name, opts[0].value, opts[0]);
+          if (f.required && lk.deps.length > 0 && opts.length === 1 && !asStr(formRef.current[f.name]) && !lockedRef.current)
+            set(f.name, opts[0].value, opts[0]);
         })
-        .catch(e => { if (current()) setErr((e as Error).message); });
+        .catch(e => {
+          if (!req.isCurrent() || isAbort(e)) return;
+          setLists(prev => ({ ...prev, [f.name]: { status: 'error', options: [], complete: false, key: k } }));
+          setErr((e as Error).message);
+        });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lookupDepsKey, config.fields]);
+  }, [lookupDepsKey, lookupFields]);
+
+  // A stored value its loaded list doesn't show: ask for that one option (its label), once per value
+  // and parents. A complete list that lacks it settles it at once — the value isn't a choice there.
+  const storedKey = lookupFields.map(f => `${f.name}=${asStr(form[f.name])}|${lists[f.name]?.status}|${lists[f.name]?.key}`).join(';');
+  useEffect(() => {
+    for (const f of lookupFields) {
+      const v = asStr(form[f.name]);
+      const list = lists[f.name];
+      if (!v || !list || list.status !== 'ready' || list.options.some(o => o.value === v)) continue;
+      const key = `${list.key}|${v}`;
+      if (stored[f.name]?.key === key) continue;
+      if (list.complete) { setStored(prev => ({ ...prev, [f.name]: { key, checked: true } })); continue; }
+      setStored(prev => ({ ...prev, [f.name]: { key, checked: false } }));
+      f.lookup!.load(form, { value: v })
+        .then(opts => setStored(prev => (prev[f.name]?.key === key ? { ...prev, [f.name]: { key, option: opts.find(o => o.value === v), checked: true } } : prev)))
+        .catch(() => setStored(prev => (prev[f.name]?.key === key ? { ...prev, [f.name]: { key, checked: true } } : prev)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedKey, lookupFields]);
+
+  /** Server search in a big list; the latest answer wins. */
+  const search = (f: MasterFieldConfig, q: string) => {
+    const req = slot(`?${f.name}`).start();
+    if (!q || q.length < (f.lookup!.minChars ?? 0)) { setFound(prev => ({ ...prev, [f.name]: { q, options: [] } })); return; }
+    f.lookup!.load(formRef.current, { q, signal: req.signal })
+      .then(opts => { if (req.isCurrent()) setFound(prev => ({ ...prev, [f.name]: { q, options: opts } })); })
+      .catch(e => { if (req.isCurrent() && !isAbort(e)) setErr((e as Error).message); });
+  };
+
+  /** A lookup field's options right now: the list (or what the search found) plus a stored value's own option. */
+  const lookupOptions = (f: MasterFieldConfig): LookupOption[] => {
+    const s = found[f.name];
+    const base = s?.q ? s.options : lists[f.name]?.options ?? [];
+    const own = stored[f.name]?.option;
+    return own && own.value === asStr(form[f.name]) && !base.some(o => o.value === own.value) ? [own, ...base] : base;
+  };
+  const lookupOptsRef = useRef<Record<string, LookupOption[]>>({});
+  lookupOptsRef.current = Object.fromEntries(lookupFields.map(f => [f.name, lookupOptions(f)]));
+
+  /** A stored value that isn't a choice of its list for these parents: shown and flagged — never cleared behind the user's back. */
+  const strayValue = (f: MasterFieldConfig) => {
+    const v = asStr(form[f.name]);
+    const s = stored[f.name];
+    return !!v && !!s?.checked && !s.option && s.key === `${lists[f.name]?.key}|${v}`;
+  };
+
+  /** How a lookup field's dropdown behaves now: waiting for its parent, loading, searched on the server. */
+  const lookupUi = (f: MasterFieldConfig) => {
+    const lk = f.lookup!;
+    const list = lists[f.name];
+    const waiting = list?.status === 'waiting';
+    const searchable = needsServerSearch(list?.options.length ?? 0, { cache: lk.cache ?? 'STATIC', maxRows: lk.maxRows, minChars: lk.minChars });
+    return {
+      waiting,
+      placeholder: waiting && lk.parents?.length ? `Select ${lk.parents.join(' and ')} first` : undefined,
+      emptyText: list?.status === 'error' ? 'The list could not be loaded'
+        : searchable && (lk.minChars ?? 0) > 0 && !found[f.name]?.q ? `Type ${lk.minChars} or more letters to search` : 'No options',
+      loading: list?.status === 'loading' || (!!stored[f.name] && !stored[f.name].checked),
+      onSearch: searchable ? (q: string) => search(f, q) : undefined,
+    };
+  };
 
   /** Options for a lookup field, narrowed by its `filterBy` parent when it has one. */
   const optionsFor = (f: MasterFieldConfig) => {
-    if (f.lookup) return lookupOpts[f.name] ?? [];
+    if (f.lookup) return lookupOptions(f);
     const src = f.optionsFrom;
     if (!src) return undefined;
     let rows = lookupRows[f.name] ?? [];
@@ -641,9 +733,16 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             labelCls={label}
             fieldCls={fieldCls(f.name)}
             options={optionsFor(f)}
+            select={f.lookup ? lookupUi(f) : undefined}
           />
           {fieldErr[f.name] && (
             <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600"><AlertTriangle size={11} />{fieldErr[f.name]}</span>
+          )}
+          {!fieldErr[f.name] && f.lookup && strayValue(f) && (
+            <span className="flex items-center gap-1 mt-1 text-[11px] text-amber-700">
+              <AlertTriangle size={11} />
+              {`'${asStr(form[f.name])}' is not in the list${f.lookup.parents?.length ? ` for the selected ${f.lookup.parents.join(' and ')}` : ''}.`}
+            </span>
           )}
         </div>
       ))}
@@ -1053,7 +1152,7 @@ function Cell({ row, field, kind, isKey }: { row: MasterRow; field: string; kind
 
 // ───────────────────────── Field input ─────────────────────────
 function FieldInput({
-  f, value, disabled, invalid, onChange, labelCls, fieldCls, options,
+  f, value, disabled, invalid, onChange, labelCls, fieldCls, options, select,
 }: {
   f: MasterFieldConfig;
   value: unknown;
@@ -1064,6 +1163,8 @@ function FieldInput({
   fieldCls: string;
   /** Loaded from another master when the field declares `optionsFrom`. */
   options?: { value: string; label: string }[];
+  /** A metadata lookup's state: waiting for its parent, loading, searched on the server. */
+  select?: { waiting?: boolean; placeholder?: string; emptyText?: string; loading?: boolean; onSearch?: (q: string) => void };
 }) {
   const label = (
     // A field with no label keeps an empty one, so continuation inputs (address
@@ -1123,9 +1224,12 @@ function FieldInput({
             value={asStr(value)}
             onChange={v => onChange(v)}
             options={options ?? (f.options ?? []).map(o => ({ value: o.value, label: o.label }))}
-            disabled={disabled}
-            placeholder={f.placeholder ?? 'Select…'}
-            emptyText={f.optionsFrom || f.lookup ? 'Loading…' : 'No options'}
+            // Nothing to choose until its parent is chosen ("Select Country first") — unless a value is already there to change.
+            disabled={disabled || (!!select?.waiting && !asStr(value))}
+            placeholder={select?.placeholder ?? f.placeholder ?? 'Select…'}
+            emptyText={select?.emptyText ?? (f.optionsFrom ? 'Loading…' : 'No options')}
+            loading={select?.loading}
+            onSearch={select?.onSearch}
           />
         </div>
       </>

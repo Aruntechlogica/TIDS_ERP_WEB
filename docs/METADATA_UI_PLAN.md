@@ -4,7 +4,7 @@
 lookups, rules, buttons and whole new screens should change by editing rows and pressing
 **Publish**, with no code change and no redeploy. The ERP must stay **as fast as today or faster**.
 
-Status: **Phases 0, 1 and 2 delivered (2026-10-18)** — every master screen now runs from the database, and the **Screen Designer** (sidebar → Screens) changes them without code. See §10 for what shipped, what was measured, and what is still open. Phase 3 (documents) is next.
+Status: **Phases 0–3 delivered (2026-10-18)** — every master and the main sales/purchase documents run from the database, and the **Screen Designer** (sidebar → Screens) changes them without code. See §10 for what shipped, what was measured, and what is still open. **Lookups and dependent lists** (Country → City → Area): §14.
 
 ---
 
@@ -464,3 +464,89 @@ Still open from this phase:
 | 3 | Object prefix | **`UI_`** (short and distinct), or `ADM_UI_` to match module prefixes |
 | 4 | Arabic | **Store EN + AR labels from day one** (cheap). Turn on RTL layout later |
 | 5 | Rules language | **JSON-Logic** (libraries on both sides, no `eval`) |
+
+---
+
+## 14. Lookups and dependent lists (2026-10-30)
+
+**Where a lookup lives.** Everything about a dropdown is a database row, compiled and checked at Publish:
+
+| Row | Says | Example |
+|---|---|---|
+| `UI_LOOKUP` | **What** the list offers: the table or view, the code it saves (`LKP_VALUE_COL`), the name it shows (`LKP_LABEL_COL`, `LKP_LABEL_AR_COL`), how a choice reads (`LKP_DISPLAY`), extra columns, the company column, conditions (`LKP_FILTER`), order, cache mode, min chars, max rows. | City: `OM_CITY`, `CIT_CODE` → `CIT_NAME`, narrowed by param `citCouCode` on `CIT_COU_CODE`. |
+| `UI_FIELD.FLD_LOOKUP` / `FLD_LOOKUP_DEPS` | **Which** list a field picks from, and **where** each param comes from on this screen (another field, or `$parent.<field>` for a grid line). | Invoice address City: `[{"param":"citCouCode","field":"custCouCode"}]`; delivery City: the same list fed by `custDelCouCode`. |
+| `UI_FIELD.FLD_LOOKUP_FILL` | What picking an option copies into other fields. | Customer → address. |
+
+The split lets one list serve every screen that needs it. Publish snapshots each list into the screen's
+compiled JSON, so a published screen never changes because someone edited a list; it picks the change up
+when it is published again (the designer lists the screens to republish).
+
+**Conditions are structured, never SQL.** `LKP_FILTER` entries are `{"col","op"}` plus exactly one of
+`value` (a constant), `ctx` (`compCode`, `userId`, `groupId`, `clientId` — from the signed JWT), `menu`
+(a param of the published menu link, e.g. `txnCode`) or `param` (fed by a field). Every column is checked
+against the data dictionary; every value is a bind parameter. Joins, unions and calculations go in a
+`UI_V_*` view, which the lookup then reads like a table.
+
+**Publish checks (UiCompiler → UiLookupRules)**, in addition to tables and columns existing:
+
+| Refused (error) | Why |
+|---|---|
+| A param of the list that the field doesn't feed | It binds NULL, so the list is always empty — the MRV / Purchase Return "Reference Code" lists were silently empty this way (fixed: `db/ui/seed/lookup_fixes.sql`). |
+| A dep naming an unknown param or field, a param fed twice, a field depending on itself or a cycle of fields | The field could never be filled in. |
+| A param named `q`, `src`, `menu`, `pull` or `value` | Those names are the endpoint's own. |
+| `LIKE` on a param | A user could send `%` and list everything. |
+| `STATIC` cache with a company/ctx filter; `COMPANY` cache with a per-user filter | One company's or user's list would be served to another. |
+| Unknown `LKP_DISPLAY`, a missing Arabic label column | — |
+
+Warnings (allowed): the list's code column is longer than, or of another type than, the field's column; a
+parent field's type differs from the filter column it feeds; a searched list on a big table without min chars.
+
+**Runtime (`GET /api/ui/lookup/{screen}/{field}`)** — reachable only through a published screen's field; the
+client never names a list or a table.
+
+- `q` searches a searched (`NONE`) list (contains, value or name); `LKP_MIN_CHARS` is enforced on the server.
+- `value` returns the one option with that code under the given parents — the label of a stored value in edit mode.
+- A missing parent returns an empty list. An Oracle conversion error (a non-numeric code for a NUMBER column) is a 400, not a 500.
+- Cache (`IMemoryCache`, 5 minutes): key = the list's definition + company (`COMPANY` lists) + every per-request
+  filter value (ctx / menu / params, length-prefixed so no two value lists collide) + the source table's data
+  generation on this node (bumped by every save, delete and action the engine commits, so a city added through
+  the City screen shows at once). Empty answers are not kept, so arbitrary param values cost a query, never memory.
+
+**Save check (`UiLookupCheck.cs`)**: before the save opens its transaction, every lookup value it writes — and
+every fixed-option (`FLD_OPTIONS`) value — must be a legal pick of the same list, under this save's parent
+values and with the list's own conditions (active rows, the user's locations, the company). *Changed values
+only*: on update a value that didn't change, with parents that didn't change, is accepted even if the list no
+longer offers it — the probe asks "is it in the list, or does the stored row already hold it with these
+parents?" — so legacy rows still save when an unrelated field is edited. All checks of a document (header
+and lines) go in **one** `UNION ALL` round trip; none when nothing changed or a cached list already holds the
+value. A failure lands on the field (`City: 'MUS' is not valid for the selected Country.`) or the grid cell.
+
+**Browser (`lib/ui/lookups.ts`, MasterForm, MetaGrid, SearchableSelect)**:
+
+- A parent change clears every field below it, transitively (Country → City → Area even when Area names only City), then applies the pick's fill; fields the fill sets keep their values.
+- A dependency change empties the old options at once, aborts the previous request and ignores late answers.
+- Missing parent: *Select Country first*, nothing to pick. Searched lists ask the server as you type (250 ms debounce) once they may hold more rows than one answer.
+- Edit mode: a stored value outside the loaded page is fetched by `value=` and shown with its name; one that isn't valid for its parent is flagged in amber, never cleared behind the user's back.
+- Grid cells: dependent lists per row (row cells or header fields), loaded once per distinct parent value; an unknown stored value shows as "CODE (not in list)".
+- Module caches of master lists and lookups are dropped on logout and on company switch.
+
+**Designer**: the lookup wizard edits existing lists (keeping their id and param names, showing the screens that
+use them), sets the display format and Arabic name column, builds conditions on the signed-in user / company /
+group or the menu's txn code, lets grid lists depend on header fields, and **Try it** runs the unsaved list with
+sample parent values (`POST /api/ui/designer/lookups/test`, read-only, 25 rows). Dropping a column wires its
+dependencies by column name (the same address block wins); **Suggest** and the **Lists** tab's *Wire missing
+dependencies* also use the table's composite foreign keys; *Generate from table* turns composite foreign keys into
+chains (`OM_CUSTOMER`'s `(ARE, CIT, COU) → OM_AREA` gives Country → City → Area, reusing existing lists).
+The Preview tab's dropdowns read the draft it just compiled.
+
+**Not covered (still open):** per-operation permissions from `ADM_GROUP_MENU` (unchanged on purpose — SuperAdmin
+keeps full access, the data endpoints keep their current guards); RTL layout (Arabic option names are sent and
+used once the page language is Arabic); cleaning the legacy duplicate country rows (`OMAN`/`OMAN` has no cities,
+`OMN`/`OMAN` has Muscat and Musandam — a data decision).
+
+**Tests:** `tests/ERP.API.Tests` (xUnit; `dotnet test`): the rules, cache keys and probe SQL; with
+`ERP_DB_TESTS=1` also every screen through the Publish checks and the Country → City → Area lists and save
+checks on ERPTIDS (dry runs only). `frontend`: `npm test` (vitest) for clearing, races, option text and the
+designer's dependency helpers.
+
+**Deploy:** `db/ui/29_UI_LOOKUP_DISPLAY.sql`, then `db/ui/seed/lookup_fixes.sql`, then publish `mrv` and `prt`.

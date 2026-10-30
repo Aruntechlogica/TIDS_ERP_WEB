@@ -124,6 +124,13 @@ function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
   lookupInflight.set(key, p as Promise<unknown>);
   return p;
 }
+// Cached lookups belong to one user and one company: drop them all when either changes.
+if (typeof window !== 'undefined') {
+  const clear = () => { lookupCache.clear(); lookupInflight.clear(); };
+  window.addEventListener('erp-session-ended', clear);
+  window.addEventListener('erp-company-changed', clear);
+}
+
 /** Invalidate any cached lookup whose key starts with the given prefix. */
 export const invalidateLookups = (prefix: string) => {
   for (const k of Array.from(lookupCache.keys())) if (k.startsWith(prefix)) lookupCache.delete(k);

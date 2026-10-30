@@ -128,8 +128,31 @@ export const planTemplate = (req: TemplateRequest) =>
 export const createFromTemplate = (req: TemplateRequest) =>
   api<{ screenId: string }>('/api/ui/designer/templates/create', { method: 'POST', body: JSON.stringify(req) });
 
-export interface TableInfo { table: string; rows: number | null; pk: string[]; columns: { name: string; dataType: string; charLength: number | null; nullable: boolean }[] }
+export interface TableInfo {
+  table: string; rows: number | null; pk: string[]; columns: { name: string; dataType: string; charLength: number | null; nullable: boolean }[];
+  /** Whole foreign keys: a composite one (CUST_ARE_CODE, CUST_CIT_CODE, CUST_COU_CODE → OM_AREA) is what wires dependent lists. */
+  fks?: { columns: string[]; refTable: string; refColumns: string[] }[];
+}
 export const tableColumns = (table: string) => api<TableInfo>(`/api/ui/designer/tables/${enc(table)}/columns`);
+
+// ── Lookups: try a list before saving it, and see which screens use it ──
+
+export interface LookupTry {
+  rows?: { value: string; label: string; labelAr?: string | null; extras?: string[] | null }[];
+  /** The list's params → the column each narrows. */
+  params?: Record<string, string>;
+  errors?: string[]; warnings?: string[]; message?: string;
+}
+/** Compile one UI_LOOKUP row (saved or not) with the Publish checks and run it — 25 rows, read-only. */
+export async function tryLookup(body: { row: Row; params?: Record<string, string>; q?: string; value?: string; menu?: Record<string, string> }): Promise<LookupTry> {
+  try { return await api<LookupTry>('/api/ui/designer/lookups/test', { method: 'POST', body: JSON.stringify(body) }); }
+  catch (e) {
+    // 422 / 400 carry their result as JSON in the message.
+    try { return JSON.parse((e as Error).message) as LookupTry; } catch { return { errors: [(e as Error).message] }; }
+  }
+}
+export interface LookupUse { SCR_ID: string; SCR_TITLE: string; SRC: string; FLD_ID: string; FLD_LABEL: string | null; HOW: 'list' | 'pull'; LIVE_VERSION: number | null }
+export const lookupUsage = (id: string) => api<LookupUse[]>(`/api/ui/designer/lookups/${enc(id)}/usage`);
 
 // ── Templates made from screens, versions, review (Screen Builder Phase 4) ──
 

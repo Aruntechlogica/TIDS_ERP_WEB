@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
-  Calculator, Database, FileText, LayoutTemplate, Link2, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
+  Calculator, Database, FileText, LayoutTemplate, Link2, ListTree, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
 } from 'lucide-react';
 import {
   KEYS, deleteRow, findMenus, getDraft, history, listScreens, publish, rollback, saveRow, validate,
@@ -21,6 +21,8 @@ import { ReviewDialog, SaveTemplateDialog, TemplatesManager } from './builder/te
 import { TotalsCardDialog } from './builder/totals';
 import { BehavioursTab } from './builder/behaviours';
 import { ActionsTab } from './builder/actions';
+import { ListsTab } from './builder/lookups';
+import { chainProblems } from './builder/lookupDeps';
 
 const ACCENT = '#2a54c0';
 
@@ -180,7 +182,7 @@ export default function ScreenDesigner() {
 }
 
 // ═════════════════════════════ Editor ═════════════════════════════
-type Tab = 'builder' | 'behaviours' | 'actions' | 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
+type Tab = 'builder' | 'lists' | 'behaviours' | 'actions' | 'fields' | 'layout' | 'variants' | 'menus' | 'settings' | 'history';
 type Change = { table: string; row: Row; isNew?: boolean; changed: Set<string> };
 
 function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k: 'ok' | 'err', m: string) => void; onChanged: () => void; behind?: BehindScreen }) {
@@ -353,6 +355,11 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
     && !draft.sections.some(x => str(x.SEC_KIND) === 'SECTION' && !x.SEC_PARENT_ID && !x.SEC_SRC && !x.SEC_COMPONENT);
   const tabs: { id: Tab; label: string; icon: ReactNode; count?: number }[] = [
     { id: 'builder', label: 'Builder', icon: <LayoutTemplate size={14} /> },
+    // Count = problems when there are any (a list nothing feeds is always empty), else the lists in use.
+    { id: 'lists', label: 'Lists', icon: <ListTree size={14} />, count: (() => {
+      const problems = draft.sources.reduce((n, s) => n + chainProblems(draft.fields.filter(f => f.FLD_SRC === s.SRC_ID), draft.lookups).length, 0);
+      return problems || new Set(draft.fields.map(f => str(f.FLD_LOOKUP)).filter(Boolean)).size;
+    })() },
     { id: 'actions', label: 'Buttons', icon: <MousePointerClick size={14} />, count: draft.actions.length },
     { id: 'behaviours', label: 'Behaviours', icon: <Zap size={14} />, count: (() => { try { return (JSON.parse(str(draft.screen.SCR_BEHAVIOURS) || '[]') as unknown[]).length; } catch { return 0; } })() },
     { id: 'fields', label: 'Fields', icon: <Table2 size={14} />, count: draft.fields.length },
@@ -451,6 +458,7 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
 
       <div className={`flex-1 min-h-0 ${tab === 'builder' ? 'flex flex-col' : 'overflow-auto'}`}>
         {tab === 'builder' && <ScreenBuilder draft={draft} id={id} edit={edit} add={add} remove={remove} removeAll={removeAll} save={save} dirty={dirty} focus={focus} onAdvanced={() => setTab('fields')} />}
+        {tab === 'lists' && <ListsTab draft={draft} edit={edit} />}
         {tab === 'actions' && <ActionsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
         {tab === 'behaviours' && <BehavioursTab draft={draft} id={id} edit={edit} add={add} />}
         {tab === 'fields' && <FieldsTab draft={draft} id={id} edit={edit} add={add} remove={remove} />}
@@ -605,7 +613,12 @@ function FieldsTab({ draft, id, edit, add, remove }: { draft: Draft; id: string;
                         <Labeled label="List column kind"><Pick value={f.FLD_LIST_KIND} options={['', 'text', 'flag', 'color', 'money', 'date']} onChange={v => set('FLD_LIST_KIND')(v || null)} /></Labeled>
                         <Labeled label="List: hide on small screens"><Flag value={f.FLD_SECONDARY} onChange={set('FLD_SECONDARY')} /></Labeled>
                         <Labeled label="Lookup (dropdown source)">
-                          <Pick value={f.FLD_LOOKUP} options={['', ...draft.lookups.map(l => str(l.LKP_ID))]} labels={{ '': '—' }} onChange={v => set('FLD_LOOKUP')(v || null)} />
+                          <Pick value={f.FLD_LOOKUP} options={['', ...draft.lookups.map(l => str(l.LKP_ID))]} labels={{ '': '—' }}
+                            onChange={v => {
+                              // Another list has other params and columns: what fed / filled from the old one goes.
+                              set('FLD_LOOKUP')(v || null);
+                              if (str(v) !== str(f.FLD_LOOKUP)) { set('FLD_LOOKUP_DEPS')(null); set('FLD_LOOKUP_FILL')(null); }
+                            }} />
                         </Labeled>
                         <Labeled label="Copy value from field"><Text value={f.FLD_MIRROR_FROM} onChange={set('FLD_MIRROR_FROM')} placeholder="field id" /></Labeled>
                         <Labeled label="Toggle values (on,off)"><Text value={f.FLD_FLAG_VALUES} onChange={set('FLD_FLAG_VALUES')} placeholder="Y,N" /></Labeled>
