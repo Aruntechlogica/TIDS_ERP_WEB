@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Dapper;
 using ERP.API.Metadata;
@@ -93,11 +94,8 @@ public sealed partial class UiDesignerController : ControllerBase
             menus = Part("menu"),
             lookups = Part("lookup"),
             columns = tables.Count == 0 ? [] : (await _dictionary.FactsAsync(_sql, tables!, ct))
-                .SelectMany(t => t.Value.Columns.Select(c => new
-                {
-                    TABLE_NAME = t.Key, COLUMN_NAME = c.Key, DATA_TYPE = c.Value.DataType,
-                    CHAR_LENGTH = c.Value.Length, NULLABLE = c.Value.Nullable ? "Y" : "N",
-                })).ToList(),
+                .SelectMany(t => t.Value.Columns.Select(c => new ColumnFact(
+                    t.Key, c.Key, c.Value.DataType, c.Value.Length, c.Value.Nullable ? "Y" : "N"))).ToList(),
             published = Part("published").FirstOrDefault(),
         });
     }
@@ -515,4 +513,16 @@ public sealed partial class UiDesignerController : ControllerBase
         public string ColumnName { get; set; } = "";
         public string? Condition { get; set; }
     }
+
+    /// <summary>
+    /// One column of a screen's tables, named as the designer expects. The names are spelled out
+    /// because the JSON camel-case policy turns an anonymous COLUMN_NAME into "columN_NAME", which
+    /// left the Builder's palette and the totals card with no columns to offer.
+    /// </summary>
+    private sealed record ColumnFact(
+        [property: JsonPropertyName("TABLE_NAME")] string Table,
+        [property: JsonPropertyName("COLUMN_NAME")] string Column,
+        [property: JsonPropertyName("DATA_TYPE")] string DataType,
+        [property: JsonPropertyName("CHAR_LENGTH")] int? CharLength,
+        [property: JsonPropertyName("NULLABLE")] string Nullable);
 }
