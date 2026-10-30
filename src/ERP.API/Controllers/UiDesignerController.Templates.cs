@@ -44,6 +44,8 @@ public sealed partial class UiDesignerController
         ("_LOCN_CODE", "doc_user_location"), ("_DIVN_CODE", "doc_division"), ("_SM_CODE", "doc_salesman"),
         ("_RES_CODE", "doc_reason"), ("_TERM_CODE", "doc_active_term"), ("_MAIN_ACNT_CODE", "doc_main_account"),
         ("_COU_CODE", "country_coucode"), ("_UOM_CODE", "uom_uomcode"), ("_EXP_CODE", "doc_expense"),
+        // Dependent lists: their params (the City's country, the Area's city and country) are wired to sibling fields below.
+        ("_CIT_CODE", "city_citcode_citcoucode"), ("_ARE_CODE", "area_arecode_arecoucode_arecitcode"),
     ];
 
     /// <summary>The active templates, each with every table slot it asks for (a TRANSACTION's grids included).</summary>
@@ -95,6 +97,11 @@ public sealed partial class UiDesignerController
         {
             table, rows, pk = meta.Pk,
             columns = meta.Cols.Select(c => new { name = c.Name, dataType = c.DataType, charLength = c.CharLength, nullable = c.NullableYn == "Y" }),
+            // Whole foreign keys (a composite one keeps its column order) — the designer wires dependent lists from them.
+            fks = meta.Fks.GroupBy(f => f.ConstraintName).Select(g => new
+            {
+                columns = g.Select(f => f.ColumnName).ToList(), refTable = g.First().RefTable, refColumns = g.Select(f => f.RefColumn).ToList(),
+            }),
         });
     }
 
@@ -685,6 +692,14 @@ public sealed partial class UiDesignerController
             }
         }
 
+        // ── Dependent lists: a City needs its Country, an Area its City and Country ──
+        var lookupParams = await LookupParamColumnsAsync(ct);
+        foreach (var g in plan.Fields.Where(f => !f.Dropped).GroupBy(f => f.Slot))
+            foreach (var f in g.Where(f => f.Lookup is not null && f.Deps is null && f.Column is not null))
+                if (lookupParams.TryGetValue(f.Lookup!, out var pc) && pc.Count > 0
+                    && SuggestDeps(f.Column!, pc, g.Where(x => x != f && x.Column is not null).Select(x => (x.Id, x.Column!)).ToList()) is { } deps)
+                    f.Deps = JsonSerializer.Serialize(deps.Select(d => new { param = d.Param, field = d.Field }));
+
         // ── Sections: the template's, minus those left empty ──
         foreach (var (pb, alias, gridSlot) in parts)
             foreach (var x in Arr(pb, "sections"))
@@ -833,12 +848,13 @@ public sealed partial class UiDesignerController
         var hasSeq = seqName.Length <= 128 && await _sql.ExecuteScalarAsync<decimal>(
             "SELECT COUNT(*) FROM USER_SEQUENCES WHERE SEQUENCE_NAME = :seqName", new { seqName }, ct) > 0;
         var fks = (await _sql.QueryAsync<GenFk>("""
-            SELECT cc.COLUMN_NAME AS ColumnName, rc.TABLE_NAME AS RefTable, rcc.COLUMN_NAME AS RefColumn
+            SELECT cc.COLUMN_NAME AS ColumnName, rc.TABLE_NAME AS RefTable, rcc.COLUMN_NAME AS RefColumn, c.CONSTRAINT_NAME AS ConstraintName
               FROM USER_CONSTRAINTS c
               JOIN USER_CONS_COLUMNS cc ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME
               JOIN USER_CONSTRAINTS rc ON rc.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME
               JOIN USER_CONS_COLUMNS rcc ON rcc.CONSTRAINT_NAME = rc.CONSTRAINT_NAME AND rcc.POSITION = cc.POSITION
              WHERE c.TABLE_NAME = :tbl AND c.CONSTRAINT_TYPE = 'R'
+             ORDER BY c.CONSTRAINT_NAME, cc.POSITION
             """, new { tbl = table }, ct)).ToList();
         var checks = await _sql.QueryAsync<GenCheck>("""
             SELECT cc.COLUMN_NAME AS ColumnName, c.SEARCH_CONDITION_VC AS Condition

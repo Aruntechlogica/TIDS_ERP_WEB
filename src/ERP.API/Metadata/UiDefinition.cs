@@ -192,6 +192,10 @@ public sealed record UiLookupDef
     public required string Cache { get; init; }
     public int MinChars { get; init; }
     public int MaxRows { get; init; }
+    /// <summary>Column with the option's Arabic text (LKP_LABEL_AR_COL), sent as labelAr.</summary>
+    public string? LabelArColumn { get; init; }
+    /// <summary>How the browser words an option: CODE_NAME | NAME | NAME_CODE | CODE (LKP_DISPLAY).</summary>
+    public string Display { get; init; } = "CODE_NAME";
 }
 
 public sealed record UiOverrideDef(string TargetType, string? TargetId, string Scope, string ScopeValue, JsonElement Props);

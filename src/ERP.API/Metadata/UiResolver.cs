@@ -181,7 +181,8 @@ public sealed class UiResolver
             f.ReadOnly switch { "Y" => true, "NEW_ONLY" => "newOnly", _ => null },
             f.Hidden, f.Upper, f.MaxLength, f.Min, f.Max, f.Pattern, f.Format, f.Placeholder, f.Help, f.Default, f.MirrorFrom,
             lookup is null ? null : new ClientLookup(lookup.Id, lookup.Cache, lookup.MinChars, f.LookupDeps,
-                f.LookupFill?.ToDictionary(kv => kv.Key, kv => lookup.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal)),
+                f.LookupFill?.ToDictionary(kv => kv.Key, kv => lookup.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal),
+                lookup.MaxRows, lookup.Display == "CODE_NAME" ? null : lookup.Display),
             f.Options,
             hasRules ? new ClientRules(f.VisibleRule, f.ReadOnlyRule, f.RequiredRule) : null,
             f.Calc,
@@ -215,7 +216,10 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
 /// <summary>Rows come from GET /api/ui/lookup/{screen}/{field}?pull=true&amp;{param}=value; map: line field → extras index.</summary>
 internal sealed record ClientPull(string Into, string Param, IReadOnlyDictionary<string, int> Map);
 
-internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps, IReadOnlyDictionary<string, int>? Fill);
+/// <summary>MaxRows: a searched (NONE) list that comes back this full may have more rows — the browser then asks the server as the
+/// user types. Display: how an option reads, when not "CODE - NAME".</summary>
+internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps, IReadOnlyDictionary<string, int>? Fill,
+    int MaxRows, string? Display);
 
 internal sealed record ClientRules(JsonElement? Visible, JsonElement? ReadOnly, JsonElement? Required);
 

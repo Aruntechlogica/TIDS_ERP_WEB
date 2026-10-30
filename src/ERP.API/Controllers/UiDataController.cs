@@ -57,13 +57,13 @@ public class UiDataController : ControllerBase
     public Task<IActionResult> Delete(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.DeleteAsync(def, ctx, id, ct), ct);
 
-    /// <summary>Options for a lookup field. Other query-string values feed the lookup's params.</summary>
+    /// <summary>Options for a lookup field: <c>q</c> searches a big list, <c>value</c> fetches one option by its code; other query-string values feed the lookup's params.</summary>
     [HttpGet("lookup/{scrId}/{fieldId}")]
     public Task<IActionResult> Lookup(string scrId, string fieldId, [FromQuery] string? menu, [FromQuery] string? q,
         [FromQuery] string src = "main", [FromQuery] bool pull = false, CancellationToken ct = default)
     {
         var args = Request.Query.ToDictionary(kv => kv.Key, kv => (string?)kv.Value.ToString(), StringComparer.Ordinal);
-        return Run(scrId, menu, (def, etag, ctx) => _engine.LookupAsync(def, etag, ctx, src, fieldId, q, args, ct, pull), ct);
+        return Run(scrId, menu, (def, _, ctx) => _engine.LookupAsync(def, ctx, src, fieldId, q, args, ct, pull), ct);
     }
 
     private async Task<IActionResult> Run(string scrId, string? menu, Func<UiScreenDef, string, UiRequestCtx, Task<UiDataResult>> op, CancellationToken ct)
