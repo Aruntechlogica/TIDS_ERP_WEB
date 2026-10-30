@@ -121,6 +121,27 @@ public sealed class LookupDbTests : IDisposable
         Assert.Equal(["DXB"], await Values(customer, "custCitCode", new() { ["citCouCode"] = "UAE" }, q: "dub"));
     }
 
+    /// <summary>The definition users are served: the active UI_PUBLISHED row.</summary>
+    private async Task<UiScreenDef> Live(string id)
+    {
+        var json = (await Get<ISqlQuery>().QueryWithLobsAsync<string>("SELECT PUB_JSON FROM UI_PUBLISHED WHERE PUB_SCR_ID = :s AND PUB_ACTIVE = 'Y'",
+            new Dictionary<string, object?> { ["s"] = id })).Single();
+        return JsonSerializer.Deserialize<UiScreenDef>(json, UiJson.Stored)!;
+    }
+
+    [DbFact]
+    public async Task The_MRV_and_purchase_return_reference_code_lists_offer_transaction_codes()
+    {
+        foreach (var (scr, src, field) in new[] { ("mrv", "main", "ghRefTxnCode"), ("mrv", "refs", "grRefTxnCode"), ("prt", "main", "srhRefTxnCode") })
+        {
+            var r = await Get<UiDataEngine>().LookupAsync(await Live(scr), Ctx, src, field, null, new Dictionary<string, string?>(), CancellationToken.None);
+            Assert.Equal(200, r.Status);
+            var codes = ((IEnumerable<UiDataEngine.UiOption>)r.Body!).Select(o => o.Value).ToList();
+            _out.WriteLine($"{scr}.{src}.{field}: {codes.Count} codes, e.g. {string.Join(", ", codes.Take(5))}");
+            Assert.NotEmpty(codes);
+        }
+    }
+
     private static Dictionary<string, JsonElement> Body(object o) =>
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(o))!;
 
