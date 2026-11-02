@@ -1,7 +1,13 @@
 // Shared auth/menu helpers for the app shell.
 import { setMenuScreens } from './ui/menuLinks';
 
-export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:5084';
+// The office reaches the API on its LAN address; users coming in through the
+// public IP (NAT) must use the public API port instead, so pick by page host.
+const PUBLIC_API_BASE = import.meta.env.VITE_API_BASE_PUBLIC;
+export const API_BASE =
+  PUBLIC_API_BASE && window.location.hostname === new URL(PUBLIC_API_BASE).hostname
+    ? PUBLIC_API_BASE
+    : import.meta.env.VITE_API_BASE ?? 'http://localhost:5084';
 
 const REMEMBER_KEY = 'erp_remember_user';
 
