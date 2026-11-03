@@ -55,6 +55,14 @@ jobs:
           robocopy "${{ env.API_OUT }}" "${{ env.API_DIR }}" /E /XF app_offline.htm appsettings.Production.json
           if ($LASTEXITCODE -lt 8) { exit 0 } else { exit $LASTEXITCODE }
 
+      # 6b. The API also serves the React app (one port for UI + API), so put the
+      #     frontend build in its wwwroot while the API is still offline. wwwroot must
+      #     exist when the API starts, or ASP.NET Core serves no static files.
+      - name: Copy frontend into API
+        run: |
+          robocopy "${{ github.workspace }}\frontend\dist" "${{ env.API_DIR }}\wwwroot" /E
+          if ($LASTEXITCODE -lt 8) { exit 0 } else { exit $LASTEXITCODE }
+
       # 7. Bring the API back online.
       - name: Start API
         run: Remove-Item "${{ env.API_DIR }}\app_offline.htm" -ErrorAction SilentlyContinue

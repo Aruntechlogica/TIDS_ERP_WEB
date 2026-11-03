@@ -152,6 +152,12 @@ app.Use(async (ctx, next) =>
     }
 });
 
+// The built React app is copied into wwwroot by the deploy, so the UI and the API
+// share one origin (http://192.168.20.80:5101 in the office, the public NAT port
+// outside) and the frontend can call the API with relative /api URLs.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseCors("CorsPolicy");
 app.UseSession();              // must precede auth — WebAuthn challenges live here
 app.UseAuthentication();
@@ -182,5 +188,8 @@ foreach (var path in oauthDiscoveryPaths)
 // MCP server endpoint (Streamable HTTP, JSON-RPC). Auth is the API-key check above,
 // not the ERP JWT, so allow anonymous at the framework level.
 app.MapMcp("/mcp").AllowAnonymous();
+
+// Any other non-file URL (/login, /dashboard, ...) belongs to React Router.
+app.MapFallbackToFile("index.html").AllowAnonymous();
 
 app.Run();
