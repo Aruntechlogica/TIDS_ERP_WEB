@@ -2,12 +2,13 @@
 // widgets, formulas and totals come from the definition; rows live in the form's
 // _lines[source]. Formula columns show their result as the user types — the server
 // recomputes every one on save (and a hook may replace it, e.g. with PROC_CALC_VALUE).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Filter, Plus, Printer, Search, Sheet, Trash2, Upload } from 'lucide-react';
 import ItemPicker from './ItemPicker';
 import ItemUomPicker from './ItemUomPicker';
 import type { GridColumn, GridConfig } from '../lib/masters/registry';
 import { cellValue, columnTotal } from '../lib/ui/grid';
+import { applyChange, depKey, isAbort, type DepMap } from '../lib/ui/lookups';
 
 type Row = Record<string, unknown>;
 
@@ -59,16 +60,42 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
   errors?: Record<string, string>;
   onChange: (rows: Row[]) => void;
 }) {
-  // Line lookups (e.g. the return reason) load once per form; static options need nothing.
+  // Line lookups load per column and per value of what they depend on (another cell of the row, or a
+  // header field): a list without deps (the return reason) is one load for every row; a dependent one
+  // is loaded once for each distinct parent value and shared by the rows that have it.
   const [loaded, setLoaded] = useState<Record<string, { value: string; label: string }[]>>({});
+  const requested = useRef(new Set<string>());
+  const aborts = useRef<AbortController[]>([]);
+  const paramsOf = (col: GridColumn, row: Row) => Object.fromEntries((col.lookup?.deps ?? []).map(d => [d.param,
+    asStr(d.field.startsWith('$parent.') ? parent[d.field.slice(8)] : row[d.field])]));
+  const listKey = (col: GridColumn, row: Row) => `${col.name}|${depKey(Object.values(paramsOf(col, row)))}`;
+  useEffect(() => () => { aborts.current.forEach(a => a.abort()); requested.current.clear(); }, [grid.columns]);
   useEffect(() => {
-    let live = true;
     for (const c of grid.columns.filter(x => x.lookup))
-      c.lookup!.load().then(opts => { if (live) setLoaded(prev => ({ ...prev, [c.name]: opts })); }).catch(() => { /* the select stays empty */ });
-    return () => { live = false; };
-  }, [grid.columns]);
+      for (const row of rows.length ? rows : [{}]) {
+        const params = paramsOf(c, row);
+        if (Object.values(params).some(v => !v)) continue;   // a parent is empty: nothing to offer yet
+        const key = listKey(c, row);
+        if (requested.current.has(key)) continue;
+        requested.current.add(key);
+        const ctrl = new AbortController();
+        aborts.current.push(ctrl);
+        c.lookup!.load(params, ctrl.signal)
+          .then(opts => setLoaded(prev => ({ ...prev, [key]: opts })))
+          .catch(e => { if (!isAbort(e)) requested.current.delete(key); /* the select stays empty; tried again on the next change */ });
+      }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [grid.columns, rows, parent]);
 
-  const set = (i: number, patch: Row) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  // Within a row, a cell whose list depends on another cell is cleared when that cell changes.
+  const rowDeps: DepMap = useMemo(() => Object.fromEntries(grid.columns.filter(c => c.lookup?.deps.length)
+    .map(c => [c.name, c.lookup!.deps.map(d => d.field).filter(f => !f.startsWith('$'))])), [grid.columns]);
+  const set = (i: number, patch: Row) => onChange(rows.map((r, j) => {
+    if (j !== i) return r;
+    let next = { ...r };
+    for (const [k, v] of Object.entries(patch)) next = applyChange(next, k, v, rowDeps);
+    return next;
+  }));
   const add = () => onChange([...rows, grid.newRow()]);
   const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
   const totals = grid.columns.filter(c => c.total === 'SUM');
@@ -168,13 +195,19 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
               className="h-4 w-4 accent-[#2a54c0]" />
           </div>
         );
-      case 'select':
+      case 'select': {
+        const opts = col.options ?? loaded[listKey(col, row)] ?? [];
+        // A stored value the list doesn't offer (any more, or for this parent) stays visible, marked.
+        const stray = asStr(v) && !opts.some(o => o.value === asStr(v)) && (col.options || loaded[listKey(col, row)]);
         return (
-          <select className={cell + bad} value={asStr(v)} disabled={off} onChange={e => set(i, { [col.name]: e.target.value })}>
+          <select className={cell + bad + (stray ? ' border-amber-400' : '')} value={asStr(v)} disabled={off}
+            title={stray ? `${asStr(v)} is not in this list` : undefined} onChange={e => set(i, { [col.name]: e.target.value })}>
             <option value=""></option>
-            {(col.options ?? loaded[col.name] ?? []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {stray && <option value={asStr(v)}>{asStr(v)} (not in list)</option>}
+            {opts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         );
+      }
       case 'number': case 'money': case 'qty':
         return <input className={`${cell}${bad} text-right tabular-nums`} type="number" step="any" value={asStr(v)} disabled={off}
           min={col.min} max={col.max}

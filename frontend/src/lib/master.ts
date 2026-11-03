@@ -92,6 +92,13 @@ export const listMaster = (key: string, includeFrozen = false, forceRefresh = fa
   return p;
 };
 
+// Cached lists belong to one user and one company: drop them all when either changes.
+if (typeof window !== 'undefined') {
+  const clear = () => { masterCache.clear(); masterInflight.clear(); };
+  window.addEventListener('erp-session-ended', clear);
+  window.addEventListener('erp-company-changed', clear);
+}
+
 /** Drop cached rows for a master key (call after upserts/deletes to that master). */
 export const invalidateMaster = (key: string) => {
   masterCache.delete(masterKey(key, false));

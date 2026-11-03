@@ -18,6 +18,10 @@ interface Props {
   emptyText?: string;          // shown when there are no options at all
   emptyAction?: { label: string; onClick: () => void };  // optional CTA rendered under emptyText
   autoPickSingle?: boolean;    // auto-select the only option when nothing is chosen
+  /** A big list searched on the server: called (debounced) with what the user types, '' when the panel closes. */
+  onSearch?: (query: string) => void;
+  /** Options are on their way (shown instead of emptyText). */
+  loading?: boolean;
   disabled?: boolean;
   size?: 'sm' | 'md';
   className?: string;
@@ -29,7 +33,7 @@ interface Props {
  */
 export default function SearchableSelect({
   value, onChange, options, placeholder = 'Select…',
-  emptyText = 'No options', emptyAction, autoPickSingle = false, disabled = false, size = 'md', className = '',
+  emptyText = 'No options', emptyAction, autoPickSingle = false, onSearch, loading = false, disabled = false, size = 'md', className = '',
 }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -51,6 +55,17 @@ export default function SearchableSelect({
     if (autoPickSingle && !disabled && !value && options.length === 1) onChange(options[0].value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options, value, disabled, autoPickSingle]);
+
+  // Server search: wait for a pause in typing, then ask. Closing the panel resets it.
+  const searched = useRef('');
+  useEffect(() => {
+    if (!onSearch) return;
+    const q = open ? query.trim() : '';
+    if (q === searched.current) return;
+    const timer = setTimeout(() => { searched.current = q; onSearch(q); }, q ? 250 : 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, open]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -181,7 +196,9 @@ export default function SearchableSelect({
               the filter narrows can't affect the page around it. Kept short so an
               open list doesn't run off the bottom of the screen. */}
           <div ref={listRef} className="max-h-44 overflow-auto py-1">
-            {options.length === 0 ? (
+            {loading && options.length === 0 ? (
+              <p className="px-3 py-4 text-center text-xs text-slate-400">Loading…</p>
+            ) : options.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-slate-400">{emptyText}</p>
             ) : filtered.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-slate-400">No match for “{query}”</p>

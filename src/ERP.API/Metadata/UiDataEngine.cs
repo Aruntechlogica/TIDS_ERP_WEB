@@ -224,6 +224,9 @@ public sealed partial class UiDataEngine
             for (var i = 0; i < lines[lp.Source.Id].Count; i++)
                 if (Validate(lp, lines[lp.Source.Id][i], Vars(lp, lines[lp.Source.Id][i], ctx, main, full), isNew: true) is { } le)
                     return UiDataResult.Bad(LineError(lp, i, le));
+        // Every lookup value must be a legal pick under this save's parent values (UiLookupCheck.cs).
+        if (await CheckLookupsAsync(def, screen, ctx, isNew, keys, header, stored, full, lines, ct) is { } lookupErr)
+            return UiDataResult.Bad(lookupErr);
 
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
@@ -337,7 +340,13 @@ public sealed partial class UiDataEngine
             if (hook is not null && await hook.AfterSaveAsync(hctx, saved) is { } afterErr) return UiDataResult.Bad(afterErr);
 
             if (dryRun) saved["_dryRun"] = true;   // everything ran — triggers included — and now rolls back
-            else await tx.CommitAsync(ct);
+            else
+            {
+                await tx.CommitAsync(ct);
+                // Lookup lists over these tables are reloaded on this node (UiDataGenerations).
+                UiDataGenerations.Bump(main.Table);
+                foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id))) UiDataGenerations.Bump(lp.Table);
+            }
             return UiDataResult.Ok(saved);
         }
         catch (Exception ex) when (OracleError(screen, ex) is { } oraErr) { return UiDataResult.Bad(oraErr); }
@@ -391,6 +400,7 @@ public sealed partial class UiDataEngine
         try
         {
             await _sql.ExecuteAsync($"BEGIN {action.Target}({string.Join(", ", args)}); END;", p, ct);
+            UiDataGenerations.Bump(main.Table);
         }
         catch (Exception ex) when (OracleError(screen, ex) is { } err) { return UiDataResult.Bad(err); }
         return await GetAsync(def, ctx, id, ct);
@@ -425,6 +435,8 @@ public sealed partial class UiDataEngine
             var n = await _sql.ExecuteAsync($"DELETE FROM {main.Table}{Where(where)}", p, ct);
             if (n == 0) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
             await tx.CommitAsync(ct);
+            UiDataGenerations.Bump(main.Table);
+            foreach (var lp in screen.Lines) UiDataGenerations.Bump(lp.Table);
             return new UiDataResult(204, null);
         }
         catch (Exception ex) when (OracleError(screen, ex) is { } err) { return UiDataResult.Bad(err); }
@@ -432,9 +444,10 @@ public sealed partial class UiDataEngine
 
     // ── Lookups ─────────────────────────────────────────────────────────────
 
-    /// <param name="args">Query-string values; the lookup's params are read from here by name.</param>
+    /// <param name="args">Query-string values; the lookup's params are read from here by name, and "value" asks for one exact option
+    /// (the label of a value already on a record — edit mode — whether or not it is on the first page of a searched list).</param>
     /// <param name="pull">Rows of the field's line pull (FLD_PULL) instead of its own options; the pull's param comes from <paramref name="args"/>.</param>
-    public async Task<UiDataResult> LookupAsync(UiScreenDef def, string etag, UiRequestCtx ctx, string source, string fieldId,
+    public async Task<UiDataResult> LookupAsync(UiScreenDef def, UiRequestCtx ctx, string source, string fieldId,
         string? q, IReadOnlyDictionary<string, string?> args, CancellationToken ct, bool pull = false)
     {
         var field = def.Fields.FirstOrDefault(f => f.Source == source && f.Id == fieldId);
@@ -442,47 +455,80 @@ public sealed partial class UiDataEngine
         var lkp = lookupId is null ? null : def.Lookups.FirstOrDefault(l => l.Id == lookupId);
         if (lkp is null) return UiDataResult.NotFound(pull ? $"'{fieldId}' has no pull." : $"'{fieldId}' has no lookup.");
 
-        var where = new List<string>();
-        var p = new DynamicParameters();
-        var varying = new List<string?>();   // the filter values that differ per request (menu, ctx, params)
-        var i = 0;
-        foreach (var f in lkp.Filter)
-        {
-            var col = Ident(f.Column);
-            if (f.Op is "IS NULL" or "IS NOT NULL") { where.Add($"{col} {f.Op}"); continue; }
-            var name = $"f{i++}";
-            where.Add($"{col} {f.Op} :{name}");
-            var value = f.Value ?? (f.Ctx is not null ? ctx.Get(f.Ctx) : f.Menu is not null ? ctx.Menu(f.Menu) : args.GetValueOrDefault(f.Param!));
-            if (f.Value is null) varying.Add(Convert.ToString(value, CultureInfo.InvariantCulture));
-            p.Add(name, value);
-        }
+        var (where, p, varying) = LookupWhere(lkp, ctx, name => args.GetValueOrDefault(name), "f");
+        var exact = args.GetValueOrDefault("value") is { Length: > 0 } ev ? ev.Trim() : null;
 
-        // A cached list is one per company (COMPANY) and per filter value, so Customers-by-Division
+        // A cached list is one per definition, company (COMPANY) and filter value, so Customers-by-Division
         // or the divisions of one txn code are each loaded once and then served from memory.
         var cached = lkp.Cache != "NONE";
-        var term = cached ? "" : (q ?? "").Trim();   // cached lists are loaded whole and filtered in the browser
-        var key = cached ? ("ui-lookup", etag, lkp.Id, lkp.Cache == "COMPANY" ? ctx.CompCode : null, string.Join('\u001f', varying)) : default;
-        if (cached && _cache.TryGetValue(key, out List<UiOption>? hit)) return UiDataResult.Ok(hit);
-        if (lkp.CompanyColumn is { } cc) { where.Add($"{Ident(cc)} = :ctx_comp"); p.Add("ctx_comp", ctx.CompCode); }
+        var key = cached ? UiLookupRules.CacheKey(lkp, ctx.CompCode, varying, UiDataGenerations.Of(lkp.Source)) : default;
+        if (cached && _cache.TryGetValue(key, out List<UiOption>? hit))
+            return UiDataResult.Ok(exact is null ? hit : hit!.Where(o => o.Value == exact).ToList());
+
         var (v, l) = (Ident(lkp.ValueColumn), Ident(lkp.LabelColumn));
+        var term = cached || exact is not null ? "" : (q ?? "").Trim();   // cached lists are loaded whole and filtered in the browser
+        if (exact is not null) { where.Add($"{v} = :value"); p.Add("value", exact); }
+        else if (!cached && term.Length < lkp.MinChars) return UiDataResult.Ok(Array.Empty<UiOption>());   // a big list waits for typing
+        var arLabel = lkp.LabelArColumn is { } ar ? Ident(ar) : null;
         if (term.Length > 0)
         {
-            where.Add($"(UPPER({v}) LIKE :q OR UPPER({l}) LIKE :q)");
+            where.Add($"(UPPER({v}) LIKE :q OR UPPER({l}) LIKE :q{(arLabel is null ? "" : $" OR {arLabel} LIKE :qa")})");
             p.Add("q", "%" + term.ToUpperInvariant() + "%");
+            if (arLabel is not null) p.Add("qa", "%" + term + "%");
         }
         var extras = lkp.ExtraColumns.Select(Ident).ToList();
-        var select = string.Join(", ", new[] { v, l }.Concat(extras).Distinct());
-        p.Add("lim", cached ? CachedLookupRows : lkp.MaxRows);
+        var select = string.Join(", ", new[] { v, l }.Concat(arLabel is null ? [] : [arLabel]).Concat(extras).Distinct());
+        p.Add("lim", exact is not null ? 1 : cached ? CachedLookupRows : lkp.MaxRows);
         var sql = $"SELECT {select} FROM {Ident(lkp.Source)}{Where(where)} ORDER BY {Ident(lkp.OrderColumn ?? lkp.LabelColumn)} FETCH FIRST :lim ROWS ONLY";
 
-        var options = (await QueryRows(sql, p, ct)).Select(r => new UiOption(
+        List<IDictionary<string, object?>> rows;
+        try { rows = await QueryRows(sql, p, ct); }
+        catch (Exception ex) when (ex.GetType().FullName == "Oracle.ManagedDataAccess.Client.OracleException")
+        {
+            // e.g. ORA-01722: a param that isn't a number for a NUMBER column — the caller's mistake, not a crash.
+            return UiDataResult.Bad(new UiFieldError(fieldId, $"The list for {Label(field!)} could not be read with those values."));
+        }
+        var options = rows.Select(r => new UiOption(
             Text(r[lkp.ValueColumn]), Text(r[lkp.LabelColumn]),
-            extras.Count == 0 ? null : extras.Select(e => Text(r[e])).ToList())).ToList();
-        if (cached) _cache.Set(key, options, LookupTtl);
+            extras.Count == 0 ? null : extras.Select(e => Text(r[e])).ToList(),
+            arLabel is null ? null : Text(r[arLabel]) is { Length: > 0 } a ? a : null)).ToList();
+        // Empty lists aren't kept: a parent value nobody has rows for costs a query, never memory.
+        if (cached && exact is null && options.Count > 0) _cache.Set(key, options, LookupTtl);
         return UiDataResult.Ok(options);
     }
 
-    public sealed record UiOption(string Value, string Label, IReadOnlyList<string>? Extras);
+    /// <summary>
+    /// A lookup's WHERE: its filter (constants, ctx, the menu's params, and params read through
+    /// <paramref name="param"/>) and its company column; every value bound, bind names prefixed with
+    /// <paramref name="prefix"/>. Varying = the per-request values, which key a cached list.
+    /// </summary>
+    private static (List<string> Where, DynamicParameters P, List<string?> Varying) LookupWhere(UiLookupDef lkp, UiRequestCtx ctx,
+        Func<string, object?> param, string prefix)
+    {
+        var where = new List<string>();
+        var p = new DynamicParameters();
+        var varying = new List<string?>();
+        var i = 0;
+        foreach (var (f, value) in LookupFilterValues(lkp, ctx, param))
+        {
+            var col = Ident(f.Column);
+            if (f.Op is "IS NULL" or "IS NOT NULL") { where.Add($"{col} {f.Op}"); continue; }
+            var name = $"{prefix}{i++}";
+            where.Add($"{col} {f.Op} :{name}");
+            if (f.Value is null) varying.Add(value is null ? null : UiLookupRules.ValueText(value));
+            p.Add(name, value);
+        }
+        if (lkp.CompanyColumn is { } cc) { where.Add($"{Ident(cc)} = :{prefix}_comp"); p.Add($"{prefix}_comp", ctx.CompCode); }
+        return (where, p, varying);
+    }
+
+    /// <summary>Each filter entry of a lookup with the value it takes in this request (null for IS [NOT] NULL).</summary>
+    private static IEnumerable<(UiFilterDef Filter, object? Value)> LookupFilterValues(UiLookupDef lkp, UiRequestCtx ctx, Func<string, object?> param) =>
+        lkp.Filter.Select(f => (f, f.Op is "IS NULL" or "IS NOT NULL" ? null
+            : f.Value ?? (f.Ctx is not null ? ctx.Get(f.Ctx) : f.Menu is not null ? ctx.Menu(f.Menu) : param(f.Param!))));
+
+    public sealed record UiOption(string Value, string Label, IReadOnlyList<string>? Extras,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? LabelAr = null);
 
     // ── Body → DB values ────────────────────────────────────────────────────
 

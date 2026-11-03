@@ -341,6 +341,9 @@ public sealed partial class UiDesignerController : ControllerBase
             VALUES (:scr, 'details', 'Details', 10, 3, :p_uid)
             """, new { scr, p_uid = uid }, ct);
 
+        // Composite foreign keys → dependent lists (Area needs City and Country), wired to the sibling fields.
+        var chain = await FkChainAsync(table, uid, ct);
+
         var listed = 0;
         var seq = 0;
         foreach (var c in cols.Where(c => !Audit(c.Name) && c.DataType is not ("BLOB" or "RAW" or "LONG" or "LONG RAW")))
@@ -356,7 +359,15 @@ public sealed partial class UiDesignerController : ControllerBase
                 : kind == "lob" || (kind == "string" && c.CharLength > 200) ? "textarea"
                 : "text";
             string? lookupId = null;
-            if (widget is "text" or "number" && fks.TryGetValue(c.Name, out var fk))
+            string? depsJson = null;
+            if (widget is "text" or "number" && chain.TryGetValue(c.Name, out var link))
+            {
+                lookupId = link.Lookup;
+                widget = "select";
+                var deps = link.Deps.Where(d => cols.Any(x => x.Name == d.Column)).Select(d => new { param = d.Param, field = Camel(d.Column) }).ToList();
+                depsJson = deps.Count > 0 ? JsonSerializer.Serialize(deps) : null;
+            }
+            else if (widget is "text" or "number" && fks.TryGetValue(c.Name, out var fk))
             {
                 lookupId = await EnsureLookupAsync(fk, uid, ct);
                 if (lookupId is not null) widget = "select";
@@ -367,15 +378,15 @@ public sealed partial class UiDesignerController : ControllerBase
             var required = !isKey && c.NullableYn == "N" && !(c.DefaultLength > 0) && widget != "toggle";
             await _sql.ExecuteAsync("""
                 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_REQUIRED,
-                                      FLD_READONLY, FLD_UPPER, FLD_LOOKUP, FLD_FLAG_VALUES, FLD_DEFAULT, FLD_IN_LIST, FLD_LIST_SEQ,
+                                      FLD_READONLY, FLD_UPPER, FLD_LOOKUP, FLD_LOOKUP_DEPS, FLD_FLAG_VALUES, FLD_DEFAULT, FLD_IN_LIST, FLD_LIST_SEQ,
                                       FLD_SEARCHABLE, FLD_CR_UID)
-                VALUES (:scr, :id, :col, :lbl, :widget, 'details', :seq, :req, :ro, :upr, :lkp, :flags, :dflt, :inList, :listSeq,
+                VALUES (:scr, :id, :col, :lbl, :widget, 'details', :seq, :req, :ro, :upr, :lkp, :deps, :flags, :dflt, :inList, :listSeq,
                         :search, :p_uid)
                 """, new
             {
                 scr, id = Camel(c.Name), col = c.Name, lbl = Cut(UiCompiler.GuessLabel(c.Name, c.Name, tableCols), 100), widget, seq,
                 req = (isKey && !generatedKey) || required ? "Y" : "N", ro = generatedKey ? "Y" : isKey ? "NEW_ONLY" : "N",
-                upr = isKey && kind == "string" ? "Y" : "N", lkp = lookupId,
+                upr = isKey && kind == "string" ? "Y" : "N", lkp = lookupId, deps = depsJson,
                 flags = widget == "toggle" ? "Y,N" : null, dflt = widget == "toggle" && c.NullableYn == "N" ? """{"const":"N"}""" : null,
                 inList = inList ? "Y" : "N", listSeq = inList ? (int?)seq : null,
                 search = inList && kind == "string" ? "Y" : "N", p_uid = uid,
@@ -506,6 +517,7 @@ public sealed partial class UiDesignerController : ControllerBase
         public string ColumnName { get; set; } = "";
         public string RefTable { get; set; } = "";
         public string RefColumn { get; set; } = "";
+        public string ConstraintName { get; set; } = "";
     }
 
     private sealed class GenCheck

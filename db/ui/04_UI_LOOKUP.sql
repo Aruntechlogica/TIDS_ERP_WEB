@@ -2,7 +2,7 @@
 -- LKP_FILTER is structured JSON; a "param" entry is filled from another field on the
 -- form (see UI_FIELD.FLD_LOOKUP_DEPS), a "ctx" entry from the signed JWT:
 --   [{"col":"MS_MAIN_ACNT_CODE","op":"=","param":"mainAcnt"}, {"col":"MS_FRZ_FLAG","op":"=","value":"N"}]
--- LKP_CACHE: STATIC  = same for everyone, cached in memory until the next publish
+-- LKP_CACHE: STATIC  = same for everyone (per filter value), cached in memory for 5 minutes or until the next publish
 --            COMPANY = cached per company
 --            NONE    = always queried (large lists: customers, items) — paged, min chars
 

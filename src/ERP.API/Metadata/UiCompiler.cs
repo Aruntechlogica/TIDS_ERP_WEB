@@ -196,38 +196,9 @@ public sealed partial class UiCompiler
         var lookupParams = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var l in lkpRows)
         {
-            var where = $"lookup '{l.Id}'";
-            if (l.Frz == "Y") { issues.Error(where, "is frozen"); continue; }
-            var table = Norm(l.SourceName);
-            if (!dict.TryGetValue(table, out var cols)) { issues.Error(where, $"table or view {table} does not exist in this schema"); continue; }
-            bool Col(string? c, string what)
-            {
-                if (cols.ContainsKey(Norm(c))) return true;
-                issues.Error(where, $"{what} {Norm(c)} is not a column of {table}");
-                return false;
-            }
-            Col(l.ValueCol, "value column");
-            Col(l.LabelCol, "label column");
-            var extras = SplitIdents(l.ExtraCols).Where(c => Col(c, "extra column")).ToList();
-            string? comp = null;
-            if (!string.IsNullOrWhiteSpace(l.CompCol) && Col(l.CompCol, "company column")) comp = Norm(l.CompCol);
-            string? order = null;
-            if (!string.IsNullOrWhiteSpace(l.OrderCol) && Col(l.OrderCol, "order column")) order = Norm(l.OrderCol);
-            var filter = ParseFilter(issues, $"{where} filter", Json(issues, $"{where} filter", l.FilterJson), allowParams: true,
-                c => Col(c, "filter column"));
-            if (l.CacheMode == "STATIC" && (comp is not null || filter.Any(f => f.Ctx is not null)))
-                issues.Error(where, "a company/context-filtered lookup can't be cached STATIC (every company would share one list) — use COMPANY or NONE");
-            if (l.CacheMode == "COMPANY" && filter.Any(f => f.Ctx is not null && f.Ctx != "compCode"))
-                issues.Error(where, "a lookup filtered per user can't be cached per company (one user's list would be shown to another) — use NONE");
-            if (l.CacheMode == "NONE" && l.MinChars == 0 && rowEstimates.GetValueOrDefault(table) > 5_000)
-                issues.Warn(where, $"{table} has ~{rowEstimates[table]:N0} rows; set LKP_MIN_CHARS so typing narrows the search");
-
-            lookupParams[l.Id] = filter.Where(f => f.Param is not null).Select(f => f.Param!).ToHashSet(StringComparer.Ordinal);
-            lookups[l.Id] = new UiLookupDef
-            {
-                Id = l.Id, Source = table, ValueColumn = Norm(l.ValueCol), LabelColumn = Norm(l.LabelCol), ExtraColumns = extras,
-                CompanyColumn = comp, Filter = filter, OrderColumn = order, Cache = l.CacheMode, MinChars = l.MinChars, MaxRows = l.MaxRows,
-            };
+            if (CompileLookup(l, dict, rowEstimates, issues) is not { } compiled) continue;
+            lookupParams[l.Id] = compiled.Filter.Where(f => f.Param is not null).Select(f => f.Param!).ToHashSet(StringComparer.Ordinal);
+            lookups[l.Id] = compiled;
         }
 
         // ── Sections ───────────────────────────────────────────────────────────
@@ -395,13 +366,20 @@ public sealed partial class UiCompiler
                 if (fill is { ValueKind: JsonValueKind.Object } fo)
                     foreach (var p in fo.EnumerateObject().Where(p => !own.Contains(p.Name) || p.Name == f.Id))
                         issues.Error(where, $"lookup fill targets '{p.Name}', which is not another field of this source");
-                if (deps is { } dp)
+                if (f.Lookup is not null)
+                {
+                    // Every param of the list must be fed by a field, or the list is always empty.
+                    if (lookups.TryGetValue(f.Lookup, out var fl))
+                        CheckLookupDeps(issues, where, f.Id, deps, fl, d => own.Contains(d)
+                            || (d.StartsWith("$parent.", StringComparison.Ordinal) && parentFields?.Contains(d[8..]) == true));
+                }
+                else if (deps is { } dp)
                 {
                     // The item / UOM pickers take their dependencies by fixed names (itemCode, locn); a
                     // text field may take the picked item's name ({"param":"itemName","field":"<item field>"}).
                     var allowed = f.Widget is "item" or "uom" ? new HashSet<string>(StringComparer.Ordinal) { "itemCode", "locn" }
-                        : f.Lookup is null && f.Widget is "text" or "textarea" ? new HashSet<string>(StringComparer.Ordinal) { "itemName" }
-                        : f.Lookup is null ? null : lookupParams.GetValueOrDefault(f.Lookup);
+                        : f.Widget is "text" or "textarea" ? new HashSet<string>(StringComparer.Ordinal) { "itemName" }
+                        : null;
                     CheckDeps(issues, where, dp, own, allowed, parentFields);
                 }
                 CheckLogic(issues, $"{where} visible rule", visible, src, srcs, ids);
@@ -439,6 +417,7 @@ public sealed partial class UiCompiler
         var fieldIds = fields.GroupBy(f => f.Source)
             .ToDictionary(g => g.Key, g => g.Select(f => f.Id).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
         foreach (var check in pending) check(fieldIds);
+        CheckLookupChains(issues, fields, lookups, dict, srcs);
 
         // ── Sources (pass 2: what needs the fields) ────────────────────────────
         foreach (var sb in srcs.Values.Where(s => s.TableCols is not null))
@@ -603,6 +582,128 @@ public sealed partial class UiCompiler
             Overrides = overrides, Menus = menus, Behaviours = behaviours,
         };
         return new UiCompileResult(def, issues.Errors, issues.Warnings);
+    }
+
+    /// <summary>
+    /// One UI_LOOKUP row on its own — the designer's "Try it" on a list that isn't saved yet. The same
+    /// checks a screen's compile runs on it; the row's params need no fields here.
+    /// </summary>
+    public async Task<(UiLookupDef? Lookup, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings)> CompileLookupAsync(LookupRow row, CancellationToken ct)
+    {
+        var issues = new Issues();
+        var table = Norm(row.SourceName);
+        var dict = new Dictionary<string, Dictionary<string, UiColumnInfo>>(StringComparer.Ordinal);
+        var rows = new Dictionary<string, long?>(StringComparer.Ordinal);
+        if (!IdentRx().IsMatch(table)) issues.Error($"lookup '{row.Id}'", $"'{row.SourceName}' is not a valid table name");
+        else
+            foreach (var (t, facts) in await _dictionary.FactsAsync(_sql, [table], ct))
+            {
+                if (facts.Columns.Count > 0) dict[t] = facts.Columns;
+                rows[t] = facts.Rows;
+            }
+        var def = issues.Errors.Count == 0 ? CompileLookup(row, dict, rows, issues) : null;
+        return (issues.Errors.Count == 0 ? def : null, issues.Errors, issues.Warnings);
+    }
+
+    /// <summary>A lookup row checked against the data dictionary: its table, every column it names, its filter and cache mode.</summary>
+    private static UiLookupDef? CompileLookup(LookupRow l, IReadOnlyDictionary<string, Dictionary<string, UiColumnInfo>> dict,
+        IReadOnlyDictionary<string, long?> rowEstimates, Issues issues)
+    {
+        var where = $"lookup '{l.Id}'";
+        if (l.Frz == "Y") { issues.Error(where, "is frozen"); return null; }
+        var table = Norm(l.SourceName);
+        if (!dict.TryGetValue(table, out var cols)) { issues.Error(where, $"table or view {table} does not exist in this schema"); return null; }
+        bool Col(string? c, string what)
+        {
+            if (cols.ContainsKey(Norm(c))) return true;
+            issues.Error(where, $"{what} {Norm(c)} is not a column of {table}");
+            return false;
+        }
+        Col(l.ValueCol, "value column");
+        Col(l.LabelCol, "label column");
+        var extras = SplitIdents(l.ExtraCols).Where(c => Col(c, "extra column")).ToList();
+        string? comp = null;
+        if (!string.IsNullOrWhiteSpace(l.CompCol) && Col(l.CompCol, "company column")) comp = Norm(l.CompCol);
+        string? order = null;
+        if (!string.IsNullOrWhiteSpace(l.OrderCol) && Col(l.OrderCol, "order column")) order = Norm(l.OrderCol);
+        string? labelAr = null;
+        if (!string.IsNullOrWhiteSpace(l.LabelArCol) && Col(l.LabelArCol, "Arabic label column")) labelAr = Norm(l.LabelArCol);
+        var display = string.IsNullOrWhiteSpace(l.Display) ? "CODE_NAME" : Norm(l.Display);
+        if (!UiLookupRules.DisplayModes.Contains(display))
+            issues.Error(where, $"display '{l.Display}' must be one of {string.Join(", ", UiLookupRules.DisplayModes)}");
+        if (l.CacheMode is not ("STATIC" or "COMPANY" or "NONE")) issues.Error(where, $"cache '{l.CacheMode}' must be STATIC, COMPANY or NONE");
+        if (l.MaxRows is < 1 or > 500) issues.Error(where, "max rows must be between 1 and 500");
+        var filter = ParseFilter(issues, $"{where} filter", Json(issues, $"{where} filter", l.FilterJson), allowParams: true,
+            c => Col(c, "filter column"));
+        foreach (var problem in UiLookupRules.FilterProblems(filter)) issues.Error(where, problem);
+        if (l.CacheMode == "STATIC" && (comp is not null || filter.Any(f => f.Ctx is not null)))
+            issues.Error(where, "a company/context-filtered lookup can't be cached STATIC (every company would share one list) — use COMPANY or NONE");
+        if (l.CacheMode == "COMPANY" && filter.Any(f => f.Ctx is not null && f.Ctx != "compCode"))
+            issues.Error(where, "a lookup filtered per user can't be cached per company (one user's list would be shown to another) — use NONE");
+        if (l.CacheMode == "NONE" && l.MinChars == 0 && rowEstimates.GetValueOrDefault(table) > 5_000)
+            issues.Warn(where, $"{table} has ~{rowEstimates[table]:N0} rows; set LKP_MIN_CHARS so typing narrows the search");
+
+        return new UiLookupDef
+        {
+            Id = l.Id, Source = table, ValueColumn = Norm(l.ValueCol), LabelColumn = Norm(l.LabelCol), ExtraColumns = extras,
+            CompanyColumn = comp, Filter = filter, OrderColumn = order, Cache = l.CacheMode, MinChars = l.MinChars, MaxRows = l.MaxRows,
+            LabelArColumn = labelAr, Display = display,
+        };
+    }
+
+    /// <summary>A lookup field's FLD_LOOKUP_DEPS: well-formed, every dep real, every param of the list fed (<see cref="UiLookupRules.DepProblems"/>).</summary>
+    private static void CheckLookupDeps(Issues issues, string where, string fieldId, JsonElement? deps, UiLookupDef lookup, Func<string, bool> fieldExists)
+    {
+        if (deps is { } dj && (dj.ValueKind != JsonValueKind.Array || dj.GetArrayLength() != UiLookupRules.Deps(dj).Count))
+        {
+            issues.Error(where, "FLD_LOOKUP_DEPS must be an array of {\"param\":…, \"field\":…}");
+            return;
+        }
+        foreach (var problem in UiLookupRules.DepProblems(fieldId, UiLookupRules.Deps(deps), UiLookupRules.ParamColumns(lookup.Filter), fieldExists))
+            issues.Error(where, problem);
+    }
+
+    /// <summary>
+    /// Across a screen's lookup fields: no dependency cycles (Country → City → Country can never be
+    /// filled in), and values that can be compared — the list's code column with the field's column,
+    /// each parent field's column with the filter column it feeds.
+    /// </summary>
+    private static void CheckLookupChains(Issues issues, IReadOnlyList<UiFieldDef> fields, IReadOnlyDictionary<string, UiLookupDef> lookups,
+        IReadOnlyDictionary<string, Dictionary<string, UiColumnInfo>> dict, IReadOnlyDictionary<string, SrcBuild> srcs)
+    {
+        foreach (var group in fields.GroupBy(f => f.Source))
+        {
+            var parents = group.Where(f => f.Lookup is not null).ToDictionary(f => f.Id,
+                f => (IReadOnlyList<string>)UiLookupRules.Deps(f.LookupDeps).Select(d => d.Field).Where(d => !d.StartsWith('$')).ToList(),
+                StringComparer.Ordinal);
+            foreach (var cycle in UiLookupRules.Cycles(parents))
+                issues.Error(group.Key == "main" ? $"field '{cycle[0]}'" : $"field '{group.Key}.{cycle[0]}'",
+                    $"its list depends on itself: {string.Join(" → ", cycle.Append(cycle[0]))}");
+        }
+
+        UiColumnInfo? ColumnOf(string? src, string fieldId)
+        {
+            var f = fields.FirstOrDefault(x => x.Source == src && x.Id == fieldId);
+            return f?.Column is { } c && src is not null && srcs.TryGetValue(src, out var sb) ? sb.TableCols?.GetValueOrDefault(c) : null;
+        }
+        foreach (var f in fields.Where(f => f.Lookup is not null && f.Column is not null))
+        {
+            if (!lookups.TryGetValue(f.Lookup!, out var lk) || !dict.TryGetValue(lk.Source, out var lcols)) continue;
+            var where = f.Source == "main" ? $"field '{f.Id}'" : $"field '{f.Source}.{f.Id}'";
+            if (ColumnOf(f.Source, f.Id) is { } own && lcols.GetValueOrDefault(lk.ValueColumn) is { } vcol
+                && UiLookupRules.Mismatch(vcol, own, $"{lk.Source}.{lk.ValueColumn}", f.Column!, checkLength: true) is { } m)
+                issues.Warn(where, m);
+            var paramCols = UiLookupRules.ParamColumns(lk.Filter);
+            var parentSrc = srcs.GetValueOrDefault(f.Source)?.Row.ParentSrc;
+            foreach (var d in UiLookupRules.Deps(f.LookupDeps))
+            {
+                if (!paramCols.TryGetValue(d.Param, out var fc) || lcols.GetValueOrDefault(fc) is not { } fcol) continue;
+                var (ps, pid) = d.Field.StartsWith("$parent.", StringComparison.Ordinal) ? (parentSrc, d.Field[8..]) : (f.Source, d.Field);
+                if (ColumnOf(ps, pid) is { } pcol
+                    && UiLookupRules.Mismatch(pcol, fcol, $"field '{pid}'", $"{lk.Source}.{fc}", checkLength: false) is { } pm)
+                    issues.Warn(where, pm);
+            }
+        }
     }
 
     // ── Validation helpers ──────────────────────────────────────────────────────
@@ -1038,7 +1139,8 @@ public sealed partial class UiCompiler
         public string? ParamsJson { get; set; }
     }
 
-    private sealed class LookupRow
+    /// <summary>A UI_LOOKUP row, as stored (the designer's "Try it" builds one from its form).</summary>
+    public sealed class LookupRow
     {
         public string Id { get; set; } = "";
         public string SourceName { get; set; } = "";
@@ -1052,6 +1154,8 @@ public sealed partial class UiCompiler
         public int MinChars { get; set; }
         public int MaxRows { get; set; }
         public string Frz { get; set; } = "N";
+        public string? LabelArCol { get; set; }
+        public string? Display { get; set; }
     }
 
     private sealed class ColumnRow
@@ -1140,7 +1244,8 @@ public sealed partial class UiCompiler
     private const string LookupsSql = """
         SELECT LKP_ID AS Id, LKP_SOURCE AS SourceName, LKP_VALUE_COL AS ValueCol, LKP_LABEL_COL AS LabelCol,
                LKP_EXTRA_COLS AS ExtraCols, LKP_COMP_COL AS CompCol, LKP_FILTER AS FilterJson, LKP_ORDER_COL AS OrderCol,
-               LKP_CACHE AS CacheMode, LKP_MIN_CHARS AS MinChars, LKP_MAX_ROWS AS MaxRows, LKP_FRZ_FLAG AS Frz
+               LKP_CACHE AS CacheMode, LKP_MIN_CHARS AS MinChars, LKP_MAX_ROWS AS MaxRows, LKP_FRZ_FLAG AS Frz,
+               LKP_LABEL_AR_COL AS LabelArCol, LKP_DISPLAY AS Display
           FROM UI_LOOKUP WHERE LKP_ID IN :ids ORDER BY LKP_ID
         """;
 

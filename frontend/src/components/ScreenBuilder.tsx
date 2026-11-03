@@ -23,6 +23,7 @@ import { describeRule, parseJson, ruleFromLogic } from './builder/ruleLogic';
 import { FormulaEditor } from './builder/formula';
 import { describeFormula, formulaInputs, type Grid } from './builder/formulaLogic';
 import { LookupLinks, LookupWizard } from './builder/lookup';
+import { depsOf, paramColumns, suggestDeps } from './builder/lookupDeps';
 
 const keyOf = (table: string, row: Row) => `${table}|${KEYS[table].map(k => str(row[k])).join('|')}`;
 const bySeq = (a: Row, b: Row, col: string) => (Number(a[col]) || 0) - (Number(b[col]) || 0);
@@ -135,9 +136,20 @@ export default function ScreenBuilder({ draft, id, edit, add, remove, removeAll,
       : src !== 'main' && column.endsWith('_UOM_CODE') ? 'uom'
       : flag ? 'toggle' : c.DATA_TYPE === 'DATE' ? 'date' : lookup ? 'select'
       : c.DATA_TYPE === 'NUMBER' ? 'number' : (c.CHAR_LENGTH ?? 0) > 200 ? 'textarea' : 'text';
+    // A dependent list (City, Area) is wired to the fields that feed it (Country, City) — and fields
+    // already on the screen whose lists were waiting for this one are wired to it.
+    const siblings = draft.fields.filter(x => x.FLD_SRC === src && x.FLD_COLUMN).map(x => ({ id: str(x.FLD_ID), column: str(x.FLD_COLUMN) }));
+    const deps = widget === 'select' && lookup ? suggestDeps(column, paramColumns(lookup), siblings) : [];
+    for (const sib of draft.fields.filter(x => x.FLD_SRC === src && x.FLD_LOOKUP && x.FLD_COLUMN)) {
+      const have = depsOf(sib);
+      const unfed = Object.fromEntries(Object.entries(paramColumns(draft.lookups.find(l => l.LKP_ID === sib.FLD_LOOKUP))).filter(([p]) => !have.some(d => d.param === p)));
+      const more = suggestDeps(str(sib.FLD_COLUMN), unfed, [{ id: fid, column }]);
+      if (more.length) edit('UI_FIELD', sib, 'FLD_LOOKUP_DEPS', JSON.stringify([...have, ...more]));
+    }
     return {
       FLD_SCR_ID: id, FLD_SRC: src, FLD_ID: fid, FLD_COLUMN: column, FLD_LABEL_EN: guessLabel(column), FLD_WIDGET: widget,
       FLD_REQUIRED: c.NULLABLE === 'N' && !flag ? 'Y' : 'N', FLD_LOOKUP: widget === 'select' ? str(lookup?.LKP_ID) : null,
+      FLD_LOOKUP_DEPS: deps.length ? JSON.stringify(deps) : null,
       FLD_FLAG_VALUES: flag ? 'Y,N' : null, FLD_DEFAULT: flag && c.NULLABLE === 'N' ? '{"const":"N"}' : null,
     };
   };
@@ -523,7 +535,10 @@ function FieldPanel({ f, draft, edit, add, sections, tabs, onRemove, onAdvanced 
             </button>
           ))}
         </div>
-        {widget === 'select' && <ListSource f={f} draft={draft} set={set} add={add} formFields={ruleFields} />}
+        {(widget === 'select' || widget === 'lookup') && (
+          <ListSource f={f} draft={draft} set={set} add={add} formFields={ruleFields} headerFields={isLine ? header : []} table={table}
+            editLookup={(row, col, v) => edit('UI_LOOKUP', row, col, v)} />
+        )}
       </Group>
 
       <Group title="Rules">
@@ -610,12 +625,16 @@ function FieldPanel({ f, draft, edit, add, sections, tabs, onRemove, onAdvanced 
 }
 
 /** Where a dropdown's choices come from: a master (lookup) or a fixed list typed here. */
-function ListSource({ f, draft, set, add, formFields }: {
+function ListSource({ f, draft, set, add, formFields, headerFields, table, editLookup }: {
   f: Row; draft: Draft; set: (col: string) => (v: unknown) => void; add: Add; formFields: Row[];
+  /** A grid column's header fields, which its list may depend on too. */
+  headerFields: Row[];
+  table: string;
+  editLookup: (row: Row, col: string, value: unknown) => void;
 }) {
   const options: { value: string; en: string; ar?: string }[] = (() => { try { return JSON.parse(str(f.FLD_OPTIONS) || '[]'); } catch { return []; } })();
   const [fromList, setFromList] = useState(!f.FLD_LOOKUP && options.length > 0);
-  const [wizard, setWizard] = useState(false);
+  const [wizard, setWizard] = useState<'new' | 'edit' | null>(null);
   const saveOptions = (o: typeof options) => set('FLD_OPTIONS')(o.length ? JSON.stringify(o) : null);
   const lookup = draft.lookups.find(l => l.LKP_ID === f.FLD_LOOKUP);
   // Picking another list clears what belonged to the old one (its params and fill columns).
@@ -630,17 +649,23 @@ function ListSource({ f, draft, set, add, formFields }: {
             <option value="">Choose the list…</option>
             {draft.lookups.map(l => <option key={str(l.LKP_ID)} value={str(l.LKP_ID)}>{str(l.LKP_ID)} — {str(l.LKP_SOURCE)}</option>)}
           </select>
-          <button onClick={() => setWizard(true)} className="flex items-center gap-1 text-xs text-[#2a54c0] hover:underline"><Plus size={12} /> New list from a table…</button>
+          <button onClick={() => setWizard('new')} className="flex items-center gap-1 text-xs text-[#2a54c0] hover:underline"><Plus size={12} /> New list from a table…</button>
           {!f.FLD_LOOKUP && <p className="text-[11px] text-amber-700 flex gap-1"><AlertTriangle size={12} className="shrink-0 mt-0.5" />A dropdown needs a list.</p>}
-          {lookup && <LookupLinks f={f} lookup={lookup} formFields={formFields} set={set} />}
+          {lookup && <LookupLinks f={f} lookup={lookup} formFields={formFields} headerFields={headerFields} table={table} set={set} onEdit={() => setWizard('edit')} />}
           {wizard && (
-            <LookupWizard draft={draft} formFields={formFields} onClose={() => setWizard(false)}
+            <LookupWizard draft={draft} formFields={formFields} headerFields={headerFields}
+              initial={wizard === 'edit' ? lookup : undefined} deps={depsOf(f)} onClose={() => setWizard(null)}
               onCreate={l => {
-                add('UI_LOOKUP', l.row);
-                set('FLD_LOOKUP')(l.row.LKP_ID);
+                if (wizard === 'edit' && lookup) {
+                  // Only what changed is written; the list keeps its id (and the param names other screens feed).
+                  for (const [col, v] of Object.entries(l.row)) if (str(v) !== str(lookup[col])) editLookup(lookup, col, v);
+                } else {
+                  add('UI_LOOKUP', l.row);
+                  set('FLD_LOOKUP')(l.row.LKP_ID);
+                }
                 set('FLD_LOOKUP_DEPS')(l.deps.length ? JSON.stringify(l.deps) : null);
-                set('FLD_LOOKUP_FILL')(Object.keys(l.fill).length ? JSON.stringify(l.fill) : null);
-                setWizard(false);
+                if (wizard === 'new' || Object.keys(l.fill).length) set('FLD_LOOKUP_FILL')(Object.keys(l.fill).length ? JSON.stringify(l.fill) : null);
+                setWizard(null);
               }} />
           )}
         </>
@@ -791,7 +816,8 @@ function Preview({ id, save, dirty }: { id: string; save: () => Promise<boolean>
       if (!(await saving.current.done)) { setState({ loading: false, errors: ['Save failed — fix it, then refresh the preview.'] }); return; }
       const r = await validate(id).catch(e => ({ status: 'error', errors: [(e as Error).message] }) as { status: string; errors?: string[]; screen?: unknown });
       if (r.errors?.length || !r.screen) { setState({ loading: false, errors: r.errors?.length ? r.errors : ['The draft could not be compiled.'] }); return; }
-      const base = toMasterConfig(r.screen as UiScreen, null);
+      // Dropdown lists come from this draft (the compile just now keeps it for the preview).
+      const base = toMasterConfig(r.screen as UiScreen, null, { draftLookups: true });
       const here = `/admin/screens/${id}`;
       if (live) setState({ loading: false, config: { ...base, api: previewApi, routes: { list: here, create: here, edit: () => here } } });
     })();
@@ -802,7 +828,7 @@ function Preview({ id, save, dirty }: { id: string; save: () => Promise<boolean>
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-slate-100/70">
       <div className="flex items-center gap-2 px-5 py-2 text-xs text-amber-800 bg-amber-50 border-b border-amber-100">
-        <Eye size={13} /> Preview of the saved draft. Dropdown lists show data for fields that are already published.
+        <Eye size={13} /> Preview of the saved draft, with its dropdown lists. Saving is switched off.
         <button onClick={() => setN(x => x + 1)} className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-amber-200 hover:bg-amber-50">
           {state.loading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Refresh
         </button>

@@ -21,4 +21,7 @@
     <Project Path="src/Modules/Purchase/ERP.Modules.Purchase.Infrastructure/ERP.Modules.Purchase.Infrastructure.csproj" />
     <Project Path="src/Modules/Purchase/ERP.Modules.Purchase.Presentation/ERP.Modules.Purchase.Presentation.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ERP.API.Tests/ERP.API.Tests.csproj" />
+  </Folder>
 </Solution>

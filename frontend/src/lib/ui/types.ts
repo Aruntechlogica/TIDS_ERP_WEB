@@ -12,6 +12,10 @@ export interface UiLookupRef {
   deps?: { param: string; field: string }[];
   /** Picking an option copies its extras into other fields: target field id → index into the option's extras. */
   fill?: Record<string, number>;
+  /** Row limit of one answer; a searched (NONE) list that comes back this full may have more. */
+  maxRows?: number;
+  /** How an option reads, when not "CODE - NAME" (lookups.ts optionText). */
+  display?: 'NAME' | 'NAME_CODE' | 'CODE';
 }
 
 export interface UiField {
@@ -96,3 +100,6 @@ export interface UiScreen {
 
 /** The UI language is English for now; Arabic labels are stored and fall back here. */
 export const t = (text?: LocalText | null): string => text?.en ?? text?.ar ?? '';
+
+/** The page's language: Arabic once <html lang="ar"> is set, English otherwise. */
+export const uiLang = (): 'en' | 'ar' => (typeof document !== 'undefined' && document.documentElement.lang?.startsWith('ar') ? 'ar' : 'en');

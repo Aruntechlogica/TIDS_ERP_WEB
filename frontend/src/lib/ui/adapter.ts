@@ -8,8 +8,9 @@ import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
 import { lookup, openReport, screenApi } from './api';
+import { optionText } from './lookups';
 import { PANELS } from './panels';
-import { t, type UiField, type UiScreen } from './types';
+import { t, uiLang, type UiField, type UiScreen } from './types';
 
 const WIDGETS: Record<string, FieldType> = {
   text: 'text', number: 'number', money: 'number', qty: 'number', date: 'date', datetime: 'date',
@@ -33,7 +34,9 @@ function seed(f: UiField, menuParams?: Record<string, unknown>): string | number
   return d.const;
 }
 
-export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterConfig {
+/** draftLookups: the designer's Preview — lists come from the draft it just compiled, not the published screen. */
+export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { draftLookups?: boolean } = {}): MasterConfig {
+  const draft = !!opts.draftLookups;
   const q = menu ? `?menu=${encodeURIComponent(menu)}` : '';
   const base = `/ui/${screen.id}`;
   const sections = new Map(screen.sections.map(s => [s.id, s]));
@@ -62,7 +65,6 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
   const typed = (f: UiField | undefined, raw: string | undefined) =>
     f?.widget === 'toggle' ? raw === (f.flag?.on ?? 'Y')
       : f?.dataType === 'number' ? (raw ? Number(raw) : null) : (raw ?? '');
-  const optionLabel = (r: { value: string; label: string }) => (r.label && r.label !== r.value ? `${r.value} - ${r.label}` : r.value);
 
   const fields: MasterFieldConfig[] = ordered.map(f => {
     const deps = f.lookup?.deps ?? [];
@@ -96,22 +98,26 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
         return {
           into,
           load: async (value: string) => {
-            const rows = await lookup(screen.id, f.id, { [param]: value }, menu, undefined, { pull: 'true' });
+            const rows = await lookup(screen.id, f.id, { [param]: value }, menu, undefined, { pull: 'true' }, undefined, draft);
             return rows.map(r => Object.fromEntries(Object.entries(map).map(([target, i]) => [target, typed(lineFields.get(target), r.extras?.[i])])));
           },
         };
       })(),
       lookup: f.lookup && {
         deps: deps.map(d => d.field),
-        load: async form => {
+        parents: deps.map(d => t(byId.get(d.field)?.label) || d.field),
+        cache: f.lookup.cache,
+        maxRows: f.lookup.maxRows,
+        minChars: f.lookup.minChars,
+        load: async (form, o = {}) => {
           const params: Record<string, string> = {};
           for (const d of deps) params[d.param] = form[d.field] == null ? '' : String(form[d.field]);
           // A dependent list with an unfilled parent has no valid options (same as filterBy).
           if (deps.some(d => !params[d.param])) return [];
-          const rows = await lookup(screen.id, f.id, params, menu);
+          const rows = await lookup(screen.id, f.id, params, menu, o.q, o.value ? { value: o.value } : undefined, o.signal, draft);
           return rows.map(r => ({
             value: r.value,
-            label: optionLabel(r),
+            label: optionText(r, f.lookup!.display, uiLang()),
             fill: fill.length ? Object.fromEntries(fill.map(([target, i]) => [target, fillValue(target, r.extras?.[i])])) : undefined,
           }));
         },
@@ -153,11 +159,15 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null): MasterCo
         upper: f.upper,
         width: f.list?.width,
         options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
-        // A line lookup without dependencies (the return reason) is one list for every row.
-        lookup: f.lookup && !f.lookup.deps?.length
-          ? { load: () => lookup(screen.id, f.id, {}, menu, undefined, { src: src.id }).then(rows => rows.map(r => ({ value: r.value, label: optionLabel(r) }))) }
-          : undefined,
-        deps: f.deps ?? f.lookup?.deps,
+        // A line lookup: one list for every row (the return reason), or one per value of the cells /
+        // header fields it depends on ("$parent.<field>").
+        lookup: f.lookup && {
+          deps: f.lookup.deps ?? [],
+          load: (params: Record<string, string>, signal?: AbortSignal) =>
+            lookup(screen.id, f.id, params, menu, undefined, { src: src.id }, signal, draft)
+              .then(rows => rows.map(r => ({ value: r.value, label: optionText(r, f.lookup!.display, uiLang()) }))),
+        },
+        deps: f.deps,
         calc: f.calc,
         total: f.total,
         flag: f.flag,

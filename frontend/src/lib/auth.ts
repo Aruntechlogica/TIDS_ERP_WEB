@@ -17,6 +17,8 @@ export function getToken(): string | null {
 export function clearToken(): void {
   localStorage.removeItem('erp_token');
   sessionStorage.removeItem('erp_token');
+  // Module caches of master lists and lookups listen for this, so the next user never sees them.
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('erp-session-ended'));
 }
 
 /** True once the JWT's `exp` has passed. */

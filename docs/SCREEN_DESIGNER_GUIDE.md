@@ -79,7 +79,7 @@ A screen opens on the **Builder** tab, which has three parts:
 |---|---|
 | Label | Caption in English and Arabic. |
 | What kind of field? | Text, Long text, Number, Amount, Quantity, Date, Date & time, Dropdown, Yes/No, Display only, Colour, and on items grids, Item picker and Unit picker. |
-| Dropdown → From a master / A fixed list | Pick an existing list, make a **New list from a table…** (below), or type the choices (code and text). For a list that depends on another field or fills in others, say which fields. |
+| Dropdown → From a master / A fixed list | Pick an existing list, make a **New list from a table…** (below), or type the choices (code and text). For a list that depends on another field or fills in others, say which fields — a red box means nothing feeds it yet; **Suggest** wires it from the table's foreign keys and column names. **Edit / try the list** opens the list itself. |
 | Rules | Must be filled in; can be changed *Always / Only when new / Never*; Hidden; CAPITAL LETTERS; lowest and highest number; total under an items column. |
 | Starting value | Empty, a fixed value, today, now, the logged-in company or user, the menu's transaction code, the next document number, a copy of another field, or (items) a field of the header. |
 | Place | Which section or tab the field sits in. |
@@ -96,14 +96,40 @@ On a Dropdown field, click **New list from a table…** and answer:
 
 1. **Where do the choices come from?** Search for a table or view, e.g. `OM_REASON`. Its size is shown.
 2. **What is saved, and what is shown?** The code column and the name column are guessed for you. Tick any columns to show in smaller text.
+   Also: an optional **Arabic name** column, and how each choice **reads** — `DXB - Dubai` (the default), `Dubai`, `Dubai (DXB)` or `DXB`.
 3. **Which rows?**
    - *Only active rows* (when the table has a freeze flag).
    - *Only the logged-in company's rows* (when it has a company column).
-   - *Depends on a field*, e.g. cities whose country matches the form's Country.
-   - Any other conditions: is, is not, starts with, is empty, is filled in.
+   - *Depends on a field*, e.g. cities whose country matches the form's Country. On an items grid it may depend on a header field.
+   - Any other conditions: is, is not, starts with, is empty, is filled in — compared with a value you type, **the signed-in user**, **the signed-in company**, **the user's group**, or **the menu's transaction code**.
 4. **When one is picked, also fill in…** e.g. picking a supplier fills its VAT number.
-5. **Speed.** *Automatic* loads small lists (up to 2,000 rows) once and keeps them in memory. Big lists, and lists that depend on another field, are searched as the user types, 50 rows at a time.
+5. **Speed.** *Automatic* loads small lists (up to 2,000 rows) once and keeps them in memory. Big lists, and lists that depend on another field, are asked of the server: the first 50 rows at once, and as the user types when there are more (after 2 letters on very big tables). A list narrowed per user is never kept in memory.
 6. **Name.** Every screen can reuse the list under this name.
+7. **Try it.** Type sample values for what the list depends on (e.g. `UAE`) and **Run**: the first 25 rows it would offer, checked exactly as Publish checks it — before anything is saved.
+
+**Editing a list that exists** (**Edit / try the list** on a field, or the pencil on the **Lists** tab) opens the same wizard. The list keeps its name and the names of what it depends on, because other screens may use it: the wizard says which. Each screen keeps the list it was published with until it is published again.
+
+### Dependent lists: Country → City → Area
+
+A dropdown can depend on other fields of the form. The rule lives in two places, both in the database:
+
+- **The list** (`UI_LOOKUP`) says what it can be narrowed by — the City list: *rows whose `CIT_COU_CODE` matches a value*.
+- **The field** (`UI_FIELD.FLD_LOOKUP_DEPS`) says where that value comes from on this screen — the invoice address City: *the invoice address Country*.
+
+So one City list serves the invoice address, the delivery address, the supplier and the documents' customer address.
+
+To set one up: make the field a Dropdown, pick the list (or make one with *Depends on a field*), and choose the field it depends on. Usually you don't have to: dropping a column like `CUST_DEL_ARE_CODE` onto the form wires it to `CUST_DEL_CIT_CODE` and `CUST_DEL_COU_CODE` by itself (the same address block wins), and a screen generated from a table takes its dependencies from the table's composite foreign keys.
+
+What users get:
+
+| When | What happens |
+|---|---|
+| The parent is empty | The field says *Select Country first* and offers nothing. |
+| The parent changes | Everything below it is cleared — City **and** Area — and the list reloads for the new value. A slow answer for the old value is dropped. |
+| A record opens | Its stored values show with their names, even if a big list didn't load them; a value that isn't valid for its parent is shown with an amber note, never silently cleared. |
+| The record is saved | The server checks every value that changed, or whose parent changed, against the same list: a City of another Country is refused with *City: 'MUS' is not valid for the selected Country.* Unchanged old values are left alone. |
+
+The **Lists** tab shows every dropdown on the screen with what it depends on, and flags problems — a list nothing feeds (it would always be empty), a dependency on a field that isn't there, fields that depend on each other in a circle. **Wire missing dependencies** fixes what it can. Publish refuses the same problems.
 
 No SQL is typed: the list only reads the table you picked, with the conditions you chose. Everything about the list — which table, which columns, the conditions, the speed setting — is stored in the database (`UI_LOOKUP`), so it is changed here, never in code.
 
@@ -278,7 +304,7 @@ Click **›** on a row for more settings:
   - `{"today":true}` is today's date;
   - `{"menu":"txnCode"}` is a value passed in by the menu.
 - **Options** for a `select`: `[{"value":"C","en":"Cash","ar":"نقدي"}]`
-- **Lookup deps**: filter a dropdown by another field, e.g. cities of the chosen country: `[{"param":"citCouCode","field":"suppCouCode"}]`
+- **Lookup deps**: filter a dropdown by another field, e.g. cities of the chosen country: `[{"param":"citCouCode","field":"suppCouCode"}]`. Every param of the list must be fed; on an items grid a field may name a header field as `"$parent.<field>"`.
 - **Lookup fill**: copy columns when a value is picked: `{"sohCustName":"CUST_NAME"}`
 - **Show only when / Read-only when / Required when**: rules such as `{"==":[{"var":"custType"},"C"]}`
 - **Switched off**: hides the field everywhere without deleting it.

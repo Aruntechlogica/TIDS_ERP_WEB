@@ -88,16 +88,19 @@ export async function openReport(path: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export interface UiOption { value: string; label: string; extras?: string[] | null }
+export interface UiOption { value: string; label: string; extras?: string[] | null; labelAr?: string | null }
 
 /**
  * Lookup options. `params` are the lookup's dependency values (e.g. { citCouCode: 'UAE' });
- * `extra` picks a line field's lookup ({ src: 'items' }) or a field's line pull ({ pull: 'true' }).
+ * `extra` picks a line field's lookup ({ src: 'items' }), a field's line pull ({ pull: 'true' }) or one
+ * option by its code ({ value: 'DXB' }). `signal` aborts the request when a newer one replaces it.
  */
 export function lookup(screen: string, field: string, params: Record<string, string>, menu?: string | null, q?: string,
-  extra?: Record<string, string>) {
+  extra?: Record<string, string>, signal?: AbortSignal, draft = false) {
   const p = new URLSearchParams({ ...params, ...extra });
   if (q) p.set('q', q);
   if (menu) p.set('menu', menu);
-  return api<UiOption[]>(`/api/ui/lookup/${enc(screen)}/${enc(field)}?${p.toString()}`);
+  // The designer's Preview reads its lists from the draft it just compiled, not the published screen.
+  const base = draft ? `/api/ui/designer/screens/${enc(screen)}/draft-lookup` : `/api/ui/lookup/${enc(screen)}`;
+  return api<UiOption[]>(`${base}/${enc(field)}?${p.toString()}`, { signal });
 }

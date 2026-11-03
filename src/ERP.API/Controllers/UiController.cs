@@ -5,6 +5,7 @@ using ERP.Application.Common.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Net.Http.Headers;
 
 namespace ERP.API.Controllers;
@@ -88,10 +89,13 @@ public class UiController : ControllerBase
     /// <summary>Compile the draft and show exactly what the browser would get — nothing is published.</summary>
     [HttpPost("admin/screens/{scrId}/preview")]
     [Authorize(Policy = "SuperAdmin")]
-    public async Task<IActionResult> Preview(string scrId, [FromQuery] string? menu, [FromServices] UiCompiler compiler, CancellationToken ct)
+    public async Task<IActionResult> Preview(string scrId, [FromQuery] string? menu, [FromServices] UiCompiler compiler,
+        [FromServices] IMemoryCache cache, CancellationToken ct)
     {
         var result = await compiler.CompileAsync(scrId, ct);
         if (!result.Ok) return UnprocessableEntity(new { status = "invalid", result.Errors, result.Warnings });
+        // The designer's Preview runs its dropdown lists from this draft (UiDesignerController.DraftLookup).
+        cache.Set(DraftKey(scrId, User), result.Definition!, TimeSpan.FromMinutes(10));
 
         var link = menu is null ? null : result.Definition!.Menus.FirstOrDefault(m => m.MenuId == menu);
         var resolved = UiResolver.Build(result.Definition!, version: 0, link, null, User.FindFirstValue("CompCode"), User.FindFirstValue("GroupId"));
@@ -104,6 +108,10 @@ public class UiController : ControllerBase
             definition = result.Definition,
         });
     }
+
+    /// <summary>Where the last compiled draft of a screen is kept for one admin.</summary>
+    internal static (string, string, string?) DraftKey(string scrId, ClaimsPrincipal user) =>
+        ("ui-draft", scrId, user.FindFirstValue(ClaimTypes.NameIdentifier));
 
     public sealed record PublishRequest(string? Note);
 
