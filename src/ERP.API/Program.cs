@@ -169,25 +169,23 @@ app.UseMcpApiKey("/mcp");
 app.MapControllers();
 
 // The MCP transport is guarded by a shared API key (?key=/X-API-Key), NOT OAuth.
-// Web connector UIs (claude.ai / ChatGPT) probe these OAuth discovery paths first and,
+// Web connector UIs (claude.ai / ChatGPT) probe OAuth discovery paths first and,
 // if they get anything other than a clean 404, try Dynamic Client Registration and fail
-// ("Couldn't register with the sign-in service"). Return 404 so they skip OAuth entirely
-// and fall back to the key in the URL.
-string[] oauthDiscoveryPaths =
-{
-    "/.well-known/oauth-protected-resource",
-    "/.well-known/oauth-protected-resource/mcp",
-    "/.well-known/oauth-authorization-server",
-    "/.well-known/openid-configuration",
-};
-foreach (var path in oauthDiscoveryPaths)
-{
-    app.MapGet(path, () => Results.NotFound()).AllowAnonymous();
-}
+// ("Couldn't register with the sign-in service"). Return 404 for everything under
+// /.well-known — the plain forms and path-inserted ones like
+// /.well-known/oauth-authorization-server/mcp — so they skip OAuth entirely and fall
+// back to the key in the URL. Without this the React fallback below answers them
+// with index.html and a 200.
+app.Map("/.well-known/{**rest}", () => Results.NotFound()).AllowAnonymous();
 
 // MCP server endpoint (Streamable HTTP, JSON-RPC). Auth is the API-key check above,
 // not the ERP JWT, so allow anonymous at the framework level.
 app.MapMcp("/mcp").AllowAnonymous();
+
+// An /api URL no controller matched is a 404, not the React page with a 200 — otherwise
+// a missing endpoint surfaces in the browser as "Unexpected token '<'" instead.
+// Controller routes are more specific, so they always win over this catch-all.
+app.Map("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();
 
 // Any other non-file URL (/login, /dashboard, ...) belongs to React Router.
 app.MapFallbackToFile("index.html").AllowAnonymous();
