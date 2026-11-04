@@ -41,7 +41,7 @@ export interface UiField {
   default?: { const?: string | number | boolean; ctx?: string; field?: string; today?: boolean; menu?: string; parent?: string; docNo?: string; docNoOrMax?: string; now?: boolean };
   mirrorFrom?: string;
   lookup?: UiLookupRef;
-  options?: { value: string | number; en?: string; ar?: string }[];
+  options?: { value: string | number; en?: string; ar?: string; tone?: string }[];
   rules?: { visible?: unknown; readOnly?: unknown; required?: unknown };
   calc?: unknown;
   flag?: { on: string; off: string };

@@ -153,8 +153,10 @@ export interface GridConfig {
 export interface MasterColumnConfig {
   field: string;
   label: string;
-  /** 'flag' renders an Active/Frozen pill from a bool; 'color' renders a swatch. */
-  kind?: 'text' | 'flag' | 'color';
+  /** 'flag' renders an Active/Frozen pill from a bool; 'color' a swatch; 'money' an amount; 'date' dd-Mon-yyyy. */
+  kind?: 'text' | 'flag' | 'color' | 'money' | 'date';
+  /** A stored value's words (a document's status: 1 → Confirmed), coloured by `tone` (emerald, amber, sky, rose, slate). */
+  options?: { value: string; label: string; tone?: string }[];
   /** Hide below md screens. */
   secondary?: boolean;
 }
@@ -227,6 +229,13 @@ export interface MasterConfig {
   ruleContext?: Record<string, unknown>;
   /** Document line grids (metadata LINE sources). */
   grids?: GridConfig[];
+  /**
+   * A menu that offers a choice of document type (Sales Invoice [ALL], Van Sale Invoice [VSI, V01 …]): the list
+   * shows a picker, and nothing loads or is created until a type is picked. `route` opens the list for a type.
+   */
+  /** The list's date filter (Today … Custom Range) works on this field — set when a list column's kind is 'date'. */
+  dateFilter?: { field: string; label: string };
+  docType?: { value: string | null; load: () => Promise<{ value: string; label: string }[]>; route: (code: string) => string };
   /** A stored record matching this rule is read-only (e.g. a confirmed document). */
   lock?: { rule: unknown; message: string };
   /** Buttons on a saved record (Confirm, Print …). */

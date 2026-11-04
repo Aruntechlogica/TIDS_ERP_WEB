@@ -136,7 +136,8 @@ export const deleteMaster = async (key: string, id: string) => {
  * (lib/ui/api.ts → screenApi), with the same shapes.
  */
 export interface MasterApi {
-  page(key: string, opts?: { search?: string; offset?: number; limit?: number }): Promise<MasterPage>;
+  /** `date` limits the list to a field's inclusive date range (the list's date filter). */
+  page(key: string, opts?: { search?: string; offset?: number; limit?: number; date?: { field: string; from: string; to: string } }): Promise<MasterPage>;
   get(key: string, id: string): Promise<MasterRow>;
   create(key: string, body: MasterRow): Promise<MasterRow>;
   update(key: string, id: string, body: MasterRow): Promise<MasterRow>;

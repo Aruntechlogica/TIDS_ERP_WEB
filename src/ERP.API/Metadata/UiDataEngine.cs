@@ -100,7 +100,11 @@ public sealed partial class UiDataEngine
 
     // ── Read ────────────────────────────────────────────────────────────────
 
-    public async Task<UiDataResult> PageAsync(UiScreenDef def, UiRequestCtx ctx, string? search, int offset, int limit, CancellationToken ct)
+    /// <summary>A list's date filter: one main field holding a date, an inclusive day range (yyyy-MM-dd).</summary>
+    public sealed record DateRange(string Field, string From, string To);
+
+    public async Task<UiDataResult> PageAsync(UiScreenDef def, UiRequestCtx ctx, string? search, int offset, int limit, CancellationToken ct,
+        DateRange? date = null)
     {
         var plan = Plan(def).Main;
         if (MissingMenu(plan, ctx) is { } needs) return UiDataResult.Bad(needs);
@@ -108,6 +112,20 @@ public sealed partial class UiDataEngine
         limit = limit is <= 0 or > 500 ? def.PageSize : limit;
 
         var (where, p) = BaseWhere(plan.Source, ctx);
+        if (date is not null)
+        {
+            // The field must be a date column of this screen's own table — the client names it, metadata decides.
+            if (!plan.ById.TryGetValue(date.Field, out var df) || df.Column is null
+                || !plan.Source.Columns.TryGetValue(df.Column, out var dc) || dc.Kind != "date")
+                return UiDataResult.Bad(new UiFieldError(null, $"'{date.Field}' is not a date field of {def.Title.En}."));
+            if (!DateTime.TryParseExact(date.From, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from)
+                || !DateTime.TryParseExact(date.To, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var to))
+                return UiDataResult.Bad(new UiFieldError(null, "A date range is two yyyy-MM-dd dates."));
+            // Inclusive of the whole last day, and still index-friendly (no TRUNC on the column).
+            where.Add($"{df.Column} >= :ui_dfrom AND {df.Column} < :ui_dto");
+            p.Add("ui_dfrom", from);
+            p.Add("ui_dto", to.AddDays(1));
+        }
         var term = (search ?? "").Trim();
         if (term.Length > 0 && plan.SearchCols.Count > 0)
         {
@@ -123,6 +141,12 @@ public sealed partial class UiDataEngine
         int? total = plan.CountTotal ? (raw.Count > 0 ? Convert.ToInt32(raw[0]["UI_TOTAL_ROWS"]) : offset == 0 ? 0 : null) : null;
         var hasMore = plan.CountTotal ? total is { } t && offset + raw.Count < t : raw.Count > limit;
         var rows = raw.Take(limit).Select(r => ToClientRow(plan, plan.ListFields, r)).ToList();
+        foreach (var row in rows)
+            foreach (var f in plan.ListCalcs)
+            {
+                try { row[f.Id] = UiLogic.Eval(f.Calc!.Value, n => n.StartsWith("$ctx.", StringComparison.Ordinal) ? ctx.Get(n[5..]) : row.GetValueOrDefault(n)); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { row[f.Id] = null; }
+            }
         return UiDataResult.Ok(new { rows, total, hasMore });
     }
 
@@ -844,6 +868,29 @@ public sealed partial class UiDataEngine
         return FromDb(f, plan.Source.Columns[f.Column!], v);
     };
 
+    /// <summary>The field ids a JSON-Logic expression reads ({"var":"x"}; $ctx / $parent / $sum names left out).</summary>
+    internal static IEnumerable<string> LogicVars(JsonElement e)
+    {
+        switch (e.ValueKind)
+        {
+            case JsonValueKind.Array:
+                foreach (var x in e.EnumerateArray()) foreach (var v in LogicVars(x)) yield return v;
+                break;
+            case JsonValueKind.Object:
+                foreach (var p in e.EnumerateObject())
+                {
+                    if (p.Name == "var")
+                    {
+                        var name = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()
+                            : p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() > 0 && p.Value[0].ValueKind == JsonValueKind.String ? p.Value[0].GetString() : null;
+                        if (name is not null && !name.StartsWith('$')) yield return name;
+                    }
+                    foreach (var v in LogicVars(p.Value)) yield return v;
+                }
+                break;
+        }
+    }
+
     // ── DB → client ─────────────────────────────────────────────────────────
 
     private static Dictionary<string, object?> ToClientRow(SrcPlan plan, IEnumerable<UiFieldDef> fields, IDictionary<string, object?> raw)
@@ -884,6 +931,8 @@ public sealed partial class UiDataEngine
         public required IReadOnlyDictionary<string, UiFieldDef> ByColumn { get; init; }
         public required IReadOnlyList<UiFieldDef> KeyFields { get; init; }
         public required IReadOnlyList<UiFieldDef> ListFields { get; init; }
+        /// <summary>List columns worked out by a formula over the row (a status: Posted / Confirmed / Approved / Draft).</summary>
+        public IReadOnlyList<UiFieldDef> ListCalcs { get; init; } = [];
         public required string SelectCols { get; init; }
         public required string ListCols { get; init; }
         public required string OrderBy { get; init; }
@@ -914,7 +963,11 @@ public sealed partial class UiDataEngine
 
         // The list needs its columns plus what addresses and labels a row (and compCode, which
         // MasterPage uses to scope company masters to the active company).
-        var list = fields.Where(f => f.InList || keyFields.Contains(f) || f.Id == def.DisplayField || f.Id == "compCode")
+        // A list column with a formula and no column of its own is worked out per row from the fields it reads,
+        // so those come along (they are fields of this screen; the client shows only list columns).
+        var listCalcs = def.Fields.Where(f => f.Source == src.Id && f.Column is null && f.Calc is not null && f.InList).ToList();
+        var calcVars = listCalcs.SelectMany(f => LogicVars(f.Calc!.Value)).ToHashSet(StringComparer.Ordinal);
+        var list = fields.Where(f => f.InList || keyFields.Contains(f) || f.Id == def.DisplayField || f.Id == "compCode" || calcVars.Contains(f.Id))
                          .OrderBy(f => f.ListSeq ?? int.MaxValue).ToList();
         var display = parent is null ? fields.FirstOrDefault(f => f.Id == def.DisplayField) : null;
         var order = src.OrderBy.Count > 0
@@ -928,7 +981,7 @@ public sealed partial class UiDataEngine
         return new SrcPlan
         {
             Source = src, Table = src.Table, Fields = fields, ById = fields.ToDictionary(f => f.Id, StringComparer.Ordinal),
-            ByColumn = byColumn, KeyFields = keyFields, ListFields = list,
+            ByColumn = byColumn, KeyFields = keyFields, ListFields = list, ListCalcs = listCalcs,
             SelectCols = string.Join(", ", fields.Select(f => f.Column).Distinct()),
             ListCols = string.Join(", ", list.Select(f => f.Column).Distinct()),
             OrderBy = orderBy, SearchCols = searchable.Select(f => f.Column!).Distinct().ToList(),

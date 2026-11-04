@@ -1,0 +1,86 @@
+-- Sales module: the old pages' menus, lists and pull windows on the metadata screens inv / so / sr
+-- (docs/SALES_PARITY.md, M2–M5, L5–L6, H9). Needs the API with UiMenuTxn and list formula columns.
+-- Re-runnable. Then publish inv, so and sr.
+SET DEFINE OFF;
+
+-- ── Menus (M2–M5). Added only when the menu opens nothing yet — a menu already linked is left alone. ──
+MERGE INTO UI_MENU_SCREEN t
+USING (SELECT 'ERPVSI' AS MENU_ID, 'inv' AS SCR_ID, '{"txnCodes":["VSI","V01","V02","V03"]}' AS PARAMS FROM DUAL UNION ALL   -- Van Sale Invoice: pick one of four
+       SELECT 'ERPOPT0114', 'inv', '{"txnType":"INV"}' FROM DUAL UNION ALL                                           -- Sales Invoice [ALL]
+       SELECT 'DN',         'inv', '{"txnCode":"DN"}' FROM DUAL UNION ALL                                            -- Delivery Note [DN] (the old web opened the invoice page with DN)
+       SELECT 'EDPCND',     'sr',  '{"txnCode":"CND"}' FROM DUAL UNION ALL                                           -- Other Returns
+       SELECT 'VSR',        'sr',  '{"txnCode":"VSR"}' FROM DUAL UNION ALL                                           -- Van Sales Returns
+       SELECT 'WRT',        'sr',  '{"txnCode":"WRT"}' FROM DUAL UNION ALL                                           -- Whole Sales Returns
+       SELECT 'OBRNSLRET',  'sr',  '{"txnCode":"CSV"}' FROM DUAL UNION ALL                                           -- Sales Return [CSV]
+       SELECT 'CLS',        'sr',  '{"txnType":"SARTN"}' FROM DUAL) s                                                -- Sales Return All
+ON (t.MS_MENU_ID = s.MENU_ID)
+WHEN NOT MATCHED THEN INSERT (MS_MENU_ID, MS_SCR_ID, MS_PARAMS, MS_ACTIVE, MS_CR_UID) VALUES (s.MENU_ID, s.SCR_ID, s.PARAMS, 'Y', 'CLAUDE');
+
+-- ── Lists (L5–L6): the old pages' columns, in their order. Other columns leave the list. ──
+-- The Status column is worked out per row: Posted (status 2), Confirmed (1), Approved (approval A), else Draft.
+DELETE FROM UI_FIELD WHERE FLD_SCR_ID IN ('inv', 'so', 'sr') AND FLD_SRC = 'main' AND FLD_ID = 'listStatus';
+UPDATE UI_FIELD SET FLD_IN_LIST = 'N', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SCR_ID IN ('inv', 'so', 'sr') AND FLD_SRC = 'main' AND FLD_IN_LIST = 'Y';
+
+-- Invoice: Doc No · Date · Customer · Division · Net · Tax · Total · Status
+MERGE INTO UI_FIELD t
+USING (SELECT 'invhNo' AS FID, 1 AS SEQ, 'Doc No' AS LBL, CAST(NULL AS VARCHAR2(10)) AS KIND, 'N' AS SEC FROM DUAL UNION ALL
+       SELECT 'invhDt', 2, 'Date', 'date', 'N' FROM DUAL UNION ALL
+       SELECT 'invhCustName', 3, 'Customer', NULL, 'N' FROM DUAL UNION ALL
+       SELECT 'invhDivnCode', 4, 'Division', NULL, 'Y' FROM DUAL UNION ALL
+       SELECT 'invhDocTotal', 5, 'Net', 'money', 'N' FROM DUAL UNION ALL
+       SELECT 'invhTotTax', 6, 'Tax', 'money', 'Y' FROM DUAL UNION ALL
+       SELECT 'invhTotIncTax', 7, 'Total', 'money', 'N' FROM DUAL) s
+ON (t.FLD_SCR_ID = 'inv' AND t.FLD_SRC = 'main' AND t.FLD_ID = s.FID)
+WHEN MATCHED THEN UPDATE SET t.FLD_IN_LIST = 'Y', t.FLD_LIST_SEQ = s.SEQ, t.FLD_LIST_LABEL_EN = s.LBL, t.FLD_LIST_KIND = s.KIND,
+     t.FLD_SECONDARY = s.SEC, t.FLD_UPD_UID = 'CLAUDE', t.FLD_UPD_DT = SYSDATE;
+
+-- Sales Order: Doc No · Date · Customer · Division · Total · Status (Approved / Draft)
+MERGE INTO UI_FIELD t
+USING (SELECT 'sohNo' AS FID, 1 AS SEQ, 'Doc No' AS LBL, CAST(NULL AS VARCHAR2(10)) AS KIND, 'N' AS SEC FROM DUAL UNION ALL
+       SELECT 'sohDt', 2, 'Date', 'date', 'N' FROM DUAL UNION ALL
+       SELECT 'sohCustCode', 3, 'Customer', NULL, 'N' FROM DUAL UNION ALL
+       SELECT 'sohDivnCode', 4, 'Division', NULL, 'Y' FROM DUAL UNION ALL
+       SELECT 'sohDocTotal', 5, 'Total', 'money', 'N' FROM DUAL) s
+ON (t.FLD_SCR_ID = 'so' AND t.FLD_SRC = 'main' AND t.FLD_ID = s.FID)
+WHEN MATCHED THEN UPDATE SET t.FLD_IN_LIST = 'Y', t.FLD_LIST_SEQ = s.SEQ, t.FLD_LIST_LABEL_EN = s.LBL, t.FLD_LIST_KIND = s.KIND,
+     t.FLD_SECONDARY = s.SEC, t.FLD_UPD_UID = 'CLAUDE', t.FLD_UPD_DT = SYSDATE;
+
+-- Sales Return: Doc No · Date · Customer · Division · Location · Total · Status
+MERGE INTO UI_FIELD t
+USING (SELECT 'csrhNo' AS FID, 1 AS SEQ, 'Doc No' AS LBL, CAST(NULL AS VARCHAR2(10)) AS KIND, 'N' AS SEC FROM DUAL UNION ALL
+       SELECT 'csrhDt', 2, 'Date', 'date', 'N' FROM DUAL UNION ALL
+       SELECT 'csrhCustCode', 3, 'Customer', NULL, 'N' FROM DUAL UNION ALL
+       SELECT 'csrhDivnCode', 4, 'Division', NULL, 'Y' FROM DUAL UNION ALL
+       SELECT 'csrhLocnCode', 5, 'Location', NULL, 'Y' FROM DUAL UNION ALL
+       SELECT 'csrhDocTotal', 6, 'Total', 'money', 'N' FROM DUAL) s
+ON (t.FLD_SCR_ID = 'sr' AND t.FLD_SRC = 'main' AND t.FLD_ID = s.FID)
+WHEN MATCHED THEN UPDATE SET t.FLD_IN_LIST = 'Y', t.FLD_LIST_SEQ = s.SEQ, t.FLD_LIST_LABEL_EN = s.LBL, t.FLD_LIST_KIND = s.KIND,
+     t.FLD_SECONDARY = s.SEC, t.FLD_UPD_UID = 'CLAUDE', t.FLD_UPD_DT = SYSDATE;
+
+-- The Status columns: a formula over the row, hidden on the form, coloured in the list by the option's tone.
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_HIDDEN, FLD_CALC, FLD_OPTIONS, FLD_IN_LIST, FLD_LIST_SEQ, FLD_CR_UID)
+VALUES ('inv', 'main', 'listStatus', 'Status', 'text', 999, 'Y',
+        '{"if":[{"==":[{"var":"invhStatus"},2]},"Posted",{"==":[{"var":"invhStatus"},1]},"Confirmed",{"==":[{"var":"invhAprStatus"},"A"]},"Approved","Draft"]}',
+        '[{"value":"Posted","en":"Posted","tone":"emerald"},{"value":"Confirmed","en":"Confirmed","tone":"sky"},{"value":"Approved","en":"Approved","tone":"violet"},{"value":"Draft","en":"Draft","tone":"amber"}]',
+        'Y', 8, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_HIDDEN, FLD_CALC, FLD_OPTIONS, FLD_IN_LIST, FLD_LIST_SEQ, FLD_CR_UID)
+VALUES ('so', 'main', 'listStatus', 'Status', 'text', 999, 'Y',
+        '{"if":[{"==":[{"var":"sohAprStatus"},"A"]},"Approved","Draft"]}',
+        '[{"value":"Approved","en":"Approved","tone":"emerald"},{"value":"Draft","en":"Draft","tone":"amber"}]',
+        'Y', 6, 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_HIDDEN, FLD_CALC, FLD_OPTIONS, FLD_IN_LIST, FLD_LIST_SEQ, FLD_CR_UID)
+VALUES ('sr', 'main', 'listStatus', 'Status', 'text', 999, 'Y',
+        '{"if":[{"==":[{"var":"csrhStatus"},2]},"Posted",{"==":[{"var":"csrhStatus"},1]},"Confirmed",{"==":[{"var":"csrhAprStatus"},"A"]},"Approved","Draft"]}',
+        '[{"value":"Posted","en":"Posted","tone":"emerald"},{"value":"Confirmed","en":"Confirmed","tone":"sky"},{"value":"Approved","en":"Approved","tone":"violet"},{"value":"Draft","en":"Draft","tone":"amber"}]',
+        'Y', 7, 'CLAUDE');
+
+-- ── Sales Return: invoice lines come over through the Item Pull window, as on the old return page (H9). ──
+UPDATE UI_FIELD
+   SET FLD_PULL = JSON_MERGEPATCH(FLD_PULL,
+         '{"window":true,"qty":"csriQty","match":"csriInviSysId","button":{"en":"Item Pull","ar":"سحب الأصناف"},"title":{"en":"Item Pull — invoice lines","ar":"سحب الأصناف"}}'
+         RETURNING VARCHAR2(4000)),
+       FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'main' AND FLD_ID = 'csrhRefSysId' AND FLD_PULL IS NOT NULL;
+
+COMMIT;

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment }
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
   Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical, Package, Download,
+  CalendarRange, FileSpreadsheet, FileText,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
 import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
@@ -15,6 +16,8 @@ import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
 import { mergePulled } from '../lib/ui/pull';
+import { DATE_PRESETS, cellText, fetchAll, money as fmtMoney, optionOf, presetRange, prettyDate, toCsv, type DatePreset } from '../lib/ui/listView';
+import type { MasterColumnConfig } from '../lib/masters/registry';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -88,31 +91,88 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
   const [confirmDel, setConfirmDel] = useState<{ id: string; label: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const loadSeq = useRef(0);   // ignore out-of-order responses (fast typing)
+  // The date filter (Today … Custom Range, as on the old Sales pages), on the list's date column.
+  const [range, setRange] = useState<{ preset: DatePreset; from: string; to: string } | null>(null);
+  const [showDates, setShowDates] = useState(false);
+  const [custom, setCustom] = useState<{ from: string; to: string }>({ from: '', to: '' });
+  const date = config.dateFilter && range ? { field: config.dateFilter.field, from: range.from, to: range.to } : undefined;
+  // A menu that offers a choice of document type (Sales Invoice [ALL]) shows nothing until one is picked.
+  const needsType = !!config.docType && !config.docType.value;
+  const [typeOpts, setTypeOpts] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    if (!config.docType) return;
+    config.docType.load().then(setTypeOpts).catch(e => flash('err', (e as Error).message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.key, config.docType?.value]);
+  const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
 
   const flash = (kind: 'ok' | 'err', msg: string) => { setToast({ kind, msg }); setTimeout(() => setToast(null), 3000); };
 
   // First page for a search term — replaces the list. Loads 30; more come on scroll.
   const loadFirst = useCallback(async (term: string) => {
     const seq = ++loadSeq.current;
+    if (needsType) { setRows([]); setTotal(0); setHasMore(false); setLoading(false); return; }
     setLoading(true);
     try {
-      const p = await api.page(config.key, { search: term, offset: 0, limit: PAGE });
+      const p = await api.page(config.key, { search: term, offset: 0, limit: PAGE, date });
       if (seq !== loadSeq.current) return;   // a newer request superseded this one
       setRows(p.rows); setTotal(p.total); setHasMore(p.hasMore);
     } catch (e) { if (seq === loadSeq.current) { flash('err', (e as Error).message); setRows([]); setTotal(0); setHasMore(false); } }
     finally { if (seq === loadSeq.current) setLoading(false); }
-  }, [config.key, api]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.key, api, needsType, date?.field, date?.from, date?.to]);
 
   // Next page — appended. Fired by the scroll handler when near the bottom.
   const loadMore = useCallback(async () => {
     if (loadingMore || loading || !hasMore) return;
     setLoadingMore(true);
     try {
-      const p = await api.page(config.key, { search, offset: rows.length, limit: PAGE });
+      const p = await api.page(config.key, { search, offset: rows.length, limit: PAGE, date });
       setRows(prev => [...prev, ...p.rows]); setTotal(p.total); setHasMore(p.hasMore);
     } catch (e) { flash('err', (e as Error).message); }
     finally { setLoadingMore(false); }
-  }, [config.key, api, search, rows.length, hasMore, loading, loadingMore]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.key, api, search, rows.length, hasMore, loading, loadingMore, date?.field, date?.from, date?.to]);
+
+  // Excel / PDF of exactly what the list's search and date filter match (every page, up to 5,000 rows).
+  const exportRows = async () => {
+    const out = await fetchAll((offset, limit) => api.page(config.key, { search, offset, limit, date }).then(p => ({ rows: p.rows, hasMore: p.hasMore })));
+    if (out.capped) flash('err', 'Only the first 5,000 rows are exported — narrow the search or the dates.');
+    return out.rows;
+  };
+  const fileName = () => `${config.title}${config.docType?.value ? `_${config.docType.value}` : ''}${range ? `_${range.from}_${range.to}` : ''}`.replace(/[^\w.-]+/g, '_');
+  const exportCsv = async () => {
+    setExporting('csv');
+    try {
+      const all = await exportRows();
+      if (!all.length) { flash('err', 'Nothing to export.'); return; }
+      const url = URL.createObjectURL(new Blob([toCsv(config.columns, all)], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `${fileName()}.csv`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) { flash('err', (e as Error).message); }
+    finally { setExporting(null); }
+  };
+  const exportPdf = async () => {
+    const w = window.open('', '_blank', 'width=1000,height=700');
+    if (!w) { flash('err', 'Pop-up blocked — allow pop-ups to export PDF.'); return; }
+    setExporting('pdf');
+    try {
+      const all = await exportRows();
+      const esc = (v: string) => v.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
+      const right = (c: MasterColumnConfig) => (c.kind === 'money' ? ' style="text-align:right"' : '');
+      const head = config.columns.map(c => `<th${right(c)}>${esc(c.label)}</th>`).join('');
+      const body = all.map(r => `<tr>${config.columns.map(c => `<td${right(c)}>${esc(cellText(c, r))}</td>`).join('')}</tr>`).join('');
+      const sub = [config.docType?.value, range ? `${prettyDate(range.from)} – ${prettyDate(range.to)}` : '', search ? `“${search}”` : ''].filter(Boolean).join(' · ');
+      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(fileName())}</title><style>
+        body{font-family:system-ui,sans-serif;font-size:12px;margin:24px;color:#0f172a} h2{margin:0 0 4px} p{margin:0 0 12px;color:#64748b}
+        table{border-collapse:collapse;width:100%} th,td{border:1px solid #e2e8f0;padding:5px 8px;text-align:left} th{background:#f1f5f9}
+        </style></head><body><h2>${esc(config.title)}</h2><p>${esc(sub)} — ${all.length} row(s)</p>
+        <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`);
+      w.document.close(); w.focus(); w.print();
+    } catch (e) { w.close(); flash('err', (e as Error).message); }
+    finally { setExporting(null); }
+  };
 
   useEffect(() => { setSearch(''); setConfirmDel(null); }, [config.key]);
 
@@ -177,7 +237,13 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
       <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_10px_rgba(15,23,42,0.04)] overflow-hidden min-h-0">
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
           <h3 className="text-sm font-semibold text-slate-700 shrink-0">{config.title} <span className="ml-1 px-1.5 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-500">{scopedByCompany && activeComp ? `${visibleRows.length}${hasMore ? '+' : ''}` : (total ?? `${rows.length}${hasMore ? '+' : ''}`)}</span></h3>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {config.docType && (
+              <div className="w-60">
+                <SearchableSelect value={config.docType.value ?? ''} options={typeOpts} placeholder="Select document type…"
+                  onChange={v => { if (v) navigate(config.docType!.route(v)); }} />
+              </div>
+            )}
             <div className="relative">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -185,12 +251,52 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                 className="w-56 pl-8 pr-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all"
               />
             </div>
+            {config.dateFilter && (
+              <div className="relative">
+                <button onClick={() => setShowDates(v => !v)} title={`Date filter (${config.dateFilter.label})`}
+                  className={`h-9 w-9 flex items-center justify-center rounded-full border bg-white hover:shadow-sm ${range ? 'border-[#6a96f7] text-[#2a54c0]' : 'border-slate-200 text-slate-500'}`}>
+                  <CalendarRange size={15} />
+                </button>
+                {showDates && (
+                  <div className="absolute right-0 top-11 z-30 w-72 rounded-xl border border-slate-200 bg-white shadow-xl p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-2">{config.dateFilter.label}</p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {DATE_PRESETS.filter(x => x.key !== 'custom').map(x => (
+                        <button key={x.key} onClick={() => { setRange({ preset: x.key, ...presetRange(x.key) }); setShowDates(false); }}
+                          className={`px-2 py-1.5 rounded-lg text-xs border ${range?.preset === x.key ? 'border-[#6a96f7] bg-[#6a96f7]/10 text-[#2a54c0] font-medium' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                          {x.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mt-3 mb-1.5">Custom Range</p>
+                    <div className="flex items-center gap-1.5">
+                      <input type="date" value={custom.from} onChange={e => setCustom(c => ({ ...c, from: e.target.value }))} className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200" />
+                      <input type="date" value={custom.to} onChange={e => setCustom(c => ({ ...c, to: e.target.value }))} className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200" />
+                    </div>
+                    <div className="flex justify-between mt-3">
+                      <button onClick={() => { setRange(null); setShowDates(false); }} className="text-xs text-slate-500 hover:underline">Clear</button>
+                      <button disabled={!custom.from} onClick={() => { setRange({ preset: 'custom', ...presetRange('custom', new Date(), custom) }); setShowDates(false); }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-white disabled:opacity-50" style={{ background: GRADIENT }}>Apply</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <button onClick={exportCsv} disabled={needsType || !!exporting} title="Export to Excel (CSV)"
+              className="h-9 w-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-emerald-600 hover:border-emerald-400 hover:shadow-sm disabled:opacity-40">
+              {exporting === 'csv' ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />}
+            </button>
+            <button onClick={exportPdf} disabled={needsType || !!exporting} title="Export PDF"
+              className="h-9 w-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-rose-600 hover:border-rose-400 hover:shadow-sm disabled:opacity-40">
+              {exporting === 'pdf' ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
+            </button>
             <button onClick={() => loadFirst(search)} title="Refresh" className="p-2 text-slate-400 hover:text-slate-600 transition-colors">
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
             <span className="w-px h-6 bg-slate-200" />
             <button
               onClick={() => navigate(routes.create)}
+              disabled={needsType}
               className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium text-white shadow-sm hover:shadow-md hover:-translate-y-px transition-all"
               style={{ background: GRADIENT }}
             >
@@ -198,9 +304,21 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
             </button>
           </div>
         </div>
+        {range && (
+          <div className="flex items-center gap-2 px-5 py-2 border-b border-slate-100 text-xs text-slate-500">
+            <CalendarRange size={13} className="text-[#2a54c0]" />
+            {config.dateFilter?.label}: <b className="text-slate-700">{prettyDate(range.from)}</b> – <b className="text-slate-700">{prettyDate(range.to)}</b>
+            <button onClick={() => setRange(null)} className="ml-1 text-[#e11d74] hover:underline">clear</button>
+          </div>
+        )}
 
         <div className="flex-1 overflow-auto" onScroll={onScroll}>
-          {loading ? (
+          {needsType ? (
+            <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
+              <Database size={28} className="text-slate-300" />
+              <p className="text-sm text-slate-500">Select a document type to see its {config.title.toLowerCase()} records.</p>
+            </div>
+          ) : loading ? (
             <div className="h-full flex items-center justify-center text-slate-400"><Loader2 size={20} className="animate-spin" /></div>
           ) : visibleRows.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
@@ -212,7 +330,7 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
               <thead className="sticky top-0 bg-slate-50/90 backdrop-blur-sm text-xs uppercase tracking-wide text-slate-400">
                 <tr>
                   {config.columns.map(c => (
-                    <th key={c.field} className={`text-left font-medium px-4 py-2.5 ${c.secondary ? 'hidden md:table-cell' : ''}`}>{c.label}</th>
+                    <th key={c.field} className={`${c.kind === 'money' ? 'text-right' : 'text-left'} font-medium px-4 py-2.5 ${c.secondary ? 'hidden md:table-cell' : ''}`}>{c.label}</th>
                   ))}
                   <th className="px-4 py-2.5"></th>
                 </tr>
@@ -228,8 +346,8 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                       className="hover:bg-slate-50 cursor-pointer transition-colors"
                     >
                       {config.columns.map(c => (
-                        <td key={c.field} className={`px-4 py-3 ${c.secondary ? 'hidden md:table-cell' : ''}`}>
-                          <Cell row={r} field={c.field} kind={c.kind} isKey={c.field === config.keyFields[0]} />
+                        <td key={c.field} className={`px-4 py-3 ${c.kind === 'money' ? 'text-right tabular-nums' : ''} ${c.secondary ? 'hidden md:table-cell' : ''}`}>
+                          <Cell row={r} col={c} isKey={c.field === config.keyFields[0]} />
                         </td>
                       ))}
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -1243,8 +1361,22 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 }
 
 // ───────────────────────── Table cell ─────────────────────────
-function Cell({ row, field, kind, isKey }: { row: MasterRow; field: string; kind?: string; isKey?: boolean }) {
-  const v = row[field];
+const TONES: Record<string, string> = {
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-100', amber: 'bg-amber-50 text-amber-700 border-amber-100',
+  sky: 'bg-sky-50 text-sky-700 border-sky-100', rose: 'bg-rose-50 text-rose-700 border-rose-100',
+  violet: 'bg-violet-50 text-violet-700 border-violet-100', slate: 'bg-slate-100 text-slate-600 border-slate-200',
+};
+
+function Cell({ row, col, isKey }: { row: MasterRow; col: MasterColumnConfig; isKey?: boolean }) {
+  const v = row[col.field];
+  const kind = col.kind;
+  // A status shows its words (1 → Confirmed), as a coloured pill when its option has a tone.
+  const opt = optionOf(col, v);
+  if (opt) return opt.tone
+    ? <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${TONES[opt.tone] ?? TONES.slate}`}>{opt.label}</span>
+    : <span className="text-slate-600">{opt.label}</span>;
+  if (kind === 'money') return v == null || v === '' ? <span className="text-slate-300">—</span> : <span className="text-slate-700">{fmtMoney(v)}</span>;
+  if (kind === 'date') return v == null || v === '' ? <span className="text-slate-300">—</span> : <span className="text-slate-600 whitespace-nowrap">{prettyDate(v)}</span>;
   if (kind === 'flag') {
     // Convention: the flag bool means "frozen" (true = inactive).
     return v

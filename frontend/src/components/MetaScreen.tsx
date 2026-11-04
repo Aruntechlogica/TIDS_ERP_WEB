@@ -9,18 +9,19 @@ import { getScreen } from '../lib/ui/api';
 import { toMasterConfig } from '../lib/ui/adapter';
 import type { UiScreen } from '../lib/ui/types';
 
-function useScreen(scr: string, menu: string | null) {
+// ?txn= is the document type picked on a menu that offers a choice (Sales Invoice [ALL]); the server checks it.
+function useScreen(scr: string, menu: string | null, txn: string | null) {
   const [state, setState] = useState<{ screen?: UiScreen; error?: string }>({});
   useEffect(() => {
     let live = true;
     setState({});
-    getScreen(scr, menu)
+    getScreen(scr, txn ? { menu, txn } : menu)
       .then(screen => { if (live) setState({ screen }); })
       .catch(e => { if (live) setState({ error: (e as Error).message }); });
     return () => { live = false; };
-  }, [scr, menu]);
+  }, [scr, menu, txn]);
   // Rebuilt only when a different definition arrives, so the list/form keep their state.
-  const config = useMemo(() => (state.screen ? toMasterConfig(state.screen, menu) : undefined), [state.screen, menu]);
+  const config = useMemo(() => (state.screen ? toMasterConfig(state.screen, menu, { txn }) : undefined), [state.screen, menu, txn]);
   return { config, error: state.error };
 }
 
@@ -39,13 +40,13 @@ function Status({ error }: { error?: string }) {
 export function MetaListRoute() {
   const { scr = '' } = useParams();
   const [params] = useSearchParams();
-  const { config, error } = useScreen(scr, params.get('menu'));
+  const { config, error } = useScreen(scr, params.get('menu'), params.get('txn'));
   return config ? <MasterPage key={`${scr}-${config.routes?.list}`} config={config} /> : <Status error={error} />;
 }
 
 export function MetaFormRoute({ mode }: { mode: 'new' | 'edit' }) {
   const { scr = '', id } = useParams();
   const [params] = useSearchParams();
-  const { config, error } = useScreen(scr, params.get('menu'));
+  const { config, error } = useScreen(scr, params.get('menu'), params.get('txn'));
   return config ? <MasterForm key={`${scr}-${mode}-${id ?? ''}`} config={config} mode={mode} /> : <Status error={error} />;
 }

@@ -11,7 +11,22 @@ import { screenForMenu } from './menuLinks';
 import type { UiScreen } from './types';
 
 const enc = encodeURIComponent;
-const menuQuery = (menu?: string | null, sep: '?' | '&' = '?') => (menu ? `${sep}menu=${enc(menu)}` : '');
+
+/**
+ * The menu a screen was opened from: its id, or its id plus the document type picked on a menu that offers a
+ * choice (Sales Invoice [ALL] → ISV; the server checks the pick against what the menu offers).
+ */
+export type MenuRef = string | null | undefined | { menu: string | null; txn?: string | null };
+export const menuOf = (ref: MenuRef): string | null => (ref && typeof ref === 'object' ? ref.menu : ref ?? null);
+export const txnOf = (ref: MenuRef): string | null => (ref && typeof ref === 'object' ? ref.txn ?? null : null);
+const menuQuery = (ref: MenuRef, sep: '?' | '&' = '?') => {
+  const p = new URLSearchParams();
+  const menu = menuOf(ref), txn = txnOf(ref);
+  if (menu) p.set('menu', menu);
+  if (txn) p.set('txn', txn);
+  const q = p.toString();
+  return q ? `${sep}${q}` : '';
+};
 
 type Cached = { etag: string; screen: UiScreen };
 const mem = new Map<string, Cached>();
@@ -34,8 +49,9 @@ function writeCache(key: string, v: Cached) {
 
 const inflight = new Map<string, Promise<UiScreen>>();
 
-export function getScreen(id: string, menu?: string | null): Promise<UiScreen> {
-  const key = [getUserId() ?? '', id, menu ?? '', getActiveCompCode() ?? ''].join('|');
+export function getScreen(id: string, ref?: MenuRef): Promise<UiScreen> {
+  const menu = menuOf(ref);
+  const key = [getUserId() ?? '', id, menu ?? '', getActiveCompCode() ?? '', txnOf(ref) ?? ''].join('|');
   const hit = readCache(key);
   const known = menu ? screenForMenu(menu) : undefined;
   if (hit && known && known.scrId === id && known.version === hit.screen.version) return Promise.resolve(hit.screen);
@@ -43,7 +59,7 @@ export function getScreen(id: string, menu?: string | null): Promise<UiScreen> {
   const running = inflight.get(key);
   if (running) return running;
   const p = (async () => {
-    const res = await fetch(`${API_BASE}/api/ui/screens/${enc(id)}${menuQuery(menu)}`, {
+    const res = await fetch(`${API_BASE}/api/ui/screens/${enc(id)}${menuQuery(ref)}`, {
       headers: { Authorization: `Bearer ${getToken()}`, ...(hit ? { 'If-None-Match': hit.etag } : {}) },
     });
     if (res.status === 304 && hit) return hit.screen;
@@ -57,15 +73,15 @@ export function getScreen(id: string, menu?: string | null): Promise<UiScreen> {
 }
 
 /** The generic data API for one screen, shaped like /api/master so MasterPage/MasterForm use it as-is. */
-export function screenApi(menu?: string | null): MasterApi {
+export function screenApi(menu?: MenuRef): MasterApi {
   return {
     page: (id, opts = {}) => {
       const p = new URLSearchParams();
       if (opts.search) p.set('search', opts.search);
       p.set('offset', String(opts.offset ?? 0));
       p.set('limit', String(opts.limit ?? 30));
-      if (menu) p.set('menu', menu);
-      return api<MasterPage>(`/api/ui/data/${enc(id)}/page?${p.toString()}`);
+      if (opts.date) { p.set('dateField', opts.date.field); p.set('from', opts.date.from); p.set('to', opts.date.to); }
+      return api<MasterPage>(`/api/ui/data/${enc(id)}/page?${p.toString()}${menuQuery(menu, '&')}`);
     },
     get: (id, rowId) => api<MasterRow>(`/api/ui/data/${enc(id)}/${enc(rowId)}${menuQuery(menu)}`),
     create: (id, body) => api<MasterRow>(`/api/ui/data/${enc(id)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(body) }),
@@ -95,12 +111,17 @@ export interface UiOption { value: string; label: string; extras?: string[] | nu
  * `extra` picks a line field's lookup ({ src: 'items' }), a field's line pull ({ pull: 'true' }) or one
  * option by its code ({ value: 'DXB' }). `signal` aborts the request when a newer one replaces it.
  */
-export function lookup(screen: string, field: string, params: Record<string, string>, menu?: string | null, q?: string,
+export function lookup(screen: string, field: string, params: Record<string, string>, menu?: MenuRef, q?: string,
   extra?: Record<string, string>, signal?: AbortSignal, draft = false) {
   const p = new URLSearchParams({ ...params, ...extra });
   if (q) p.set('q', q);
-  if (menu) p.set('menu', menu);
+  if (menuOf(menu)) p.set('menu', menuOf(menu)!);
+  if (txnOf(menu)) p.set('txn', txnOf(menu)!);
   // The designer's Preview reads its lists from the draft it just compiled, not the published screen.
   const base = draft ? `/api/ui/designer/screens/${enc(screen)}/draft-lookup` : `/api/ui/lookup/${enc(screen)}`;
   return api<UiOption[]>(`${base}/${enc(field)}?${p.toString()}`, { signal });
 }
+
+/** The document types a menu lets the user pick (empty when the menu fixes its code). */
+export const docTypes = (screen: string, menu: string) =>
+  api<{ value: string; label: string }[]>(`/api/ui/data/${enc(screen)}/doc-types?menu=${enc(menu)}`);

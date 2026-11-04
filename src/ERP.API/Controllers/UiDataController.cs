@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using System.Text.Json;
 using ERP.API.Metadata;
+using ERP.Application.Common.Interfaces;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace ERP.API.Controllers;
 
@@ -18,18 +20,24 @@ public class UiDataController : ControllerBase
     private readonly MetadataStore _store;
     private readonly UiResolver _resolver;
     private readonly UiDataEngine _engine;
+    private readonly ISqlQuery _sql;
+    private readonly IMemoryCache _cache;
 
-    public UiDataController(MetadataStore store, UiResolver resolver, UiDataEngine engine)
+    public UiDataController(MetadataStore store, UiResolver resolver, UiDataEngine engine, ISqlQuery sql, IMemoryCache cache)
     {
         _store = store;
         _resolver = resolver;
         _engine = engine;
+        _sql = sql;
+        _cache = cache;
     }
 
     [HttpGet("data/{scrId}/page")]
     public Task<IActionResult> Page(string scrId, [FromQuery] string? menu, [FromQuery] string? search,
-        [FromQuery] int offset = 0, [FromQuery] int limit = 30, CancellationToken ct = default) =>
-        Run(scrId, menu, (def, _, ctx) => _engine.PageAsync(def, ctx, search, offset, limit, ct), ct);
+        [FromQuery] int offset = 0, [FromQuery] int limit = 30,
+        [FromQuery] string? dateField = null, [FromQuery] string? from = null, [FromQuery] string? to = null, CancellationToken ct = default) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.PageAsync(def, ctx, search, offset, limit, ct,
+            string.IsNullOrEmpty(dateField) ? null : new UiDataEngine.DateRange(dateField, from ?? "", to ?? from ?? "")), ct);
 
     [HttpGet("data/{scrId}/{id}")]
     public Task<IActionResult> Get(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
@@ -57,6 +65,21 @@ public class UiDataController : ControllerBase
     public Task<IActionResult> Delete(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.DeleteAsync(def, ctx, id, ct), ct);
 
+    /// <summary>
+    /// The document types a menu lets the user pick ({"txnCodes":[…]} or {"txnType":"INV"} — Van Sale Invoice,
+    /// Sales Invoice [ALL]); an empty list when the menu fixes its code. See <see cref="UiMenuTxn"/>.
+    /// </summary>
+    [HttpGet("data/{scrId}/doc-types")]
+    public async Task<IActionResult> DocTypes(string scrId, [FromQuery] string? menu, CancellationToken ct)
+    {
+        await _store.EnsureLoadedAsync(ct);
+        if (!_store.TryGet(scrId, out var screen)) return NotFound($"Screen '{scrId}' is not published.");
+        var link = string.IsNullOrEmpty(menu) ? null : screen.Def.Menus.FirstOrDefault(m => m.MenuId == menu);
+        if (!string.IsNullOrEmpty(menu) && link is null) return BadRequest($"Menu '{menu}' does not open screen '{scrId}'.");
+        var choices = await UiMenuTxn.ChoicesAsync(link, _sql, _cache, ct);
+        return Ok((choices ?? []).Select(c => new { value = c.Code, label = string.IsNullOrWhiteSpace(c.Name) ? c.Code : $"{c.Code} - {c.Name}" }));
+    }
+
     /// <summary>Options for a lookup field: <c>q</c> searches a big list, <c>value</c> fetches one option by its code; other query-string values feed the lookup's params.</summary>
     [HttpGet("lookup/{scrId}/{fieldId}")]
     public Task<IActionResult> Lookup(string scrId, string fieldId, [FromQuery] string? menu, [FromQuery] string? q,
@@ -73,6 +96,11 @@ public class UiDataController : ControllerBase
         UiMenuLink? link = null;
         if (!string.IsNullOrEmpty(menu) && (link = screen.Def.Menus.FirstOrDefault(m => m.MenuId == menu)) is null)
             return BadRequest($"Menu '{menu}' does not open screen '{scrId}'.");
+        // A menu that offers a choice of document type (Sales Invoice [ALL]) takes the picked one (?txn=),
+        // checked against what the menu offers — it then counts as the menu's txnCode.
+        var (txnLink, txnErr) = await UiMenuTxn.ApplyAsync(link, Request.Query["txn"].ToString(), _sql, _cache, ct);
+        if (txnErr is not null) return BadRequest(txnErr);
+        link = txnLink;
 
         var comp = User.FindFirstValue("CompCode");
         var group = User.FindFirstValue("GroupId");

@@ -35,7 +35,8 @@ public class UiController : ControllerBase
 
     /// <param name="menu">The ADM_MENU id the user opened it from — selects menu/txn variants.</param>
     [HttpGet("screens/{scrId}")]
-    public async Task<IActionResult> Screen(string scrId, [FromQuery] string? menu, CancellationToken ct)
+    public async Task<IActionResult> Screen(string scrId, [FromQuery] string? menu, [FromQuery] string? txn,
+        [FromServices] ISqlQuery sql, [FromServices] Microsoft.Extensions.Caching.Memory.IMemoryCache cache, CancellationToken ct)
     {
         await _store.EnsureLoadedAsync(ct);
         if (!_store.TryGet(scrId, out var screen)) return NotFound($"Screen '{scrId}' is not published.");
@@ -45,6 +46,10 @@ public class UiController : ControllerBase
         {
             link = screen.Def.Menus.FirstOrDefault(m => m.MenuId == menu);
             if (link is null) return BadRequest($"Menu '{menu}' does not open screen '{scrId}'.");
+            // A picked document type (Sales Invoice [ALL] → ISV) brings its TXN variants.
+            var (txnLink, txnErr) = await UiMenuTxn.ApplyAsync(link, txn, sql, cache, ct);
+            if (txnErr is not null) return BadRequest(txnErr);
+            link = txnLink;
         }
 
         var resolved = _resolver.Resolve(screen, link, User.FindFirstValue("CompCode"), User.FindFirstValue("GroupId"));

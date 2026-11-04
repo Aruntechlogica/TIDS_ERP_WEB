@@ -7,7 +7,7 @@ import type { FormAction, GridConfig, MasterColumnConfig, MasterConfig, MasterFi
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
-import { lookup, openReport, screenApi } from './api';
+import { docTypes, lookup, openReport, screenApi, type MenuRef } from './api';
 import { optionText } from './lookups';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
@@ -35,9 +35,19 @@ function seed(f: UiField, menuParams?: Record<string, unknown>): string | number
 }
 
 /** draftLookups: the designer's Preview — lists come from the draft it just compiled, not the published screen. */
-export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { draftLookups?: boolean } = {}): MasterConfig {
+export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { draftLookups?: boolean; txn?: string | null } = {}): MasterConfig {
   const draft = !!opts.draftLookups;
-  const q = menu ? `?menu=${encodeURIComponent(menu)}` : '';
+  // A menu that offers a choice of document type (Sales Invoice [ALL], Van Sale Invoice) runs under the
+  // picked one: it travels with every request (the server checks it) and stands in for the menu's txnCode.
+  const menuParams = screen.menu?.params ?? {};
+  const offersChoice = !!menu && menuParams.txnCode == null && (Array.isArray(menuParams.txnCodes) || typeof menuParams.txnType === 'string');
+  const txn = offersChoice ? opts.txn ?? null : null;
+  const ref: MenuRef = txn ? { menu: menu ?? null, txn } : menu;
+  const effectiveParams = txn ? { ...menuParams, txnCode: txn } : menuParams;
+  const qs = new URLSearchParams();
+  if (menu) qs.set('menu', menu);
+  if (txn) qs.set('txn', txn);
+  const q = qs.toString() ? `?${qs.toString()}` : '';
   const base = `/ui/${screen.id}`;
   const sections = new Map(screen.sections.map(s => [s.id, s]));
   const main = screen.fields.filter(f => f.source === 'main');
@@ -82,7 +92,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
       placeholder: t(f.placeholder) || (isDocNo(f) ? 'Assigned on save' : undefined),
       upper: f.upper,
-      defaultValue: isDocNo(f) ? '' : seed(f, screen.menu?.params),
+      defaultValue: isDocNo(f) ? '' : seed(f, effectiveParams),
       mirrorFrom: f.mirrorFrom ?? f.default?.field,
       section: f.section ? t(sections.get(f.section)?.title) || undefined : undefined,
       tab: t(tabOf(f.section)?.title) || undefined,
@@ -101,7 +111,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
             ? { button: t(f.pull.button) || 'Item Pull', title: t(f.pull.title) || `Pull from ${t(f.label)}`, qty: f.pull.qty, match: f.pull.match }
             : undefined,
           load: async (value: string) => {
-            const rows = await lookup(screen.id, f.id, { [param]: value }, menu, undefined, { pull: 'true' }, undefined, draft);
+            const rows = await lookup(screen.id, f.id, { [param]: value }, ref, undefined, { pull: 'true' }, undefined, draft);
             return rows.map(r => Object.fromEntries(Object.entries(map).map(([target, i]) => [target, typed(lineFields.get(target), r.extras?.[i])])));
           },
         };
@@ -117,7 +127,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
           for (const d of deps) params[d.param] = form[d.field] == null ? '' : String(form[d.field]);
           // A dependent list with an unfilled parent has no valid options (same as filterBy).
           if (deps.some(d => !params[d.param])) return [];
-          const rows = await lookup(screen.id, f.id, params, menu, o.q, o.value ? { value: o.value } : undefined, o.signal, draft);
+          const rows = await lookup(screen.id, f.id, params, ref, o.q, o.value ? { value: o.value } : undefined, o.signal, draft);
           return rows.map(r => ({
             value: r.value,
             label: optionText(r, f.lookup!.display, uiLang()),
@@ -134,7 +144,9 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     .map(f => ({
       field: f.id,
       label: t(f.list!.label) || t(f.label),
-      kind: f.list!.kind === 'flag' || f.list!.kind === 'color' ? f.list!.kind : 'text',
+      kind: f.list!.kind === 'flag' || f.list!.kind === 'color' || f.list!.kind === 'money' || f.list!.kind === 'date' ? f.list!.kind : 'text',
+      // A field with options (a status) shows its words in the list, coloured by each option's tone.
+      options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value), tone: o.tone })),
       secondary: f.list!.secondary,
     }));
 
@@ -171,7 +183,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         lookup: f.lookup && {
           deps: f.lookup.deps ?? [],
           load: (params: Record<string, string>, signal?: AbortSignal) =>
-            lookup(screen.id, f.id, params, menu, undefined, { src: src.id }, signal, draft)
+            lookup(screen.id, f.id, params, ref, undefined, { src: src.id }, signal, draft)
               .then(rows => rows.map(r => ({ value: r.value, label: optionText(r, f.lookup!.display, uiLang()) }))),
         },
         deps: f.deps,
@@ -188,7 +200,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     }];
   });
   const mainSrc = screen.sources.find(x => x.role === 'MAIN');
-  const dataApi = screenApi(menu);
+  const dataApi = screenApi(ref);
   const rowKey = (row: Record<string, unknown>) => screen.keys.map(k => String(row[k] ?? '')).join('~');
 
   // Buttons on a saved record: PROC actions run on the server, REPORT actions open what their
@@ -221,6 +233,16 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     extraOnCreate: panel?.onCreate,
     api: dataApi,
     formActions: formActions.length ? formActions : undefined,
+    // The first list column whose kind is 'date' drives the list's date filter (a document's date).
+    dateFilter: (() => {
+      const d = main.filter(f => f.list?.kind === 'date').sort((a, b) => a.list!.seq - b.list!.seq)[0];
+      return d ? { field: d.id, label: t(d.list!.label) || t(d.label) } : undefined;
+    })(),
+    docType: offersChoice ? {
+      value: txn,
+      load: () => docTypes(screen.id, menu!),
+      route: (code: string) => `${base}?menu=${encodeURIComponent(menu!)}&txn=${encodeURIComponent(code)}`,
+    } : undefined,
     routes: {
       list: `${base}${q}`,
       create: `${base}/new${q}`,
