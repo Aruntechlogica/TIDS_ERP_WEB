@@ -642,8 +642,9 @@ UOM that barcodes and documents already point at — the row is removed instead.
 Still hand-written, because the engine can't express them yet:
 - **a list under a list** (customer → company → divisions, salesman → company → divisions): `CustomerCompanies`
   (Company + Divisions) and `SalesmanScope` stay;
-- **a key holding a date**: OM_SUPP_ITEM's key includes `SI_EFF_FRM_DT`, and a CHILD row's key is bound back
-  as text (`UiDataEngine.TryKeys`), so Item → Suppliers stays in `ItemChildren`;
+- ~~a key holding a date~~ — done: row ids now write a date as `yyyy-MM-dd` and read it back as a date
+  (`Metadata/UiRowKeys.cs`, `UiRowKeysTests`), so Item → Suppliers (OM_SUPP_ITEM, key ends in `SI_EFF_FRM_DT`) is a
+  CHILD list too (`db/ui/seed/item_suppliers.sql`) and the `ItemChildren` panel is switched off;
 - `CompanyRevenue` (a chart) stays a component, as planned.
 
 **3. Masters from tables** — the remaining menus. The Screen Designer's **Masters from tables** button lists

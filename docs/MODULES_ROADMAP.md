@@ -89,7 +89,7 @@ These are built once and then used by every module. Each one is placed in the wa
 | F4 | **Query screens** (kind `VIEW`: read-only list over a table or view, with filter fields such as date range, company and status, drill-down to a document, Excel export) | Queries, `../Common/Page:` modules (Delivery, Service, Collection, Closed documents), ledger drill-down. | M |
 | F5 | **Report runner**: (a) the 165 *query reports*, whose SQL is on the menu row: parameter form from metadata, the `':P1'` placeholders turned into **bound** parameters, grid plus Excel / PDF; (b) the 235 Crystal `.rpt` reports, see decision D1 | Reports (384 menus). | L |
 | F6 | **"All codes" menus**: a txn-code picker when a document menu has no code (`Sales Invoice [ALL]`, `Sales Return All`) | Sales, Purchase, Inventory. | S |
-| F7 | **Lists under lists** (customer → company → divisions) and **child keys with a date** (supplier items) | Last hand-written panels: CustomerCompanies, SalesmanScope, ItemChildren › Suppliers. | M |
+| F7 | **Lists under lists** (customer → company → divisions, salesman → company → divisions). *Child keys with a date: done (`UiRowKeys`, Item → Suppliers).* | Last hand-written panels: CustomerCompanies (Company + Divisions), SalesmanScope. | M |
 | F8 | **Balanced-voucher behaviour** (debit = credit per voucher, account / sub-account validity, currency to local) | Accounts, Receivables, Payables (GL entry family). | M |
 | F9 | **Arabic / RTL** rendering (labels already stored) | All modules, when the business asks. | M |
 

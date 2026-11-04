@@ -1050,23 +1050,19 @@ public sealed partial class UiDataEngine
         if (parts.Length != plan.KeyFields.Count) return false;
         for (var i = 0; i < parts.Length; i++)
         {
-            var kind = plan.Source.Columns[plan.KeyFields[i].Column!].Kind;
-            if (kind == "number")
-            {
-                if (!decimal.TryParse(parts[i], NumberStyles.Number, CultureInfo.InvariantCulture, out var d)) return false;
-                keys.Add(d);
-            }
-            else keys.Add(parts[i]);
+            // A date part (a supplier item's effective-from date) is read back as a date — see UiRowKeys.
+            if (!UiRowKeys.TryParse(parts[i], plan.Source.Columns[plan.KeyFields[i].Column!].Kind, out var key)) return false;
+            keys.Add(key);
         }
         return true;
     }
 
     private static string RowId(SrcPlan plan, Dictionary<string, object?> values) =>
-        string.Join("~", plan.KeyFields.Select(f => Convert.ToString(values.GetValueOrDefault(f.Id), CultureInfo.InvariantCulture)));
+        string.Join("~", plan.KeyFields.Select(f => UiRowKeys.Part(values.GetValueOrDefault(f.Id))));
 
     /// <summary>A stored row's key from its raw column values — CHAR padding kept, so it binds back to exactly that row.</summary>
     private static string StoredRowId(SrcPlan plan, IDictionary<string, object?> raw) =>
-        string.Join("~", plan.KeyFields.Select(f => Convert.ToString(raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, CultureInfo.InvariantCulture)));
+        string.Join("~", plan.KeyFields.Select(f => UiRowKeys.Part(raw.TryGetValue(f.Column!, out var v) ? v : null)));
 
     /// <summary>
     /// A CHILD row's link columns hold its parent's values (a payment term's customer code), so its key

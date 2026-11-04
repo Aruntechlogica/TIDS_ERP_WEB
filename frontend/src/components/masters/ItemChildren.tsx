@@ -28,11 +28,11 @@ const NAV_META: Record<Tab, { label: string; icon: LucideIcon; accent: string; t
 
 /**
  * Lists the metadata engine now serves as CHILD grids of the Item screen (by source id,
- * db/ui/seed/master_children.sql). When the published screen has that grid, MasterForm shows it on
- * the same rail and this panel hides its own copy. Suppliers stays here: its key includes a date
- * (SI_EFF_FRM_DT), which a CHILD row's key can't carry yet.
+ * db/ui/seed/master_children.sql and item_suppliers.sql). When the published screen has that grid,
+ * MasterForm shows it on the same rail and this panel hides its own copy; with all three there, the
+ * seed switches the panel off altogether.
  */
-const MOVED: Partial<Record<Tab, string>> = { uom: 'uoms', barcode: 'barcodes' };
+const MOVED: Partial<Record<Tab, string>> = { uom: 'uoms', barcode: 'barcodes', suppliers: 'suppliers' };
 
 export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
   const itemCode = asStr(row[config.keyFields[0]]);
