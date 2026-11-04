@@ -7,7 +7,7 @@ import type { FormAction, GridConfig, MasterColumnConfig, MasterConfig, MasterFi
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
-import { docTypes, lookup, openReport, screenApi, serverValue, type MenuRef } from './api';
+import { docTypes, lookup, openReport, previewLines, screenApi, serverValue, type MenuRef } from './api';
 import { optionText } from './lookups';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
@@ -170,6 +170,11 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       // A CHILD source is the record's own list (a customer's payment terms): a side-rail button, saved row by row.
       child: src.role === 'CHILD' || undefined,
       icon: src.role === 'CHILD' ? (sec.icon && ICON_LIBRARY[sec.icon]) || ICON_LIBRARY.Table : undefined,
+      // Document lines the screen's hook may work out as they're typed (an invoice's value and tax); the server says
+      // "off" for a screen without one, and the form stops asking.
+      preview: src.role === 'LINE' && !draft
+        ? (body: Record<string, unknown>, id: string | null) => previewLines(screen.id, src.id, id, body, ref)
+        : undefined,
       columns: lineFields.filter(f => !f.hidden).map(f => ({
         name: f.id,
         label: t(f.label),

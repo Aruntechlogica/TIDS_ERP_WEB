@@ -60,7 +60,7 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 |---|---|---|---|
 | I1 | Item picker with location stock; UOM picker; description fill | ✅ | |
 | I2 | Gross, Disc % / Disc value (value wins), net, live | ✅ | `FLD_CALC` |
-| I3 | Tax per line, live while typing (TIDS_TAX_CALCULATE) | 🔧 | server-computed line field |
+| I3 | Tax per line, live while typing (TIDS_TAX_CALCULATE) | ✅ inv | `POST api/ui/data/{scr}/preview/{source}` runs the screen hook's own line computation (InvoiceHook: PROC_CALC_VALUE + TIDS_TAX_CALCULATE) in a rolled-back transaction; the form asks 0.5 s after the typed cells or the header change and fills Value / Tax by row. As on the old page, tax needs the stored header, so a new invoice shows it from its first save. SO / SR: no line tax on their old pages either |
 | I4 | Tax / VAT breakdown under a line (OT_*_TAX components) | 🔧 | line detail rows from a lookup |
 | I5 | Keyboard: Enter moves cell to cell, Enter on the last cell adds a line; Alt+N add, Alt+E export, Alt+P print; shortcuts help | ✅ | `MetaGrid` keyboard and shortcuts panel |
 | I6 | Export, Import CSV, Print | ✅ | |

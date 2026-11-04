@@ -5,6 +5,7 @@
 // No new component or controller is needed — MasterPage.tsx renders the whole screen from this.
 import { lazy, type ComponentType } from 'react';
 import { Building2, Coins, Globe, Network, Banknote, MessageSquare, FileText, Contact, Landmark, Wallet, Tag, Truck, Boxes, Layers, Package, Ruler, type LucideIcon } from 'lucide-react';
+import type { LinePreview } from '../ui/api';
 
 export type FieldType = 'text' | 'number' | 'select' | 'toggle' | 'textarea' | 'color' | 'date';
 
@@ -152,6 +153,11 @@ export interface GridConfig {
   child?: boolean;
   /** The side-rail button's icon (child grids). */
   icon?: LucideIcon;
+  /**
+   * Line values the server works out as the user types (an invoice line's value and tax, by the screen's hook).
+   * Body: the form with "_lines": { source: rows }; `id`: the stored record, if any.
+   */
+  preview?: (body: Record<string, unknown>, id: string | null) => Promise<LinePreview>;
 }
 
 export interface MasterColumnConfig {

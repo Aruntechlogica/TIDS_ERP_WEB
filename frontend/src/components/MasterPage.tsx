@@ -17,6 +17,7 @@ import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
 import { mergePulled } from '../lib/ui/pull';
+import { mergePreview, patchLoaded, previewInput, sameInput } from '../lib/ui/preview';
 import { clearDirty, registerDirty } from '../lib/dirtyTracker';
 import { DATE_PRESETS, cellText, fetchAll, money as fmtMoney, optionOf, presetRange, prettyDate, toCsv, type DatePreset } from '../lib/ui/listView';
 import type { MasterColumnConfig } from '../lib/masters/registry';
@@ -582,6 +583,43 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverKey, loading, serverFields]);
+
+  // Live line values (an invoice line's value and tax): the screen's hook works them out on the server when the typed
+  // cells or the header change — the old invoice page asked TIDS_TAX_CALCULATE line by line. The form as loaded keeps
+  // its stored values; an answer is merged only into rows that still hold what was sent, and an untouched loaded row
+  // takes it too, so it doesn't count as an unsaved change. A grid the server says "off" for is not asked again.
+  const previewGrids = useMemo(() => (config.grids ?? []).filter(g => g.preview && !g.child), [config.grids]);
+  const headerTyped = useMemo(() => config.fields.filter(f => f.calc === undefined && !f.server && f.disabled !== true).map(f => f.name), [config.fields]);
+  const previewKey = previewGrids.length === 0 || loading ? ''
+    : JSON.stringify([headerTyped.map(n => form[n] ?? null), previewGrids.map(g => previewInput(g, lines[g.source] ?? []))]);
+  const previewAsked = useRef<string | null>(null);
+  const previewOff = useRef(new Set<string>());
+  useEffect(() => {
+    if (!previewKey || locked) return;
+    if (previewAsked.current === null) { previewAsked.current = previewKey; return; }   // as loaded / blank
+    if (previewAsked.current === previewKey) return;
+    const t = setTimeout(() => {
+      previewAsked.current = previewKey;
+      for (const g of previewGrids) {
+        const sent = lines[g.source] ?? [];
+        if (previewOff.current.has(g.source) || sent.length === 0) continue;
+        g.preview!({ ...form, _lines: { [g.source]: sent } }, isEdit ? routeId : null).then(r => {
+          if (r.off) { previewOff.current.add(g.source); return; }
+          setForm(prev => {
+            const rows = ((prev._lines ?? {}) as Lines)[g.source] ?? [];
+            if (!sameInput(g, rows, sent)) return prev;   // edited meanwhile: the next answer applies
+            const merged = mergePreview(rows, r.lines);
+            if (merged === rows) return prev;
+            const was = ((original.current._lines ?? {}) as Lines)[g.source];
+            if (was) original.current = { ...original.current, _lines: { ...(original.current._lines as Lines), [g.source]: patchLoaded(g, was, rows, r.lines) } };
+            return { ...prev, _lines: { ...((prev._lines ?? {}) as Lines), [g.source]: merged } };
+          });
+        }).catch(() => { /* the line keeps what it shows; the save works it out again */ });
+      }
+    }, 500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey, locked]);
 
   // Unsaved changes, as on the old document pages: the company switcher and sign-out ask before dropping them
   // (lib/dirtyTracker), and so does closing or reloading the browser tab.

@@ -870,6 +870,65 @@ public sealed partial class UiDataEngine
     };
 
     /// <summary>
+    /// A line grid's values worked out as the user types (an invoice line's value and tax): the line formulas, then the
+    /// screen hook's own line computation (<see cref="IScreenHook.PreviewLinesAsync"/>), in a transaction that is rolled
+    /// back. Body as a save's: the header fields and "_lines": { source: [rows] }. Returns, per line in order, only the
+    /// fields the hook previews (null for a line that can't be read yet); "off" when the screen previews nothing.
+    /// </summary>
+    public async Task<UiDataResult> PreviewLinesAsync(UiScreenDef def, UiRequestCtx ctx, string? id, string source,
+        Dictionary<string, JsonElement> body, CancellationToken ct)
+    {
+        var hook = Hook(def);
+        var screen = Plan(def);
+        var main = screen.Main;
+        var lp = screen.Lines.FirstOrDefault(l => l.Source.Id == source && l.Source.Role == "LINE");
+        // "off": this grid has nothing to preview, so the browser stops asking.
+        if (hook is null || hook.PreviewFields.Count == 0 || lp is null) return UiDataResult.Ok(new { lines = Array.Empty<object>(), off = true });
+        var isNew = string.IsNullOrEmpty(id);
+
+        var current = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (!isNew)
+        {
+            if (!TryKeys(main, id!, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+            var raw = await LoadRawAsync(main, ctx, keys, ct);
+            if (raw is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+            foreach (var f in main.Fields) current[f.Id] = raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null;
+        }
+        var (header, herr) = ReadValues(main, body, ctx, isNew, null, null);
+        if (herr is not null) return UiDataResult.Ok(new { lines = Array.Empty<object>() });
+        foreach (var (k, v) in header) if (isNew || !main.KeyFields.Any(f => f.Id == k)) current[k] = v;
+        if (main.Source.CompanyColumn is { } compCol && main.ByColumn.TryGetValue(compCol, out var compField)) current[compField.Id] = ctx.CompCode;
+
+        // The lines as typed; one that can't be read yet (no item, a letter in a number) is left out of the computation.
+        var rows = new List<Dictionary<string, object?>?>();
+        if (body.TryGetValue(LinesKey, out var lj) && lj.ValueKind == JsonValueKind.Object && lj.TryGetProperty(source, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            foreach (var el in arr.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) { rows.Add(null); continue; }
+                var (rv, rerr) = ReadValues(lp, el.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal), ctx, isNew: true, main, current);
+                rows.Add(rerr is null ? rv : null);
+            }
+        var live = rows.OfType<Dictionary<string, object?>>().ToList();
+        if (live.Count > 0)
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                foreach (var r in live) ApplyCalcs(lp, r, Vars(lp, r, ctx, main, current));
+                var hctx = new UiHookContext(def, _sql, ctx.UserId, ctx.CompCode, isNew) { Body = body };
+                await hook.PreviewLinesAsync(hctx, new UiDocument { Header = header, Lines = new() { [source] = live }, Current = current });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return UiDataResult.Ok(new { lines = Array.Empty<object>() }); }
+            finally { await tx.RollbackAsync(CancellationToken.None); }
+        }
+        return UiDataResult.Ok(new
+        {
+            lines = rows.Select(r => r is null ? null : ToClientValues(lp, r.Where(kv => hook.PreviewFields.Contains(kv.Key))
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal))).ToList(),
+        });
+    }
+
+    /// <summary>
     /// A server value (FLD_SERVER) for the form as it stands: the function / procedure / view the field names, its arguments
     /// bound from the values sent (by that field's type), the context and the menu. Runs in a transaction that is rolled
     /// back, so a called routine can't leave anything behind.

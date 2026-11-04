@@ -65,6 +65,12 @@ public class UiDataController : ControllerBase
     public Task<IActionResult> Delete(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.DeleteAsync(def, ctx, id, ct), ct);
 
+    /// <summary>A line grid's values as typed — value and tax by the screen hook (an invoice's lines). <c>id</c>: the stored document, if any.</summary>
+    [HttpPost("data/{scrId}/preview/{source}")]
+    public Task<IActionResult> PreviewLines(string scrId, string source, [FromQuery] string? id, [FromQuery] string? menu,
+        [FromBody] Dictionary<string, JsonElement> body, CancellationToken ct) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.PreviewLinesAsync(def, ctx, id, source, body, ct), ct);
+
     /// <summary>A field's server value (FLD_SERVER) for the form as it stands — body: the form's values by field id.</summary>
     [HttpPost("data/{scrId}/value/{fieldId}")]
     public Task<IActionResult> ServerValue(string scrId, string fieldId, [FromQuery] string? menu,

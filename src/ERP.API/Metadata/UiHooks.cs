@@ -41,6 +41,15 @@ public interface IScreenHook
     /// </summary>
     Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc) => Task.FromResult<UiFieldError?>(null);
 
+    /// <summary>Line fields the hook can work out while the user types (a line's value and tax): see <see cref="PreviewLinesAsync"/>.</summary>
+    IReadOnlySet<string> PreviewFields => new HashSet<string>();
+
+    /// <summary>
+    /// Fill <see cref="PreviewFields"/> on the lines as typed — the hook's own line computation, run by the engine in a
+    /// transaction it rolls back. <see cref="UiDocument.Current"/> is the header as stored, overlaid with the form.
+    /// </summary>
+    Task<UiFieldError?> PreviewLinesAsync(UiHookContext ctx, UiDocument doc) => Task.FromResult<UiFieldError?>(null);
+
     /// <summary>Add values the form shows that don't live in the screen's table.</summary>
     Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row) => Task.CompletedTask;
 
@@ -306,16 +315,35 @@ public sealed class InvoiceHook : IScreenHook
     private static readonly LineValues.Fields Cols = new("inviItemCode", "inviUomCode", "inviQty", "inviQtyLs", "inviRate", "inviDiscPerc",
         "inviFcDiscVal", "inviFcVal", "inviQtyBu");
 
+    /// <summary>The tax context TIDS_TAX_CALCULATE needs, from the header (it reads the stored header by its id).</summary>
+    private static LineValues.Tax TaxOf(UiHookContext ctx, IReadOnlyDictionary<string, object?> h, decimal id)
+    {
+        string S(string f) => h.GetValueOrDefault(f) as string ?? "";
+        return new LineValues.Tax("inviFcTaxVal", S("invhCustCode"), id, "INV", S("invhTxnCode"),
+            S("invhRefFrom") is { Length: > 0 } rf ? rf : "D", S("invhCompCode") is { Length: > 0 } cc ? cc : ctx.CompCode ?? "",
+            h.GetValueOrDefault("invhDt") as DateTime? ?? DateTime.Today,
+            S("invhCurrCode"), h.GetValueOrDefault("invhExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
+    }
+
+    // Live line value and tax while typing, as the old invoice page showed them. Tax needs the stored header (the tax
+    // engine reads it by id — the delivery country), so a new invoice shows it from its first save on, as before.
+    public IReadOnlySet<string> PreviewFields { get; } = new HashSet<string>(StringComparer.Ordinal) { "inviFcVal", "inviFcTaxVal" };
+
+    public async Task<UiFieldError?> PreviewLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+        var h = doc.Current ?? doc.Header;
+        var id = h.GetValueOrDefault("invhSysId") as decimal? ?? 0m;
+        await LineValues.ApplyAsync(ctx, lines, Cols, id > 0 ? TaxOf(ctx, h, id) : null);
+        return null;
+    }
+
     public async Task<UiFieldError?> BeforeLinesAsync(UiHookContext ctx, UiDocument doc)
     {
         if (!doc.Lines.TryGetValue("items", out var lines)) return null;
         var h = doc.Current ?? doc.Header;
-        string S(string id) => h.GetValueOrDefault(id) as string ?? "";
         var id = h.GetValueOrDefault("invhSysId") as decimal? ?? 0m;
-        var tax = new LineValues.Tax("inviFcTaxVal", S("invhCustCode"), id, "INV", S("invhTxnCode"),
-            S("invhRefFrom") is { Length: > 0 } rf ? rf : "D", S("invhCompCode"), h.GetValueOrDefault("invhDt") as DateTime? ?? DateTime.Today,
-            S("invhCurrCode"), h.GetValueOrDefault("invhExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
-        await LineValues.ApplyAsync(ctx, lines, Cols, tax);
+        await LineValues.ApplyAsync(ctx, lines, Cols, TaxOf(ctx, h, id));
 
         decimal net = 0, taxTotal = 0;
         for (var i = 0; i < lines.Count; i++)

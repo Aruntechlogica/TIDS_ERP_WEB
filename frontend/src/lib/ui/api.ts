@@ -126,6 +126,15 @@ export function lookup(screen: string, field: string, params: Record<string, str
 export const serverValue = (screen: string, field: string, values: Record<string, unknown>, menu?: MenuRef) =>
   api<{ value: unknown }>(`/api/ui/data/${enc(screen)}/value/${enc(field)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(values) });
 
+/**
+ * A line grid's values as typed, worked out by the screen's hook (an invoice line's value and tax): per line in order,
+ * the fields it fills (null for a line it can't read yet). `id`: the stored document, if any. `off`: nothing to preview.
+ */
+export type LinePreview = { lines: (Record<string, unknown> | null)[]; off?: boolean };
+export const previewLines = (screen: string, source: string, id: string | null, body: Record<string, unknown>, menu?: MenuRef) =>
+  api<LinePreview>(`/api/ui/data/${enc(screen)}/preview/${enc(source)}${id ? `?id=${enc(id)}${menuQuery(menu, '&')}` : menuQuery(menu)}`,
+    { method: 'POST', body: JSON.stringify(body) });
+
 /** The document types a menu lets the user pick (empty when the menu fixes its code). */
 export const docTypes = (screen: string, menu: string) =>
   api<{ value: string; label: string }[]>(`/api/ui/data/${enc(screen)}/doc-types?menu=${enc(menu)}`);
