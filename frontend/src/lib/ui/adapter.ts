@@ -7,7 +7,7 @@ import type { FormAction, GridConfig, MasterColumnConfig, MasterConfig, MasterFi
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
-import { docTypes, lookup, openReport, screenApi, type MenuRef } from './api';
+import { docTypes, lookup, openReport, screenApi, serverValue, type MenuRef } from './api';
 import { optionText } from './lookups';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
@@ -102,6 +102,11 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       hidden: f.hidden,
       rules: f.rules,
       calc: f.calc,
+      server: f.server && {
+        when: f.server.when,
+        deps: f.server.deps,
+        load: async form => (await serverValue(screen.id, f.id, Object.fromEntries(f.server!.deps.map(d => [d, form[d] ?? null])), ref)).value,
+      },
       pull: f.pull && (() => {
         const { into, param, map } = f.pull;
         const lineFields = new Map(screen.fields.filter(x => x.source === into).map(x => [x.id, x]));
@@ -192,6 +197,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         flag: f.flag,
         help: t(f.help) || undefined,
       })),
+      hiddenCalcs: lineFields.filter(f => f.hidden && f.calc !== undefined).map(f => ({ name: f.id, label: t(f.label), widget: f.widget, calc: f.calc })),
       // Hidden line fields are filled by the server (header copies, the hook); only seed what the user sees.
       newRow: () => Object.fromEntries(lineFields.filter(f => !f.hidden).flatMap(f => {
         const v = seed(f);

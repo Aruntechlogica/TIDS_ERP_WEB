@@ -194,7 +194,9 @@ public sealed class UiResolver
             f.Pull is { } p && def.Lookups.FirstOrDefault(l => l.Id == p.Lookup) is { } pl
                 ? new ClientPull(p.Into, p.Param, p.Map.ToDictionary(kv => kv.Key, kv => pl.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal),
                     p.Window, p.Qty, p.Match, p.Button, p.Title)
-                : null);
+                : null,
+            // Only when to ask and what it depends on: the routine / view and its arguments stay on the server.
+            f.Server is { } sv ? new ClientServer(sv.When, sv.Deps) : null);
     }
 }
 
@@ -213,7 +215,9 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
     int Span, bool Required, object? ReadOnly, bool Hidden, bool Upper, int? MaxLength, decimal? Min, decimal? Max, string? Pattern,
     string? Format, LocalText? Placeholder, LocalText? Help, JsonElement? Default, string? MirrorFrom, ClientLookup? Lookup,
     JsonElement? Options, ClientRules? Rules, JsonElement? Calc, ClientFlag? Flag, ClientList? List, bool Searchable, string? Total,
-    JsonElement? Deps, ClientPull? Pull);
+    JsonElement? Deps, ClientPull? Pull, ClientServer? Server = null);
+
+internal sealed record ClientServer(string When, IReadOnlyList<string> Deps);
 
 /// <summary>Rows come from GET /api/ui/lookup/{screen}/{field}?pull=true&amp;{param}=value; map: line field → extras index.
 /// Window: the lines are ticked in a pull window (Button opens it), Qty capped at what the reference has, Match merges repeats.</summary>

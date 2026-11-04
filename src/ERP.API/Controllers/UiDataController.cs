@@ -65,6 +65,12 @@ public class UiDataController : ControllerBase
     public Task<IActionResult> Delete(string scrId, string id, [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.DeleteAsync(def, ctx, id, ct), ct);
 
+    /// <summary>A field's server value (FLD_SERVER) for the form as it stands — body: the form's values by field id.</summary>
+    [HttpPost("data/{scrId}/value/{fieldId}")]
+    public Task<IActionResult> ServerValue(string scrId, string fieldId, [FromQuery] string? menu,
+        [FromBody] Dictionary<string, JsonElement> values, CancellationToken ct) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.ServerValueAsync(def, ctx, fieldId, values, ct), ct);
+
     /// <summary>
     /// The document types a menu lets the user pick ({"txnCodes":[…]} or {"txnType":"INV"} — Van Sale Invoice,
     /// Sales Invoice [ALL]); an empty list when the menu fixes its code. See <see cref="UiMenuTxn"/>.

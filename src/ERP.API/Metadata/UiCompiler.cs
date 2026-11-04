@@ -72,7 +72,7 @@ public sealed partial class UiCompiler
 
         var srcRows = await _sql.QueryAsync<SourceRow>(SourcesSql, id, ct);
         var secRows = await _sql.QueryAsync<SectionRow>(SectionsSql, id, ct);
-        var fldRows = await _sql.QueryAsync<FieldRow>(FieldsSql, id, ct);
+        var fldRows = await _sql.QueryAsync<FieldRow>(await HasFieldServerAsync(ct) ? FieldsWithServerSql : FieldsSql, id, ct);
         var actRows = await _sql.QueryAsync<ActionRow>(ActionsSql, id, ct);
         var ovrRows = await _sql.QueryAsync<OverrideRow>(OverridesSql, id, ct);
         var menuRows = await _sql.QueryAsync<MenuRow>(MenusSql, id, ct);
@@ -260,7 +260,7 @@ public sealed partial class UiCompiler
                 col = sb.TableCols[column];
             }
             // A virtual input (no column, no formula) is stored by the screen's hook, which reads it from the save body.
-            else if (f.Calc is null && f.Widget != "display" && scr.Hook is null && !behaviourFills.Contains($"{f.Src}.{f.Id}"))
+            else if (f.Calc is null && f.Server is null && f.Widget != "display" && scr.Hook is null && !behaviourFills.Contains($"{f.Src}.{f.Id}"))
                 issues.Error(where, "needs FLD_COLUMN, FLD_CALC for a virtual field, or a screen hook that stores it");
 
             if (!UiRegistry.Widgets.Contains(f.Widget)) issues.Error(where, $"widget '{f.Widget}' is not registered");
@@ -333,6 +333,7 @@ public sealed partial class UiCompiler
                 }
             }
             var dflt = Json(issues, $"{where} default", f.DefaultJson);
+            var server = await ServerAsync(issues, where, Json(issues, $"{where} server value", f.Server), ct);
             var pullJson = Json(issues, $"{where} pull", f.Pull);
             UiPullDef? pull = null;
             if (pullJson is { } pj)
@@ -376,6 +377,7 @@ public sealed partial class UiCompiler
                 if (f.MirrorFrom is not null && !own.Contains(f.MirrorFrom)) issues.Error(where, $"mirrors unknown field '{f.MirrorFrom}'");
                 var parentFields = srcs.TryGetValue(src, out var fs) && fs.Row.ParentSrc is { } ps ? ids.GetValueOrDefault(ps) : null;
                 if (dflt is { } d) CheckDefault(issues, $"{where} default", d, own, parentFields);
+                if (server is not null) CheckServerArgs(issues, where, server, own);
                 if (pull is not null)
                 {
                     var intoSrc = srcs.TryGetValue(pull.Into, out var isrc) ? isrc.Row : null;
@@ -434,7 +436,7 @@ public sealed partial class UiCompiler
                 Hidden = f.HiddenYn == "Y", Upper = f.UpperYn == "Y" && col?.Kind != "number", MaxLength = maxLen,
                 Min = f.MinVal, Max = f.MaxVal, Pattern = f.Pattern, Format = f.Format,
                 Placeholder = LocalText.Of(f.PlaceholderEn, f.PlaceholderAr), Help = LocalText.Of(f.HelpEn, f.HelpAr),
-                Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, LookupFill = fillMap, Pull = pull, Options = options,
+                Default = dflt, MirrorFrom = f.MirrorFrom, Lookup = f.Lookup, LookupDeps = deps, LookupFill = fillMap, Pull = pull, Server = server, Options = options,
                 VisibleRule = visible, ReadOnlyRule = ro, RequiredRule = req, Calc = calc, FlagValues = flagValues,
                 InList = f.InListYn == "Y", ListSeq = f.InListYn == "Y" ? f.ListSeq ?? f.Seq : null, ListWidth = f.ListWidth,
                 ListKind = f.ListKind, ListLabel = LocalText.Of(f.ListLabelEn, f.ListLabelAr), Secondary = f.SecondaryYn == "Y", Searchable = f.SearchableYn == "Y", Total = f.Total,
@@ -1138,6 +1140,7 @@ public sealed partial class UiCompiler
         public string? LookupDeps { get; set; }
         public string? LookupFill { get; set; }
         public string? Pull { get; set; }
+        public string? Server { get; set; }
         public string? Options { get; set; }
         public string? VisibleRule { get; set; }
         public string? ReadOnlyRule { get; set; }
@@ -1256,6 +1259,9 @@ public sealed partial class UiCompiler
                SEC_COLLAPSED AS CollapsedYn, SEC_VISIBLE_RULE AS VisibleRule, SEC_FRZ_FLAG AS Frz
           FROM UI_SECTION WHERE SEC_SCR_ID = :id ORDER BY SEC_SEQ, SEC_ID
         """;
+
+    /// <summary>The same, with FLD_SERVER (db/ui/31) — used once the column exists.</summary>
+    private static readonly string FieldsWithServerSql = FieldsSql.Replace("FLD_LIST_LABEL_AR AS ListLabelAr", "FLD_LIST_LABEL_AR AS ListLabelAr, FLD_SERVER AS Server");
 
     private const string FieldsSql = """
         SELECT FLD_SRC AS Src, FLD_ID AS Id, FLD_COLUMN AS ColumnName, FLD_LABEL_EN AS LabelEn, FLD_LABEL_AR AS LabelAr,

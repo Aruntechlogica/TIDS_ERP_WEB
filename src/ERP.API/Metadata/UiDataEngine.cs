@@ -869,6 +869,96 @@ public sealed partial class UiDataEngine
         return FromDb(f, plan.Source.Columns[f.Column!], v);
     };
 
+    /// <summary>
+    /// A server value (FLD_SERVER) for the form as it stands: the function / procedure / view the field names, its arguments
+    /// bound from the values sent (by that field's type), the context and the menu. Runs in a transaction that is rolled
+    /// back, so a called routine can't leave anything behind.
+    /// </summary>
+    public async Task<UiDataResult> ServerValueAsync(UiScreenDef def, UiRequestCtx ctx, string fieldId, Dictionary<string, JsonElement> values, CancellationToken ct)
+    {
+        var f = def.Fields.FirstOrDefault(x => x.Source == "main" && x.Id == fieldId && x.Server is not null);
+        if (f?.Server is not { } s) return UiDataResult.NotFound($"'{fieldId}' has no server value.");
+        var plan = Plan(def).Main;
+
+        object? FieldValue(string id)
+        {
+            if (!values.TryGetValue(id, out var v) || v.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
+            var kind = plan.ById.TryGetValue(id, out var pf) && pf.Column is not null ? plan.Source.Columns[pf.Column].Kind : null;
+            var text = v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText();
+            if (string.IsNullOrEmpty(text)) return null;
+            return kind switch
+            {
+                "number" => decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : null,
+                "date" => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt) ? dt : null,
+                _ => v.ValueKind == JsonValueKind.True ? "Y" : v.ValueKind == JsonValueKind.False ? "N" : text,
+            };
+        }
+        object? Bind(JsonElement spec)
+        {
+            var p = spec.EnumerateObject().First();
+            return p.Name switch
+            {
+                "field" => FieldValue(p.Value.GetString()!),
+                "ctx" => ctx.Get(p.Value.GetString()!),
+                "menu" => ctx.Menu(p.Value.GetString()!),
+                "today" => DateTime.Today,
+                "now" => DateTime.Now,
+                _ => p.Value.ValueKind switch
+                {
+                    JsonValueKind.Number => p.Value.GetDecimal(),
+                    JsonValueKind.String => p.Value.GetString(),
+                    JsonValueKind.True => "Y",
+                    JsonValueKind.False => "N",
+                    _ => null,
+                },
+            };
+        }
+
+        var prm = new DynamicParameters();
+        object? value;
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            if (s.Call is { } call)
+            {
+                var args = s.Args.Select((a, i) => { prm.Add($"a{i}", Bind(a.Value)); return a.Name is null ? $":a{i}" : $"{Ident(a.Name)} => :a{i}"; }).ToList();
+                if (s.IsProcedure)
+                {
+                    var (type, size) = s.OutKind switch { "number" => (System.Data.DbType.Decimal, (int?)null), "date" => (System.Data.DbType.Date, null), _ => (System.Data.DbType.String, 4000) };
+                    prm.Add("ui_out", dbType: type, direction: System.Data.ParameterDirection.Output, size: size);
+                    await _sql.ExecuteAsync($"BEGIN {Ident(call)}({string.Join(", ", args.Append($"{Ident(s.Out!)} => :ui_out"))}); END;", prm, ct);
+                    value = prm.Get<object?>("ui_out");
+                }
+                else value = await _sql.ExecuteScalarAsync<object?>($"SELECT {Ident(call)}({string.Join(", ", args)}) FROM DUAL", prm, ct);
+            }
+            else
+            {
+                var where = s.Where.Select((w, i) => { prm.Add($"w{i}", Bind(w.Value)); return $"{Ident(w.Name!)} = :w{i}"; }).ToList();
+                value = await _sql.ExecuteScalarAsync<object?>($"SELECT {Ident(s.Value!)} FROM {Ident(s.From!)}{Where(where)} FETCH FIRST 1 ROWS ONLY", prm, ct);
+            }
+        }
+        catch (Exception ex) when (OracleError(Plan(def), ex) is { } err) { return UiDataResult.Bad(err); }
+        finally { await tx.RollbackAsync(CancellationToken.None); }
+
+        // ODP.NET can hand OUT values back as its own types (OracleDecimal, OracleDate …): take their .NET value.
+        if (value is not null && value.GetType().Namespace?.StartsWith("Oracle.", StringComparison.Ordinal) == true)
+        {
+            var t = value.GetType();
+            value = t.GetProperty("IsNull")?.GetValue(value) is true ? null : t.GetProperty("Value")?.GetValue(value) ?? value.ToString();
+        }
+
+        return UiDataResult.Ok(new
+        {
+            value = value switch
+            {
+                null or DBNull => null,
+                DateTime d => d.ToString(d.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture),
+                decimal or int or long or double => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                _ => (object?)Convert.ToString(value, CultureInfo.InvariantCulture),
+            },
+        });
+    }
+
     /// <summary>The field ids a JSON-Logic expression reads ({"var":"x"}; $ctx / $parent / $sum names left out).</summary>
     internal static IEnumerable<string> LogicVars(JsonElement e)
     {

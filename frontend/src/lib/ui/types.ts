@@ -48,6 +48,9 @@ export interface UiField {
   list?: { seq: number; width?: number; kind?: 'text' | 'flag' | 'color' | 'money' | 'date'; secondary?: boolean; label?: LocalText };
   searchable?: boolean;
   total?: string;
+  /** A value the database works out (credit limit, base-currency factor, open-period date): asked when `deps` change;
+   *  "new" = only a new record's starting value. */
+  server?: { when: 'always' | 'new'; deps: string[] };
   /** Picker dependencies without a lookup: item → its UOMs / name, item ← the document's location. */
   deps?: { param: string; field: string }[];
   /** Picking a value loads line source `into` from the field's pull lookup (value passed as `param`);

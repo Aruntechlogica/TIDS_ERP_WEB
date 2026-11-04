@@ -43,9 +43,9 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H8 | Raised From → Order Type → Order No.; picking it fills the header | ✅ | dependent lookups + fill |
 | H9 | Item Pull window (invoice ← order lines; return ← invoice lines) | ✅ | `FLD_PULL` `"window": true` |
 | H10 | Quick attach without leaving the document: customer to division (with salesman and credit limit), a term, a currency, a salesman | 🔧 | "add" on a dropdown opens a small metadata form, then reloads the list |
-| H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | 🔧 | server-computed field (procedure OUT value) |
-| H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | 🔧 | server-computed factor + calculated fields, shown only for a foreign currency |
-| H13 | A new document's date is the last day of the open accounting month (OM_COMP_PARAMETER `CPMTH`) when today is past it | 🔧 | default from the server |
+| H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | ✅ | server value (`FLD_SERVER`, procedure OUT) in the totals card, shown once a customer is picked — `sales_totals.sql` |
+| H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | ✅ inv · ⚠️ so/sr | Gross / Disc. / Tax / Net rows (hidden line formulas totalled), the same × the GET_LC_AMT factor (server value) as "(AED)" rows shown only for another currency. **Open:** the order's and return's *Tax* row — their tax lives in trigger-written tax tables; needs the Tax behaviour set on those tables (checked on ERPTIDS) |
+| H13 | A new document's date is the last day of the open accounting month (OM_COMP_PARAMETER `CPMTH`) when today is past it | ✅ | server value `"when":"new"` from view `UI_V_OPEN_PERIOD` (db/ui/31); the old page did this on the invoice only |
 | H14 | Dates shown as dd-Mon-yyyy | ✅ | `PrettyDateInput` on every date field and grid cell; list dates too |
 | H15 | Required fields: message under the field; first one revealed on its tab | ✅ | |
 | H16 | Number shown only after save | ✅ | |
@@ -76,6 +76,8 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | L3, L4 | `MasterPage.tsx` exports (every page, up to 5,000 rows), `lib/ui/listView.ts` | — |
 | L5 | `UiDataEngine` list formula columns (`ListCalcs`), tones in the list cell | `listStatus` fields in `sales_parity.sql` |
 | L6 | list kinds `money`, `date` | `FLD_LIST_KIND` |
+| H11–H13 | `FLD_SERVER` (db/ui/31): `UiCompiler.Server.cs` checks it at publish, `UiDataEngine.ServerValueAsync` runs it (rolled back), `POST /api/ui/data/{scr}/value/{field}`, the form asks when its fields change | `sales_totals.sql` |
+| H14, H18, H20, I5, I7 | `PrettyDateInput`, `Reporting/ReportTemplate.cs` + `$label` rule, dirty tracker in `MasterForm`, `MetaGrid` keyboard / template | `sales_parity.sql` (print label) |
 | H9 | `FLD_PULL` window (`PullWindow.tsx`) | `inv_item_pull.sql`, `sales_parity.sql` |
 
 Tests: `UiListCalcTests`, `UiRowKeysTests`, `UiPullDefTests` (API); `listView.test.ts`, `pull.test.ts` (frontend).

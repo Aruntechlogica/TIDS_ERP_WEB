@@ -122,6 +122,10 @@ export function lookup(screen: string, field: string, params: Record<string, str
   return api<UiOption[]>(`${base}/${enc(field)}?${p.toString()}`, { signal });
 }
 
+/** A field's server value (FLD_SERVER) for the form's current values. */
+export const serverValue = (screen: string, field: string, values: Record<string, unknown>, menu?: MenuRef) =>
+  api<{ value: unknown }>(`/api/ui/data/${enc(screen)}/value/${enc(field)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(values) });
+
 /** The document types a menu lets the user pick (empty when the menu fixes its code). */
 export const docTypes = (screen: string, menu: string) =>
   api<{ value: string; label: string }[]>(`/api/ui/data/${enc(screen)}/doc-types?menu=${enc(menu)}`);

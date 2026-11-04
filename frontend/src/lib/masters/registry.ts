@@ -100,6 +100,8 @@ export interface MasterFieldConfig {
      */
     window?: { button: string; title: string; qty?: string; match?: string };
   };
+  /** A value the database works out from `deps` (credit limit, base-currency factor); "new" = a new record's starting value only. */
+  server?: { when: 'always' | 'new'; deps: string[]; load: (form: Record<string, unknown>) => Promise<unknown> };
 }
 
 /** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */
@@ -141,6 +143,8 @@ export interface GridConfig {
   minRows: number;
   /** A fresh row with its defaults. */
   newRow: () => Record<string, unknown>;
+  /** Hidden formula columns: not shown, but totalled ({"sumOf":[source, field]}) — a line's gross or discount. */
+  hiddenCalcs?: GridColumn[];
   /**
    * A master's own records (a CHILD source — a customer's payment terms), not document lines: shown
    * on the side rail, and saved row by row — only the rows the user added, edited or removed.

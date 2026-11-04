@@ -17,7 +17,8 @@ export function cellValue(col: GridColumn, row: Row, parent: Row, ctx: Record<st
 
 /** Total of one column over the rows — what sumOf(source, field) means in header formulas. */
 export function columnTotal(grid: GridConfig, name: string, rows: Row[], parent: Row): number {
-  const col = grid.columns.find(c => c.name === name);
+  // A hidden formula column (a line's gross, for the totals card) totals like a shown one.
+  const col = grid.columns.find(c => c.name === name) ?? grid.hiddenCalcs?.find(c => c.name === name);
   return rows.reduce((s, r) => s + num(col ? cellValue(col, r, parent) : r[name]), 0);
 }
 

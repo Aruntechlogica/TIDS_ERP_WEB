@@ -152,6 +152,8 @@ public sealed record UiFieldDef
     public IReadOnlyDictionary<string, string>? LookupFill { get; init; }
     /// <summary>Picking a value loads a line grid from a reference (a return's invoice lines).</summary>
     public UiPullDef? Pull { get; init; }
+    /// <summary>A value the database works out from the form (FLD_SERVER): credit limit, base-currency factor, open-period date.</summary>
+    public UiServerDef? Server { get; init; }
     public JsonElement? Options { get; init; }
     public JsonElement? VisibleRule { get; init; }
     public JsonElement? ReadOnlyRule { get; init; }
@@ -215,4 +217,31 @@ public sealed record UiMenuLink(string MenuId, JsonElement? Params)
         Params is { ValueKind: JsonValueKind.Object } p && p.TryGetProperty("txnCode", out var t) && t.ValueKind == JsonValueKind.String
             ? t.GetString()
             : null;
+}
+
+/// <summary>One argument of a server value: bound by name (procedures, named calls) or by position; Value is a default spec.</summary>
+public sealed record UiServerArg(string? Name, JsonElement Value);
+
+/// <summary>
+/// FLD_SERVER — a field whose value the database works out from the form, checked at Publish:
+///   {"call":"GET_LC_AMT","args":[{"field":"invhTxnCode"},{"field":"invhCurrCode"},{"const":1}]}           a function
+///   {"call":"PROC_GLMINUSCUR_VAL","args":{"P_SUB_ACNT_CODE":{"field":"invhCustCode"},…},"out":"P_CREDIT_LIMIT"}  a procedure's OUT
+///   {"from":"UI_V_OPEN_PERIOD","value":"DOC_DT","where":{"COMP_CODE":{"ctx":"compCode"}}}                    a view's first row
+/// "when": "always" (recomputed when the fields it reads change; the default) or "new" (a new record's starting value).
+/// Argument values are default specs ({"field":…}, {"ctx":…}, {"const":…}, {"menu":…}, {"today":true}, {"now":true}).
+/// </summary>
+public sealed record UiServerDef
+{
+    public string? Call { get; init; }
+    public bool IsProcedure { get; init; }
+    public IReadOnlyList<UiServerArg> Args { get; init; } = [];
+    public string? Out { get; init; }
+    /// <summary>number | string | date — how the OUT parameter is bound.</summary>
+    public string? OutKind { get; init; }
+    public string? From { get; init; }
+    public string? Value { get; init; }
+    public IReadOnlyList<UiServerArg> Where { get; init; } = [];
+    public string When { get; init; } = "always";
+    /// <summary>The fields it reads — the browser recomputes it when one of them changes.</summary>
+    public IReadOnlyList<string> Deps { get; init; } = [];
 }

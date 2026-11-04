@@ -557,6 +557,32 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   // A stored record its lock rule matches (e.g. a confirmed document) is read-only.
   const locked = isEdit && !loading && !!config.lock && rule(config.lock.rule);
 
+  // Server values (FLD_SERVER) — the credit limit, the base-currency factor, a new document's open-period date: asked
+  // (debounced) when the fields they read change. They aren't the user's edits, so the loaded form takes them too.
+  const serverFields = useMemo(() => config.fields.filter(f => f.server && !(f.server.when === 'new' && isEdit)), [config.fields, isEdit]);
+  const serverKey = serverFields.map(f => f.server!.deps.map(d => asStr(form[d])).join('|')).join('§');
+  const serverAsked = useRef<Record<string, string>>({});
+  useEffect(() => {
+    if (loading || serverFields.length === 0) return;
+    const t = setTimeout(() => {
+      for (const f of serverFields) {
+        const sv = f.server!;
+        const key = sv.deps.map(d => asStr(form[d])).join('|');
+        if (serverAsked.current[f.name] === key) continue;
+        serverAsked.current[f.name] = key;
+        if (sv.deps.length > 0 && sv.deps.every(d => asStr(form[d]) === '')) continue;   // nothing to work from yet
+        sv.load(form).then(v => {
+          if (serverAsked.current[f.name] !== key) return;   // the form moved on meanwhile
+          if (sv.when === 'new' && (v == null || v === '')) return;
+          original.current = { ...original.current, [f.name]: v };
+          setForm(prev => ({ ...prev, [f.name]: v }));
+        }).catch(() => { /* the value stays as it is */ });
+      }
+    }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverKey, loading, serverFields]);
+
   // Unsaved changes, as on the old document pages: the company switcher and sign-out ask before dropping them
   // (lib/dirtyTracker), and so does closing or reloading the browser tab.
   const dirty = !loading && !saving && !locked && JSON.stringify(form) !== JSON.stringify(original.current);
@@ -1036,8 +1062,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   })();
 
   if (docTabs) {
-    const summaryFields = (config.summary?.fields ?? [])
+    // The card's rows; a row whose show-when rule is false (the AED rows of a document in AED, a credit limit with no
+    // customer yet) is left out — but the first row, the amount payable, always shows.
+    const cardFields = (config.summary?.fields ?? [])
       .map(n => config.fields.find(f => f.name === n)).filter((f): f is MasterFieldConfig => !!f);
+    const summaryFields = cardFields.filter((f, i) => i === 0 || f.rules?.visible === undefined || rule(f.rules.visible));
     const head = summaryFields[0];
     const valueOf = (f: MasterFieldConfig) => {
       const v = f.calc !== undefined ? calcValue(f) : form[f.name];
