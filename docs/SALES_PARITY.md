@@ -46,13 +46,13 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | 🔧 | server-computed field (procedure OUT value) |
 | H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | 🔧 | server-computed factor + calculated fields, shown only for a foreign currency |
 | H13 | A new document's date is the last day of the open accounting month (OM_COMP_PARAMETER `CPMTH`) when today is past it | 🔧 | default from the server |
-| H14 | Dates shown as dd-Mon-yyyy | 🔧 | date display format |
+| H14 | Dates shown as dd-Mon-yyyy | ✅ | `PrettyDateInput` on every date field and grid cell; list dates too |
 | H15 | Required fields: message under the field; first one revealed on its tab | ✅ | |
 | H16 | Number shown only after save | ✅ | |
 | H17 | Confirm (posts stock), greyed once confirmed or with no items; confirmed documents locked | ✅ | PROC action, enable rule, lock rule |
-| H18 | Print (PDF); the button reads "Printed / Reprint" once printed | 🔧 | print action that works, label by rule |
+| H18 | Print (PDF); the button reads "Printed / Reprint" once printed | ✅ | the template's embedded Oracle connection removed at load (`Reporting/ReportTemplate.cs`), so print works; label rule `$label` on the button; saves first, reloads after |
 | H19 | Cancel discards edits | ✅ | |
-| H20 | Unsaved changes: warning before switching company, signing out or leaving | 🔧 | form dirty guard |
+| H20 | Unsaved changes: warning before switching company, signing out or leaving | ✅ | metadata forms register with `lib/dirtyTracker`; closing the tab warns too |
 
 ## Items
 
@@ -62,9 +62,9 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | I2 | Gross, Disc % / Disc value (value wins), net, live | ✅ | `FLD_CALC` |
 | I3 | Tax per line, live while typing (TIDS_TAX_CALCULATE) | 🔧 | server-computed line field |
 | I4 | Tax / VAT breakdown under a line (OT_*_TAX components) | 🔧 | line detail rows from a lookup |
-| I5 | Keyboard: Enter moves cell to cell, Enter on the last cell adds a line; Alt+N add, Alt+E export, Alt+P print; shortcuts help | 🔧 | grid keyboard |
+| I5 | Keyboard: Enter moves cell to cell, Enter on the last cell adds a line; Alt+N add, Alt+E export, Alt+P print; shortcuts help | ✅ | `MetaGrid` keyboard and shortcuts panel |
 | I6 | Export, Import CSV, Print | ✅ | |
-| I7 | Download an import template | 🔧 | grid toolbar |
+| I7 | Download an import template | ✅ | `MetaGrid` toolbar |
 | I8 | Remove a line; FOC | ✅ | |
 
 ## Where each piece lives

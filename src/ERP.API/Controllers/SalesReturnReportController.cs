@@ -57,7 +57,8 @@ public class SalesReturnReportController : ControllerBase
         currency.TableName = "Currency";
 
         using var report = new Report();
-        report.Load(frx);
+        // The template's own Oracle connection can't be loaded here; the data is registered below (ReportTemplate).
+        report.Load(ERP.API.Reporting.ReportTemplate.CleanCopy(frx));
         report.RegisterData(invoice, "Invoice");
         report.GetDataSource("Invoice").Enabled = true;
         report.RegisterData(currency, "Currency");

@@ -527,6 +527,7 @@ public sealed partial class UiDataEngine
         var i = 0;
         foreach (var prm in action.Params is { ValueKind: JsonValueKind.Object } ap ? ap.EnumerateObject() : default)
         {
+            if (prm.Name == UiCompiler.LabelRuleKey) continue;   // the button's label rule, not an argument
             var spec = prm.Value.EnumerateObject().First();
             object? value = spec.Name switch
             {

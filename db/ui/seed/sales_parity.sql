@@ -83,4 +83,19 @@ UPDATE UI_FIELD
        FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
  WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'main' AND FLD_ID = 'csrhRefSysId' AND FLD_PULL IS NOT NULL;
 
+-- ── Print reads "Printed" once a document has been printed (H18), as on the old pages. The print endpoints bump
+--    INVH_PRINT_STATUS / CSRH_PRINT_STATUS; a hidden, read-only field carries it to the form, and the button's
+--    "$label" rule (ACT_PARAMS) reads it. The form saves unsaved changes before printing and reloads after.
+MERGE INTO UI_FIELD t
+USING (SELECT 'inv' AS SCR, 'invhPrintStatus' AS FID, 'INVH_PRINT_STATUS' AS COL FROM DUAL UNION ALL
+       SELECT 'sr', 'csrhPrintStatus', 'CSRH_PRINT_STATUS' FROM DUAL) s
+ON (t.FLD_SCR_ID = s.SCR AND t.FLD_SRC = 'main' AND t.FLD_ID = s.FID)
+WHEN NOT MATCHED THEN INSERT (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES (s.SCR, 'main', s.FID, s.COL, 'Print Status', 'number', 998, 'Y', 'Y', 'CLAUDE');
+
+UPDATE UI_ACTION SET ACT_PARAMS = '{"$label":{"if":[{">":[{"var":"invhPrintStatus"},0]},"Printed","Print"]}}', ACT_UPD_UID = 'CLAUDE', ACT_UPD_DT = SYSDATE
+ WHERE ACT_SCR_ID = 'inv' AND ACT_ID = 'print' AND ACT_TYPE = 'REPORT';
+UPDATE UI_ACTION SET ACT_PARAMS = '{"$label":{"if":[{">":[{"var":"csrhPrintStatus"},0]},"Printed","Print"]}}', ACT_UPD_UID = 'CLAUDE', ACT_UPD_DT = SYSDATE
+ WHERE ACT_SCR_ID = 'sr' AND ACT_ID = 'print' AND ACT_TYPE = 'REPORT';
+
 COMMIT;

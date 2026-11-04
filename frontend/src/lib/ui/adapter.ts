@@ -214,6 +214,8 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       icon: a.icon ? ICON_LIBRARY[a.icon] : undefined,
       confirm: t(a.confirm) || undefined,
       enable: a.enableRule,
+      labelRule: a.labelRule,
+      report: a.type === 'REPORT',
       run: a.type === 'PROC'
         ? row => dataApi.runAction!(screen.id, rowKey(row), a.id)
         : row => openReport(a.target!.replace(/\{(\w+)\}/g, (_, fld: string) => encodeURIComponent(String(row[fld] ?? '')))),

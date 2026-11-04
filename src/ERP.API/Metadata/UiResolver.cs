@@ -165,7 +165,8 @@ public sealed class UiResolver
             def.Fields.Select(f => ToClient(def, f)).ToList(),
             def.Actions.Select(a => new ClientAction(a.Id, a.Label, a.Icon, a.Place, a.Type,
                 a.Type is "BUILTIN" or "NAVIGATE" or "REPORT" ? a.Target : null,   // PROC / HOOK targets stay on the server
-                a.Confirm, a.EnableRule, a.Perm, a.Seq, a.Hidden)).ToList(),
+                a.Confirm, a.EnableRule, a.Perm, a.Seq, a.Hidden,
+                a.Params is { ValueKind: JsonValueKind.Object } ap && ap.TryGetProperty(UiCompiler.LabelRuleKey, out var lr) ? lr : null)).ToList(),
             menu is null ? null : new ClientMenu(menu.MenuId, menu.Params));
     }
 
@@ -231,6 +232,6 @@ internal sealed record ClientFlag(string On, string Off);
 internal sealed record ClientList(int Seq, int? Width, string? Kind, bool Secondary, LocalText? Label);
 
 internal sealed record ClientAction(string Id, LocalText? Label, string? Icon, string Place, string Type, string? Target,
-    LocalText? Confirm, JsonElement? EnableRule, string Perm, int Seq, bool Hidden);
+    LocalText? Confirm, JsonElement? EnableRule, string Perm, int Seq, bool Hidden, JsonElement? LabelRule = null);
 
 internal sealed record ClientMenu(string Id, JsonElement? Params);

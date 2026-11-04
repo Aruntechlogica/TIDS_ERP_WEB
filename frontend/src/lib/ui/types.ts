@@ -106,6 +106,8 @@ export interface UiScreen {
     confirm?: LocalText;
     /** JSON-Logic on the record: false = the button is disabled (the server checks it again). */
     enableRule?: unknown;
+    /** JSON-Logic on the record giving the button's text (Print → Printed). */
+    labelRule?: unknown;
   }[];
   menu?: { id: string; params?: Record<string, unknown> };
 }

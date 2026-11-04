@@ -188,6 +188,10 @@ export interface FormAction {
   enable?: unknown;
   /** Runs the action; a returned row is the record as it now is (the form reloads with it). */
   run: (row: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
+  /** JSON-Logic on the form giving the button's text ("Printed" once printed). */
+  labelRule?: unknown;
+  /** Opens a document (print): unsaved changes are saved first, and the record is reloaded after. */
+  report?: boolean;
 }
 
 export interface MasterConfig {

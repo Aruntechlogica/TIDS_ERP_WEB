@@ -12,10 +12,12 @@ import { evaluate, truthy } from '../lib/ui/logic';
 import { isSuperAdmin } from '../lib/auth';
 import MetaGrid from './MetaGrid';
 import PullWindow from './PullWindow';
+import PrettyDateInput from './PrettyDateInput';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
 import { mergePulled } from '../lib/ui/pull';
+import { clearDirty, registerDirty } from '../lib/dirtyTracker';
 import { DATE_PRESETS, cellText, fetchAll, money as fmtMoney, optionOf, presetRange, prettyDate, toCsv, type DatePreset } from '../lib/ui/listView';
 import type { MasterColumnConfig } from '../lib/masters/registry';
 
@@ -554,6 +556,19 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const calcValue = (f: MasterFieldConfig) => { try { return evaluate(f.calc, vars); } catch { return null; } };
   // A stored record its lock rule matches (e.g. a confirmed document) is read-only.
   const locked = isEdit && !loading && !!config.lock && rule(config.lock.rule);
+
+  // Unsaved changes, as on the old document pages: the company switcher and sign-out ask before dropping them
+  // (lib/dirtyTracker), and so does closing or reloading the browser tab.
+  const dirty = !loading && !saving && !locked && JSON.stringify(form) !== JSON.stringify(original.current);
+  const dirtyLabel = `${config.title}${isEdit ? ` ${asStr(form[config.displayField]) || routeId}` : ' (new — not saved)'}`;
+  useEffect(() => {
+    const id = `ui-form-${config.key}-${routeId || 'new'}`;
+    if (!dirty) { clearDirty(id); return; }
+    registerDirty(id, dirtyLabel);
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => { clearDirty(id); window.removeEventListener('beforeunload', warn); };
+  }, [dirty, dirtyLabel, config.key, routeId]);
   const isVisible = (f: MasterFieldConfig) => !f.hidden && (f.rules?.visible === undefined || rule(f.rules.visible));
   const isRequired = (f: MasterFieldConfig) => !!f.required || (f.rules?.required !== undefined && rule(f.rules.required));
   const isDisabled = (f: MasterFieldConfig) =>
@@ -645,10 +660,30 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   /** A record action (Confirm, Print …): asks first when it should, then reloads with what the server returns. */
   const [acting, setActing] = useState('');
+  // A button's text: its label rule over the record when it has one (Print → Printed), else its label.
+  const actionLabel = (a: FormAction) => {
+    if (a.labelRule === undefined) return a.label;
+    try { const v = evaluate(a.labelRule, vars); return v == null || v === '' ? a.label : String(v); } catch { return a.label; }
+  };
+
   const runAction = async (a: FormAction) => {
     if (a.confirm && !window.confirm(a.confirm)) return;
     setActing(a.id); setErr('');
     try {
+      if (a.report) {
+        // As the old pages did: save what was changed first, open the document, then reload (its print status moved).
+        if (dirty && isEdit && !locked) {
+          if (!validate()) return;
+          await api.update(config.key, routeId, withChildChanges(form, original.current, config.grids));
+        }
+        await a.run(form);
+        if (isEdit) {
+          const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
+          original.current = fresh;
+          setForm(fresh);
+        }
+        return;
+      }
       const row = await a.run(form);
       if (row) {
         setForm({ ...emptyForm(config), ...row });
@@ -1148,7 +1183,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
               return (
                 <button key={a.id} onClick={() => runAction(a)} disabled={!!acting || saving || (a.enable !== undefined && !rule(a.enable))}
                   className="px-5 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50">
-                  {acting === a.id ? <Loader2 size={15} className="animate-spin" /> : Icon && <Icon size={15} />} {a.label}
+                  {acting === a.id ? <Loader2 size={15} className="animate-spin" /> : Icon && <Icon size={15} />} {actionLabel(a)}
                 </button>
               );
             })}
@@ -1307,7 +1342,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
                 return (
                   <button key={a.id} onClick={() => runAction(a)} disabled={!!acting || saving || (a.enable !== undefined && !rule(a.enable))}
                     className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50">
-                    {acting === a.id ? <Loader2 size={15} className="animate-spin" /> : Icon && <Icon size={15} />} {a.label}
+                    {acting === a.id ? <Loader2 size={15} className="animate-spin" /> : Icon && <Icon size={15} />} {actionLabel(a)}
                   </button>
                 );
               })}
@@ -1448,13 +1483,8 @@ function FieldInput({
     return (
       <>
         {label}
-        <input
-          type="date"
-          className={fieldCls}
-          disabled={disabled}
-          value={asStr(value)}
-          onChange={e => onChange(e.target.value)}
-        />
+        {/* dd-Mon-yyyy, as the old document pages showed dates; the browser's own picker underneath. */}
+        <PrettyDateInput className={fieldCls} disabled={disabled} value={asStr(value).slice(0, 10)} onChange={v => onChange(v)} />
       </>
     );
   }

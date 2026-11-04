@@ -533,8 +533,10 @@ public sealed partial class UiCompiler
             var prm = Json(issues, $"{where} params", a.ParamsJson);
             if (prm is { } pj) CheckActionParams(issues, where, pj, fieldIds.GetValueOrDefault("main") ?? []);
             // PROC params are bound by name (ARG => :value), so each key must be a plain argument name.
+            if (prm is { ValueKind: JsonValueKind.Object } pl && pl.TryGetProperty(LabelRuleKey, out var labelRule))
+                CheckLogic(issues, $"{where} label rule", labelRule, "main", srcs, fieldIds);
             if (a.ActType == "PROC" && prm is { ValueKind: JsonValueKind.Object } pn)
-                foreach (var p in pn.EnumerateObject())
+                foreach (var p in pn.EnumerateObject().Where(p => p.Name != LabelRuleKey))
                 {
                     if (!ArgRx().IsMatch(p.Name)) { issues.Error(where, $"'{p.Name}' is not a procedure argument name"); continue; }
                     // Known procedure: the name must be one of its IN parameters, or the call fails at run time.
@@ -848,8 +850,12 @@ public sealed partial class UiCompiler
     private static void CheckActionParams(Issues issues, string where, JsonElement prm, IReadOnlySet<string> mainFields)
     {
         if (prm.ValueKind != JsonValueKind.Object) { issues.Error(where, "ACT_PARAMS must be an object"); return; }
-        foreach (var p in prm.EnumerateObject()) CheckDefault(issues, $"{where} param {p.Name}", p.Value, mainFields);
+        // "$label" is the button's text as a rule (Print → Printed), checked as JSON-Logic by the caller; never an argument.
+        foreach (var p in prm.EnumerateObject().Where(p => p.Name != LabelRuleKey)) CheckDefault(issues, $"{where} param {p.Name}", p.Value, mainFields);
     }
+
+    /// <summary>ACT_PARAMS key holding the button's label as JSON-Logic over the record ("Printed" once printed).</summary>
+    public const string LabelRuleKey = "$label";
 
     /// <summary>
     /// JSON-Logic: every object must be a single known operator, and every {"var":…} must name a

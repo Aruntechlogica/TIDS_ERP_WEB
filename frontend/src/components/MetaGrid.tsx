@@ -3,9 +3,10 @@
 // _lines[source]. Formula columns show their result as the user types — the server
 // recomputes every one on save (and a hook may replace it, e.g. with PROC_CALC_VALUE).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Filter, Plus, Printer, Search, Sheet, Trash2, Upload } from 'lucide-react';
+import { FileDown, Filter, Keyboard, Plus, Printer, Search, Sheet, Trash2, Upload } from 'lucide-react';
 import ItemPicker from './ItemPicker';
 import ItemUomPicker from './ItemUomPicker';
+import PrettyDateInput from './PrettyDateInput';
 import type { GridColumn, GridConfig } from '../lib/masters/registry';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, depKey, isAbort, type DepMap } from '../lib/ui/lookups';
@@ -155,6 +156,49 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
     });
     if (added.length) onChange([...rows, ...added]);
   };
+  // A blank file to fill in and import back: the importable columns' headers and one example line.
+  const downloadTemplate = () => {
+    const cols = grid.columns.filter(c => !c.readOnly && c.calc === undefined);
+    const example = cols.map(c => (c.widget === 'toggle' ? 'N' : NUMERIC.includes(c.widget) ? (c.widget === 'qty' ? '1' : '0') : ''));
+    const blob = new Blob(['\uFEFF' + [cols.map(c => c.label), example].map(l => l.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${grid.title} - import template.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  };
+
+  // Keyboard, as on the old document pages: Enter moves to the next cell (Shift+Enter back); Enter on the
+  // last cell adds a line and lands in it. Alt+N adds a line, Alt+E exports, Alt+P prints.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [showKeys, setShowKeys] = useState(false);
+  const cellsOf = () => Array.from(gridRef.current?.querySelectorAll<HTMLElement>(
+    'tbody input:not([disabled]):not([type=checkbox]):not([type=hidden]), tbody select:not([disabled])') ?? []);
+  const onGridKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'n' && !disabled) { e.preventDefault(); add(); requestAnimationFrame(() => focusNewLine()); }
+      else if (k === 'e') { e.preventDefault(); exportCsv(); }
+      else if (k === 'p') { e.preventDefault(); print(); }
+      return;
+    }
+    if (e.key !== 'Enter' || e.defaultPrevented) return;
+    const target = e.target as HTMLElement;
+    if (target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
+    const cells = cellsOf();
+    const at = cells.indexOf(target);
+    if (at < 0) return;
+    e.preventDefault();
+    if (e.shiftKey) { cells[Math.max(0, at - 1)]?.focus(); return; }
+    if (at < cells.length - 1) { cells[at + 1].focus(); return; }
+    if (disabled) return;
+    add();
+    requestAnimationFrame(() => focusNewLine());
+  };
+  const focusNewLine = () => { const c = cellsOf(); c[Math.max(0, c.length - countEditable())]?.focus(); };
+  // How many cells a fresh line has, to land on its first one.
+  const countEditable = () => Math.max(1, grid.columns.filter(c => !c.readOnly && !(c.calc !== undefined)).length);
+
   const tool = 'h-8 w-8 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 hover:border-[#6a96f7] hover:text-[#2a54c0] hover:shadow-sm disabled:opacity-40';
 
   const cell = 'w-full px-2 py-1.5 text-[13px] rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7] focus:ring-2 focus:ring-[#6a96f7]/15 disabled:bg-slate-50 disabled:text-slate-500';
@@ -210,8 +254,8 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
         );
       }
       case 'date':
-        return <input className={cell + bad} type="date" value={asStr(v).slice(0, 10)} disabled={off}
-          onChange={e => set(i, { [col.name]: e.target.value || null })} />;
+        return <PrettyDateInput className={cell + bad} value={asStr(v).slice(0, 10)} disabled={off}
+          onChange={d => set(i, { [col.name]: d || null })} />;
       case 'number': case 'money': case 'qty':
         return <input className={`${cell}${bad} text-right tabular-nums`} type="number" step="any" value={asStr(v)} disabled={off}
           min={col.min} max={col.max}
@@ -223,16 +267,28 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 overflow-hidden">
+    <div ref={gridRef} onKeyDown={onGridKey} className="rounded-xl border border-slate-200 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 px-3 py-3 border-b border-slate-100 bg-slate-50/60">
-        <button type="button" onClick={add} disabled={disabled} title="Add line" className={tool}><Plus size={16} /></button>
-        <button type="button" onClick={exportCsv} title="Export to Excel (CSV)" className={tool}><Sheet size={15} /></button>
-        <button type="button" onClick={print} title="Print lines" className={tool}><Printer size={15} /></button>
+        <button type="button" onClick={add} disabled={disabled} title="Add line (Alt+N)" className={tool}><Plus size={16} /></button>
+        <button type="button" onClick={exportCsv} title="Export to Excel (Alt+E)" className={tool}><Sheet size={15} /></button>
+        <button type="button" onClick={print} title="Print lines (Alt+P)" className={tool}><Printer size={15} /></button>
         <button type="button" onClick={() => setShowFilters(v => !v)} title="Filter by column"
           className={`${tool} ${showFilters ? 'text-[#2a54c0] bg-[#6a96f7]/10' : ''}`}><Filter size={15} /></button>
         <button type="button" onClick={() => fileRef.current?.click()} disabled={disabled} title="Import lines from a CSV file (header row = column names)" className={tool}><Upload size={15} /></button>
         <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importCsv(f); }} />
+        <button type="button" onClick={downloadTemplate} title="Download import template" className={tool}><FileDown size={15} /></button>
+        <div className="relative">
+          <button type="button" onClick={() => setShowKeys(v => !v)} title="Keyboard shortcuts" className={`${tool} ${showKeys ? 'text-[#2a54c0] bg-[#6a96f7]/10' : ''}`}><Keyboard size={15} /></button>
+          {showKeys && (
+            <div className="absolute left-0 top-10 z-30 w-64 rounded-xl border border-slate-200 bg-white shadow-xl p-3 text-xs text-slate-600 space-y-1.5">
+              {[['Enter', 'next cell; on the last cell, a new line'], ['Shift+Enter', 'previous cell'], ['Alt+N', 'add a line'],
+                ['Alt+E', 'export to Excel'], ['Alt+P', 'print the lines']].map(([k, what]) => (
+                <div key={k} className="flex gap-2"><kbd className="shrink-0 px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 font-mono text-[11px]">{k}</kbd><span>{what}</span></div>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="ml-auto flex items-center rounded-full border border-slate-200 bg-white pl-3 pr-1 focus-within:border-[#6a96f7]">
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search"
             className="w-40 sm:w-56 py-1.5 text-[13px] bg-transparent outline-none" />
