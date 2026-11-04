@@ -52,7 +52,17 @@ export interface UiField {
   deps?: { param: string; field: string }[];
   /** Picking a value loads line source `into` from the field's pull lookup (value passed as `param`);
    *  map: line field id → index into each row's extras. */
-  pull?: { into: string; param: string; map: Record<string, number> };
+  pull?: {
+    into: string; param: string; map: Record<string, number>;
+    /** The lines are ticked in a pull window (opened by `button`) instead of loading as soon as the value is picked. */
+    window?: boolean;
+    /** The editable quantity column, capped at the reference's mapped quantity. */
+    qty?: string;
+    /** A pulled line whose value of this field is already on the grid adds to that row. */
+    match?: string;
+    button?: LocalText;
+    title?: LocalText;
+  };
 }
 
 export interface UiSection {

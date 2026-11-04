@@ -97,6 +97,9 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         const lineFields = new Map(screen.fields.filter(x => x.source === into).map(x => [x.id, x]));
         return {
           into,
+          window: f.pull.window
+            ? { button: t(f.pull.button) || 'Item Pull', title: t(f.pull.title) || `Pull from ${t(f.label)}`, qty: f.pull.qty, match: f.pull.match }
+            : undefined,
           load: async (value: string) => {
             const rows = await lookup(screen.id, f.id, { [param]: value }, menu, undefined, { pull: 'true' }, undefined, draft);
             return rows.map(r => Object.fromEntries(Object.entries(map).map(([target, i]) => [target, typed(lineFields.get(target), r.extras?.[i])])));

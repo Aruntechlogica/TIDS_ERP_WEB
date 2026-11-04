@@ -354,7 +354,15 @@ public sealed partial class UiCompiler
                         if (!pl.ExtraColumns.Contains(c)) issues.Error(where, $"pull column {c} must be one of lookup '{plk}' LKP_EXTRA_COLS");
                         else map[p.Name] = c;
                     }
-                    pull = new UiPullDef(into, plk, prm, map);
+                    // The pull window: lines are ticked in a popup, their quantity capped at what the reference has left.
+                    var window = pj.TryGetProperty("window", out var wv) && wv.ValueKind == JsonValueKind.True;
+                    var (qtyFld, matchFld) = (Str(pj, "qty"), Str(pj, "match"));
+                    var (button, title) = (PullText(issues, where, pj, "button"), PullText(issues, where, pj, "title"));
+                    if (!window && (qtyFld is not null || matchFld is not null || button is not null || title is not null))
+                        issues.Warn(where, "pull qty, match, button and title only apply with \"window\": true");
+                    if (qtyFld is not null && !map.ContainsKey(qtyFld)) issues.Error(where, $"pull qty '{qtyFld}' must be one of the line fields the pull maps");
+                    if (matchFld is not null && !map.ContainsKey(matchFld)) issues.Error(where, $"pull match '{matchFld}' must be one of the line fields the pull maps");
+                    pull = new UiPullDef(into, plk, prm, map, window, qtyFld, matchFld, button, title);
                 }
             }
             var visible = Json(issues, $"{where} visible rule", f.VisibleRule);
@@ -374,8 +382,13 @@ public sealed partial class UiCompiler
                     if (intoSrc is null || intoSrc.Role != "LINE" || intoSrc.ParentSrc != src)
                         issues.Error(where, $"pull into '{pull.Into}', which is not a line source of '{src}'");
                     else
+                    {
                         foreach (var t in pull.Map.Keys.Where(t => !(ids.GetValueOrDefault(pull.Into) ?? []).Contains(t)))
                             issues.Error(where, $"pull maps '{t}', which is not a field of '{pull.Into}'");
+                        if (pull.Qty is { } q && fldRows.FirstOrDefault(x => x.Src == pull.Into && x.Id == q) is { } qf
+                            && qf.Widget is not ("number" or "money" or "qty"))
+                            issues.Error(where, $"pull qty '{q}' must be a number field (it is a {qf.Widget})");
+                    }
                 }
                 if (fill is { ValueKind: JsonValueKind.Object } fo)
                     foreach (var p in fo.EnumerateObject().Where(p => !own.Contains(p.Name) || p.Name == f.Id))
@@ -925,6 +938,16 @@ public sealed partial class UiCompiler
 
     private static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    /// <summary>A label in a pull's JSON: "Item Pull", or {"en":"Item Pull","ar":"…"}.</summary>
+    private static LocalText? PullText(Issues issues, string where, JsonElement pull, string name)
+    {
+        if (!pull.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return null;
+        if (v.ValueKind == JsonValueKind.String) return LocalText.Of(v.GetString(), null);
+        if (v.ValueKind == JsonValueKind.Object) return LocalText.Of(Str(v, "en"), Str(v, "ar"));
+        issues.Error(where, $"pull {name} must be text or {{\"en\":…, \"ar\":…}}");
+        return null;
+    }
 
     private static string Norm(string? s) => (s ?? string.Empty).Trim().ToUpperInvariant();
 

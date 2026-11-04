@@ -670,3 +670,39 @@ and publish itemtype, supplier, itemgroup, division, item, customer; then open *
 vitest (catalogue integrity in `lib/ui/masterCatalog.test.ts`); the dialog was rendered with every result state.
 The seeds and the endpoint were **not** run against ERPTIDS from this session (no database access) — Validate
 in the designer reports any column or lookup they get wrong before anything is published.
+
+## 17. The pull window: Sales Invoice "Item Pull" on metadata (2026-11-04)
+
+**Why.** On the old `SalesInvoice.tsx` page, picking the Ref No (Sales Order) fills the header only; an
+**Item Pull** button then opens a window of that order's lines still to invoice — tick lines, change a
+quantity (never above what is left), Pull — and a line pulled again adds to its row. The metadata invoice
+pulled *every* open line the moment the order was picked, replacing the grid. Now the window is metadata too.
+
+**What changed — data, not code, decides it.** `FLD_PULL` (db/ui/18) takes optional keys; no DDL change:
+
+| Key | Meaning |
+|---|---|
+| `"window": true` | picking the value only fills the header (`FLD_LOOKUP_FILL`); the lines are picked in the window |
+| `"qty": "<line field>"` | the editable quantity, starting at and capped by its mapped column (`REMAINING_QTY`); lines with nothing left aren't offered |
+| `"match": "<line field>"` | a pulled line whose value is already on the grid adds its quantity to that row (`inviSoiSysId` — one invoice line per order line) |
+| `"button"`, `"title"` | labels: text or `{"en":…, "ar":…}`; default "Item Pull" |
+
+Publish checks them: `qty` and `match` must be fields the pull maps, `qty` a number field; window keys without
+`"window": true` are a warning. Screens published before keep pulling on pick (`UiPullDef` / `ClientPull`
+default the new settings; `UiPullDefTests`).
+
+**Browser.** `components/PullWindow.tsx` is generic: its columns are the target grid's own (labels, widgets,
+and formulas — the line Value is the grid's `FLD_CALC`, totalled when the column has `FLD_TOTAL`). The button
+sits beside the grid buttons and in the Items window's header, greyed until the reference is picked and hidden
+on a locked record. The rules — offered lines, the cap, the merge, the blank first row making way — are in
+`lib/ui/pull.ts` (`pull.test.ts`).
+
+**Not like the old page:** tax per line isn't previewed in the window (the old page called `TIDS_TAX_CALCULATE`
+per line on open); the `inv` hook computes it on save, as for every metadata invoice line. And the lines arrive
+in the form and are saved with **Save / Update**, rather than saved at once.
+
+**Other screens.** Any pull can use the window: Sales Return's invoice pull (`sr`), for instance, needs only
+`"window": true, "qty": "<its qty field>", "match": "<its invoice-line field>"` added to its `FLD_PULL`.
+
+**Deploy:** deploy the API + frontend; run `db/ui/seed/inv_item_pull.sql` (it merges the keys into the live
+`FLD_PULL`, keeping designer edits); publish `inv`.

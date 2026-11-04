@@ -5,6 +5,9 @@
 --    "map": {"<line field id>": "<lookup column>"}}
 -- The picked value is passed as the param; every mapped column must be one of the lookup's
 -- LKP_EXTRA_COLS, and the lookup must not be cached (UiCompiler checks). NULL = no pull.
+-- Optional (no DDL change): "window": true picks the lines in a pull window instead of on pick, "qty" is
+-- its editable, capped quantity field, "match" merges repeat pulls of a line, "button" / "title" label it
+-- (docs/METADATA_UI_PLAN.md §17).
 
 ALTER TABLE UI_FIELD ADD (
   FLD_PULL  VARCHAR2(4000 BYTE),

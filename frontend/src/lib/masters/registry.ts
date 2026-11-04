@@ -91,7 +91,15 @@ export interface MasterFieldConfig {
   /** A formula (JSON-Logic): the field shows its result live; the server computes it again on save. */
   calc?: unknown;
   /** Picking a value replaces the rows of grid `into` with what `load` returns for it (a return's invoice lines). */
-  pull?: { into: string; load: (value: string) => Promise<Record<string, unknown>[]> };
+  pull?: {
+    into: string;
+    load: (value: string) => Promise<Record<string, unknown>[]>;
+    /**
+     * Pick the lines in a window instead of loading them all on pick (a Sales Invoice's "Item Pull"):
+     * `qty` is editable and capped at what the reference has left, `match` merges repeat pulls of a line.
+     */
+    window?: { button: string; title: string; qty?: string; match?: string };
+  };
 }
 
 /** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */

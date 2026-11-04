@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense, Fragment } from 'react';
 import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
-  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical, Package,
+  Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical, Package, Download,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
 import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
@@ -10,9 +10,11 @@ import SearchableSelect from './SearchableSelect';
 import { evaluate, truthy } from '../lib/ui/logic';
 import { isSuperAdmin } from '../lib/auth';
 import MetaGrid from './MetaGrid';
+import PullWindow from './PullWindow';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
+import { mergePulled } from '../lib/ui/pull';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -346,9 +348,10 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   /** `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options. */
   const set = (name: string, v: unknown, picked?: LookupOption) => {
     const fill = (picked ?? lookupOptsRef.current[name]?.find(o => o.value === v))?.fill;
-    // A reference pick (a return's invoice) reloads its grid with the reference's lines.
+    // A reference pick (a return's invoice) reloads its grid with the reference's lines — unless the pull
+    // has a window (a Sales Invoice's Item Pull): then the user ticks the lines there.
     const pull = config.fields.find(f => f.name === name)?.pull;
-    if (pull && asStr(v)) {
+    if (pull && !pull.window && asStr(v)) {
       pull.load(asStr(v))
         .then(rows => {
           const g = config.grids?.find(x => x.source === pull.into);
@@ -445,6 +448,21 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     setForm(prev => ({ ...prev, _lines: { ...((prev._lines ?? {}) as Lines), [src]: rows } }));
     setGridErr(prev => (prev[src] ? { ...prev, [src]: {} } : prev));
   };
+
+  // Window pulls (FLD_PULL "window": a Sales Invoice's Item Pull from its Sales Order): which one is open,
+  // and the buttons that open them — usable once the reference is picked, hidden on a locked record.
+  const [pulling, setPulling] = useState<string | null>(null);
+  const windowPulls = config.fields.filter(f => f.pull?.window);
+  const pullButtons = (into?: string) => (locked ? [] : windowPulls.filter(f => !into || f.pull!.into === into)).map(f => {
+    const ready = !!asStr(form[f.name]);
+    return (
+      <button key={`pull-${f.name}`} type="button" onClick={() => setPulling(f.name)} disabled={!ready || loading}
+        title={ready ? f.pull!.window!.title : `Pick ${f.label} first`}
+        className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[#2a54c0] bg-white border border-[#6a96f7]/50 hover:bg-[#6a96f7]/[0.06] shadow-sm disabled:opacity-50 whitespace-nowrap">
+        <Download size={15} /> {f.pull!.window!.button}
+      </button>
+    );
+  });
 
   /** Checks lines before a save; returns the first problem (also marked on its cell). */
   const checkLines = (): string | null => {
@@ -834,6 +852,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>{g.title}</span>
             <span className="text-xs text-slate-400">{(lines[g.source] ?? []).length} line{(lines[g.source] ?? []).length === 1 ? '' : 's'}</span>
             <span className="flex-1 h-px bg-slate-100" />
+            {pullButtons(g.source)}
           </div>
           <MetaGrid grid={g} rows={lines[g.source] ?? []} parent={form} disabled={locked} errors={gridErr[g.source]}
             onChange={rows => setLines(g.source, rows)} />
@@ -845,6 +864,24 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   // ── Tabbed document form (metadata TAB sections) — the Sales Order page's design: header with
   //    the doc no. chip and Net Amount box, tab strip, fields; a totals panel on the right (the
   //    summary section's fields); Items opens the line grid in a popup; Save · Cancel · Close.
+  const pullField = pulling ? config.fields.find(f => f.name === pulling) : undefined;
+  const pullGrid = pullField?.pull ? config.grids?.find(g => g.source === pullField.pull!.into) : undefined;
+  const pullWindow = pullField?.pull?.window && pullGrid && (() => {
+    const pull = pullField.pull!;
+    const w = pull.window!;
+    const value = asStr(form[pullField.name]);
+    const picked = lookupOptsRef.current[pullField.name]?.find(o => o.value === value);
+    return (
+      <PullWindow title={w.title} subtitle={`${pullField.label} ${picked?.label ?? value}`} grid={pullGrid} parent={form} qty={w.qty}
+        load={() => pull.load(value)} onClose={() => setPulling(null)}
+        onApply={rows => {
+          setLines(pullGrid.source, mergePulled(lines[pullGrid.source] ?? [], rows, { qty: w.qty, match: w.match, newRow: pullGrid.newRow }));
+          setPulling(null);
+          setItemsOpen(pullGrid.source);   // show what arrived (the document layout's items popup)
+        }} />
+    );
+  })();
+
   if (docTabs) {
     const summaryFields = (config.summary?.fields ?? [])
       .map(n => config.fields.find(f => f.name === n)).filter((f): f is MasterFieldConfig => !!f);
@@ -985,6 +1022,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
                     {gridErr[g.source] && Object.values(gridErr[g.source]).some(Boolean) && <span className="h-1.5 w-1.5 rounded-full bg-red-500" />}
                   </button>
                 ))}
+                {pullButtons()}
               </div>
             )}
             {isEdit && !loading && config.formActions?.map(a => {
@@ -1026,7 +1064,10 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             <div className="w-full max-w-[80rem] h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
                 <h2 className="text-base font-semibold text-slate-800">{config.title} — {openGrid.title}</h2>
-                <button onClick={() => setItemsOpen(null)} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
+                <div className="flex items-center gap-2">
+                  {pullButtons(openGrid.source)}
+                  <button onClick={() => setItemsOpen(null)} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
+                </div>
               </div>
               <div className="flex-1 min-h-0 overflow-auto p-4">
                 <MetaGrid grid={openGrid} rows={lines[openGrid.source] ?? []} parent={form} disabled={locked} errors={gridErr[openGrid.source]}
@@ -1052,6 +1093,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             </div>
           </div>
         )}
+        {pullWindow}
       </div>
     );
   }
@@ -1195,6 +1237,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           </div>
         </div>
       )}
+      {pullWindow}
     </div>
   );
 }

@@ -1,7 +1,8 @@
 -- Phase 3 seed: Sales Invoice (OT_INVOICE_HEAD / OT_INVOICE_ITEM) as a metadata document screen
 -- for the INV menus (one screen, a txn code per menu), replacing InvoiceController's document
 -- endpoints + SalesInvoice.tsx. An invoice is direct or from a sales order: picking the order
--- copies its header and pulls its lines still to invoice (FLD_PULL). The 'inv' hook prices the
+-- copies its header, and the Item Pull window (FLD_PULL "window") picks which of its lines still to
+-- invoice come over, and how much of each. The 'inv' hook prices the
 -- lines once the header row exists — value through PROC_CALC_VALUE, tax through
 -- TIDS_TAX_CALCULATE, one round trip — and sets the header totals. The database does the rest:
 -- OT_WP_TAX_INV (tax rows), OT_INVOICE_ITEM_TRG01 (sales-order invoiced qty), OT_INVOICE_ITEM_TRG03 /
@@ -100,9 +101,9 @@ INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, 
 VALUES ('inv', 'invhRefSysId', 'INVH_REF_SYS_ID', 'Sales Order', 'select', 'ref', 30, 'NEW_ONLY', 'doc_so_invoiceable',
         '[{"param":"refTxn","field":"invhRefTxnCode"}]',
         '{"invhRefNo":"SOH_NO","invhCustCode":"CUST_CODE","invhCustName":"CUST_NAME","invhCustPhone":"CUST_PHONE","invhCustAdd1":"CUST_ADD_1","invhCustAdd2":"CUST_ADD_2","invhCustAdd3":"CUST_ADD_3","invhCustCouCode":"COU_CODE","invhCustCitCode":"CIT_CODE","invhCustAreCode":"ARE_CODE","invhDelAdd1":"DEL_ADD_1","invhDelAdd2":"DEL_ADD_2","invhDelAdd3":"DEL_ADD_3","invhLocnCode":"LOCN_CODE","invhCurrCode":"CURR_CODE","invhExgeRate":"EXGE_RATE","invhDivnCode":"DIVN_CODE","invhSmCode":"SM_CODE","invhTermCode":"TERM_CODE","invhLpoNo":"LPO_NO","invhLpoDt":"LPO_DT","invhDelDt":"DEL_DT"}',
-        '{"into":"items","lookup":"doc_so_invoice_lines","param":"soh","map":{"inviSoiSysId":"SOI_SYS_ID","inviItemCode":"ITEM_CODE","inviUomCode":"UOM_CODE","inviQty":"REMAINING_QTY","inviRate":"RATE","inviDiscPerc":"DISC_PERC","inviFocFlag":"FOC_FLAG","inviItemDesc1":"ITEM_DESC"}}',
+        '{"into":"items","lookup":"doc_so_invoice_lines","param":"soh","map":{"inviSoiSysId":"SOI_SYS_ID","inviItemCode":"ITEM_CODE","inviUomCode":"UOM_CODE","inviQty":"REMAINING_QTY","inviRate":"RATE","inviDiscPerc":"DISC_PERC","inviFocFlag":"FOC_FLAG","inviItemDesc1":"ITEM_DESC"},"window":true,"qty":"inviQty","match":"inviSoiSysId","button":{"en":"Item Pull","ar":"سحب الأصناف"},"title":{"en":"Item Pull","ar":"سحب الأصناف"}}',
         '{"==":[{"var":"invhRefFrom"},"SO"]}', '{"==":[{"var":"invhRefFrom"},"SO"]}',
-        'Sales orders with quantity left to invoice. Picking one fills the lines with what is still open.', 'CLAUDE');
+        'Sales orders with quantity left to invoice. Picking one fills the header; Item Pull picks its lines and quantities.', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_VISIBLE_RULE, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_SECONDARY, FLD_CR_UID)
 VALUES ('inv', 'invhRefNo', 'INVH_REF_NO', 'Order No.', 'display', 'ref', 40, '{"==":[{"var":"invhRefFrom"},"SO"]}', 'Y', 7, 'Order', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_SECONDARY, FLD_SEARCHABLE, FLD_CR_UID)

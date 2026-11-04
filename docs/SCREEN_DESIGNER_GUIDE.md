@@ -297,7 +297,18 @@ Every screen is built from the **Master** template, exactly as *New screen → M
 a form with every column, foreign keys as dropdowns, the company column filled from the login. A menu that
 already opens another screen is never taken over — the row says so.
 
-## 2h. A master's own lists (side rail)
+## 2h. Pulling lines from another document (Item Pull)
+
+A field that picks a reference document — the Sales Invoice's **Sales Order** — can bring that document's
+lines over. There are two ways, set in the field's pull (`FLD_PULL`):
+
+- **At once:** picking the order replaces the Items with all of its open lines.
+- **In a window** (`"window": true` — the Sales Invoice works this way): picking the order fills the header only.
+  **Item Pull** (beside Items, and in the Items window) lists the order's open lines; tick lines, change a
+  quantity — never more than is left — and **Pull**. Pulling a line again adds to its row instead of repeating it.
+  The lines are saved with the invoice (**Save / Update**), and its tax is worked out then.
+
+## 2i. A master's own lists (side rail)
 
 Customer, Supplier, Item, Item Group, Item Type and Division show their lists — payment terms, banks, UOMs,
 barcodes, sub groups, departments … — as buttons on the right-hand rail. Each opens a grid; changes are saved
