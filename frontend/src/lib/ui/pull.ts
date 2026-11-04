@@ -42,9 +42,21 @@ export function pullProblem(rows: PullRow[], qty: string | undefined, label: (r:
   return over ? `${label(over)}: only ${over.max} left.` : null;
 }
 
+/**
+ * A reference line at the quantity picked. A read-only amount the reference fills (`scaled`: an invoice line's tax
+ * for what it still has) is for its whole available quantity, so it scales with the part picked — as the old return
+ * window prorated the invoice line's tax.
+ */
+export function atQty(r: PullRow, qty?: string, scaled: string[] = []): Row {
+  if (!qty) return { ...r.line };
+  const f = r.max !== null && r.max > 0 ? r.qty / r.max : 1;
+  const part = scaled.filter(k => k !== qty && !empty(r.line[k])).map(k => [k, Math.round(num(r.line[k]) * f * 1000) / 1000]);
+  return { ...r.line, [qty]: r.qty, ...Object.fromEntries(part) };
+}
+
 /** The picked lines as grid rows: the reference's values, with the user's quantity. */
-export function pickedLines(rows: PullRow[], qty?: string): Row[] {
-  return rows.filter(r => r.picked).map(r => (qty ? { ...r.line, [qty]: r.qty } : { ...r.line }));
+export function pickedLines(rows: PullRow[], qty?: string, scaled: string[] = []): Row[] {
+  return rows.filter(r => r.picked).map(r => atQty(r, qty, scaled));
 }
 
 /**

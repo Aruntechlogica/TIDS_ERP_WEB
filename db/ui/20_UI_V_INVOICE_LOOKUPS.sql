@@ -35,10 +35,29 @@ SELECT s.SOH_SYS_ID, -s.SOH_SYS_ID AS NEWEST_FIRST, s.SOH_COMP_CODE AS COMP_CODE
                   AND i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU > 0);
 
 -- A sales order's lines with the quantity still to invoice (base units, as the triggers check it).
+-- An order line's tax for what is still to invoice, worked out as the old invoice page's Item Pull showed it
+-- (InvoiceController.RefNoDetail): TIDS_TAX_CALCULATE in the order header's context, invoice type 'INV'; a line the
+-- tax engine can't price shows 0, as before. Display only — the invoice's own tax is worked out again on save.
+CREATE OR REPLACE FUNCTION UI_FN_SO_LINE_TAX(p_soh_sys_id IN NUMBER, p_item IN VARCHAR2, p_qty_bu IN NUMBER,
+                                             p_rate IN NUMBER, p_disc_perc IN NUMBER) RETURN NUMBER IS
+  g NUMBER := ROUND(NVL(p_qty_bu, 0) * NVL(p_rate, 0), 3);
+  d NUMBER := ROUND(ROUND(NVL(p_qty_bu, 0) * NVL(p_rate, 0), 3) * NVL(p_disc_perc, 0) / 100, 3);
+  v NUMBER;
+BEGIN
+  SELECT NVL(TIDS_TAX_CALCULATE(h.SOH_CUST_CODE, NULL, h.SOH_SYS_ID, 'I', 'INSERT', 'INV', NVL(h.SOH_TXN_CODE, 'SO'), p_item,
+                                p_qty_bu, g, d, g - d, 0, 0, 'SYSTEM', NVL(TRIM(h.SOH_REF_FROM), 'D'), 0, 0,
+                                h.SOH_COMP_CODE, h.SOH_DT, h.SOH_CURR_CODE, h.SOH_EXGE_RATE), 0)
+    INTO v FROM OT_SO_HEAD h WHERE h.SOH_SYS_ID = p_soh_sys_id;
+  RETURN ROUND(v, 3);
+EXCEPTION WHEN OTHERS THEN RETURN 0;
+END;
+/
 CREATE OR REPLACE VIEW UI_V_SO_INVOICE_LINES AS
 SELECT i.SOI_SOH_SYS_ID AS SOH_SYS_ID, i.SOI_SYS_ID, NVL(i.SOI_SL_NO, 0) AS SL_NO,
        i.SOI_ITEM_CODE AS ITEM_CODE, i.SOI_UOM_CODE AS UOM_CODE,
        i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU AS REMAINING_QTY,
-       i.SOI_RATE AS RATE, i.SOI_DISC_PERC AS DISC_PERC, i.SOI_FOC_FLAG AS FOC_FLAG, i.SOI_ITEM_DESC_1 AS ITEM_DESC
+       i.SOI_RATE AS RATE, i.SOI_DISC_PERC AS DISC_PERC, i.SOI_FOC_FLAG AS FOC_FLAG, i.SOI_ITEM_DESC_1 AS ITEM_DESC,
+       UI_FN_SO_LINE_TAX(i.SOI_SOH_SYS_ID, i.SOI_ITEM_CODE, i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU,
+                         i.SOI_RATE, i.SOI_DISC_PERC) AS TAX_VAL
   FROM OT_SO_ITEM i
  WHERE i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU > 0;

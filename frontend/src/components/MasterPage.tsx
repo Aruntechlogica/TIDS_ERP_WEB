@@ -355,14 +355,16 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
                       ))}
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {/* Row click opens the edit page (like the invoice list);
-                            the delete affordance still needs its own button. */}
-                        <button
-                          onClick={e => { e.stopPropagation(); setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` }); }}
-                          title="Delete this record"
-                          className="inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                            the delete affordance still needs its own button — where the screen allows deleting. */}
+                        {(config.canDelete?.(r) ?? true) && (
+                          <button
+                            onClick={e => { e.stopPropagation(); setConfirmDel({ id, label: `${config.title} “${asStr(r[config.displayField]) || id}”` }); }}
+                            title="Delete this record"
+                            className="inline-flex items-center p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-all"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

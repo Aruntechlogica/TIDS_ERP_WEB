@@ -606,6 +606,9 @@ public sealed partial class UiDataEngine
         return UiDataResult.Ok(new { value = Str(prm, "pick") is { } pick ? Field(pick) : null });
     }
 
+    /// <summary>The screen's BUILTIN "delete" action, if it declares one: its enable rule says which records can be deleted.</summary>
+    internal static UiActionDef? DeleteAction(UiScreenDef def) => def.Actions.FirstOrDefault(a => a.Type == "BUILTIN" && a.Target == "delete");
+
     private static string? Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
@@ -618,12 +621,13 @@ public sealed partial class UiDataEngine
         if (!TryKeys(main, id, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
         var raw = await LoadRawAsync(main, ctx, keys, ct);
         if (raw is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
-        if (main.Source.LockRule is { } lr)
-        {
-            var stored = main.Fields.ToDictionary(f => f.Id, f => raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, StringComparer.Ordinal);
-            if (UiLogic.Truthy(UiLogic.Eval(lr, Vars(main, stored, ctx))))
-                return UiDataResult.Bad(new UiFieldError(null, main.Source.LockMessage?.En ?? $"This {def.Title.En} is locked and can't be deleted."));
-        }
+        var stored = main.Fields.ToDictionary(f => f.Id, f => raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, StringComparer.Ordinal);
+        if (main.Source.LockRule is { } lr && UiLogic.Truthy(UiLogic.Eval(lr, Vars(main, stored, ctx))))
+            return UiDataResult.Bad(new UiFieldError(null, main.Source.LockMessage?.En ?? $"This {def.Title.En} is locked and can't be deleted."));
+        // A BUILTIN "delete" action governs deleting: hidden, or its enable rule false for this record, means no delete
+        // (an invoice or an order, which their old pages never deleted).
+        if (DeleteAction(def) is { } del && (del.Hidden || del.EnableRule is { } er && !UiLogic.Truthy(UiLogic.Eval(er, Vars(main, stored, ctx)))))
+            return new UiDataResult(405, $"{def.Title.En} records can't be deleted here.");
 
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try

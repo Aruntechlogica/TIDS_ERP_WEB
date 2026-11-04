@@ -98,4 +98,12 @@ UPDATE UI_ACTION SET ACT_PARAMS = '{"$label":{"if":[{">":[{"var":"invhPrintStatu
 UPDATE UI_ACTION SET ACT_PARAMS = '{"$label":{"if":[{">":[{"var":"csrhPrintStatus"},0]},"Printed","Print"]}}', ACT_UPD_UID = 'CLAUDE', ACT_UPD_DT = SYSDATE
  WHERE ACT_SCR_ID = 'sr' AND ACT_ID = 'print' AND ACT_TYPE = 'REPORT';
 
+-- ── Delete from the list only where the old pages allowed it (L7): returns (unconfirmed — the lock rule refuses the
+--    rest), never invoices or orders. A BUILTIN "delete" action's enable rule decides it, the server checks it again.
+DELETE FROM UI_ACTION WHERE ACT_SCR_ID IN ('inv', 'so') AND ACT_ID = 'delete';
+INSERT INTO UI_ACTION (ACT_SCR_ID, ACT_ID, ACT_LABEL_EN, ACT_PLACE, ACT_TYPE, ACT_TARGET, ACT_ENABLE_RULE, ACT_PERM, ACT_SEQ, ACT_CR_UID)
+VALUES ('inv', 'delete', 'Delete', 'ROW', 'BUILTIN', 'delete', '{"!!":[0]}', 'DELETE', 990, 'CLAUDE');
+INSERT INTO UI_ACTION (ACT_SCR_ID, ACT_ID, ACT_LABEL_EN, ACT_PLACE, ACT_TYPE, ACT_TARGET, ACT_ENABLE_RULE, ACT_PERM, ACT_SEQ, ACT_CR_UID)
+VALUES ('so', 'delete', 'Delete', 'ROW', 'BUILTIN', 'delete', '{"!!":[0]}', 'DELETE', 990, 'CLAUDE');
+
 COMMIT;

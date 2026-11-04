@@ -5,7 +5,8 @@
 --   so  — an order line keeps no tax (OT_WP_TAX_SO writes OT_SO_TAX on save): "soiTaxVal" is worked out, not stored.
 --   sr  — a return keeps its tax in OT_CUST_SALE_RET_TAX: "csriTaxVal" is read from it when the return opens.
 -- Column order as on the old grids: … Rate · FOC · Disc % · Disc Val · Value · Tax · Total (a return: … Reason · Value …).
--- Needs the API with line previews (UiHooks: PreviewLinesAsync for inv / so / sr). Re-runnable. Then publish inv, so, sr.
+-- Needs the API with line previews (UiHooks: PreviewLinesAsync for inv / so / sr). Re-runnable (run it in SQL*Plus or SQL
+-- Developer as a script: it creates a function, ended by "/"). Then publish inv, so, sr.
 SET DEFINE OFF;
 
 -- ── inv ──
@@ -70,5 +71,59 @@ VALUES ('sr', 'main', 'csrhTaxLc', 'Tax Amount (AED)', 'money', 'summary', 912, 
 UPDATE UI_FIELD SET FLD_CALC = '{"round":[{"*":[{"+":[{"sumOf":["items","csriFcVal"]},{"sumOf":["items","csriTaxVal"]}]},{"var":"csrhLcFactor"}]},3]}',
        FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
  WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'main' AND FLD_ID = 'csrhNetLc';
+
+-- The return's Item Pull window shows each invoice line's tax, prorated to the quantity picked, with the Tax and
+-- Total footer — as the old return window did. The view gains the line's tax for what can still be returned (also in
+-- db/ui/19_UI_V_RETURN_LOOKUPS.sql), its lookup offers it, and the pull fills the Tax column with it.
+CREATE OR REPLACE VIEW UI_V_INV_RETURN_LINES AS
+SELECT i.INVI_INVH_SYS_ID AS INVH_SYS_ID, i.INVI_SYS_ID, NVL(i.INVI_SL_NO, 0) AS SL_NO,
+       i.INVI_ITEM_CODE AS ITEM_CODE, i.INVI_UOM_CODE AS UOM_CODE,
+       i.INVI_QTY_BU - NVL(i.INVI_CSRI_QTY_BU, 0) AS REMAINING_QTY,
+       i.INVI_RATE AS RATE, i.INVI_DISC_PERC AS DISC_PERC, i.INVI_FC_DISC_VAL AS DISC_VAL,
+       i.INVI_ITEM_DESC_1 AS ITEM_DESC,
+       ROUND(NVL(i.INVI_FC_TAX_VAL, 0) * (i.INVI_QTY_BU - NVL(i.INVI_CSRI_QTY_BU, 0)) / NULLIF(i.INVI_QTY_BU, 0), 3) AS TAX_VAL
+  FROM OT_INVOICE_ITEM i
+ WHERE i.INVI_QTY_BU - NVL(i.INVI_CSRI_QTY_BU, 0) > 0;
+UPDATE UI_LOOKUP SET LKP_EXTRA_COLS = 'INVI_SYS_ID,ITEM_CODE,UOM_CODE,REMAINING_QTY,RATE,DISC_PERC,DISC_VAL,ITEM_DESC,TAX_VAL',
+       LKP_UPD_UID = 'CLAUDE', LKP_UPD_DT = SYSDATE
+ WHERE LKP_ID = 'doc_inv_return_lines';
+UPDATE UI_FIELD SET FLD_PULL = JSON_MERGEPATCH(FLD_PULL, '{"map":{"csriTaxVal":"TAX_VAL"}}' RETURNING VARCHAR2(4000)),
+       FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'main' AND FLD_ID = 'csrhRefSysId' AND FLD_PULL IS NOT NULL;
+
+-- The invoice's Item Pull window shows each order line's tax (prorated to the quantity picked) and the Tax / Total
+-- footer, as the old invoice page did (InvoiceController.RefNoDetail). Also in db/ui/20_UI_V_INVOICE_LOOKUPS.sql.
+-- An order line's tax for what is still to invoice, worked out as the old invoice page's Item Pull showed it
+-- (InvoiceController.RefNoDetail): TIDS_TAX_CALCULATE in the order header's context, invoice type 'INV'; a line the
+-- tax engine can't price shows 0, as before. Display only — the invoice's own tax is worked out again on save.
+CREATE OR REPLACE FUNCTION UI_FN_SO_LINE_TAX(p_soh_sys_id IN NUMBER, p_item IN VARCHAR2, p_qty_bu IN NUMBER,
+                                             p_rate IN NUMBER, p_disc_perc IN NUMBER) RETURN NUMBER IS
+  g NUMBER := ROUND(NVL(p_qty_bu, 0) * NVL(p_rate, 0), 3);
+  d NUMBER := ROUND(ROUND(NVL(p_qty_bu, 0) * NVL(p_rate, 0), 3) * NVL(p_disc_perc, 0) / 100, 3);
+  v NUMBER;
+BEGIN
+  SELECT NVL(TIDS_TAX_CALCULATE(h.SOH_CUST_CODE, NULL, h.SOH_SYS_ID, 'I', 'INSERT', 'INV', NVL(h.SOH_TXN_CODE, 'SO'), p_item,
+                                p_qty_bu, g, d, g - d, 0, 0, 'SYSTEM', NVL(TRIM(h.SOH_REF_FROM), 'D'), 0, 0,
+                                h.SOH_COMP_CODE, h.SOH_DT, h.SOH_CURR_CODE, h.SOH_EXGE_RATE), 0)
+    INTO v FROM OT_SO_HEAD h WHERE h.SOH_SYS_ID = p_soh_sys_id;
+  RETURN ROUND(v, 3);
+EXCEPTION WHEN OTHERS THEN RETURN 0;
+END;
+/
+CREATE OR REPLACE VIEW UI_V_SO_INVOICE_LINES AS
+SELECT i.SOI_SOH_SYS_ID AS SOH_SYS_ID, i.SOI_SYS_ID, NVL(i.SOI_SL_NO, 0) AS SL_NO,
+       i.SOI_ITEM_CODE AS ITEM_CODE, i.SOI_UOM_CODE AS UOM_CODE,
+       i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU AS REMAINING_QTY,
+       i.SOI_RATE AS RATE, i.SOI_DISC_PERC AS DISC_PERC, i.SOI_FOC_FLAG AS FOC_FLAG, i.SOI_ITEM_DESC_1 AS ITEM_DESC,
+       UI_FN_SO_LINE_TAX(i.SOI_SOH_SYS_ID, i.SOI_ITEM_CODE, i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU,
+                         i.SOI_RATE, i.SOI_DISC_PERC) AS TAX_VAL
+  FROM OT_SO_ITEM i
+ WHERE i.SOI_QTY_BU - i.SOI_DNI_QTY_BU - i.SOI_INVI_QTY_BU > 0;
+UPDATE UI_LOOKUP SET LKP_EXTRA_COLS = 'SOI_SYS_ID,ITEM_CODE,UOM_CODE,REMAINING_QTY,RATE,DISC_PERC,FOC_FLAG,ITEM_DESC,TAX_VAL',
+       LKP_UPD_UID = 'CLAUDE', LKP_UPD_DT = SYSDATE
+ WHERE LKP_ID = 'doc_so_invoice_lines';
+UPDATE UI_FIELD SET FLD_PULL = JSON_MERGEPATCH(FLD_PULL, '{"map":{"inviFcTaxVal":"TAX_VAL"}}' RETURNING VARCHAR2(4000)),
+       FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SCR_ID = 'inv' AND FLD_SRC = 'main' AND FLD_PULL IS NOT NULL AND JSON_VALUE(FLD_PULL, '$.lookup') = 'doc_so_invoice_lines';
 
 COMMIT;

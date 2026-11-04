@@ -276,6 +276,9 @@ export interface MasterConfig {
   lock?: { rule: unknown; message: string };
   /** Buttons on a saved record (Confirm, Print …). */
   formActions?: FormAction[];
+  /** Whether a listed record may be deleted (a metadata screen's BUILTIN "delete" rule; the server checks it again).
+   *  Absent: every record may be. */
+  canDelete?: (row: Record<string, unknown>) => boolean;
   /** Form tabs, in order (metadata TAB sections). When set, the form is a tabbed document form. */
   tabs?: string[];
   /** A card pinned top right of a tabbed form (a metadata section outside every tab): headline field first; collapsed = the rest open on a click. */

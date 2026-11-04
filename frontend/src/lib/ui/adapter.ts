@@ -9,6 +9,7 @@ import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
 import { docTypes, fieldAction, lineDetail, lookup, openReport, previewLines, screenApi, serverValue, type MenuRef } from './api';
 import { optionText } from './lookups';
+import { evaluate, truthy } from './logic';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
 
@@ -272,6 +273,13 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     extraOnCreate: panel?.onCreate,
     api: dataApi,
     formActions: formActions.length ? formActions : undefined,
+    // A BUILTIN "delete" action decides which listed records can be deleted (none, for an invoice or an order).
+    canDelete: (() => {
+      const del = screen.actions.find(a => a.type === 'BUILTIN' && a.target === 'delete');
+      if (!del) return undefined;
+      return (row: Record<string, unknown>) => !del.hidden
+        && (del.enableRule === undefined || (() => { try { return truthy(evaluate(del.enableRule, n => row[n])); } catch { return false; } })());
+    })(),
     // The first list column whose kind is 'date' drives the list's date filter (a document's date).
     dateFilter: (() => {
       const d = main.filter(f => f.list?.kind === 'date').sort((a, b) => a.list!.seq - b.list!.seq)[0];

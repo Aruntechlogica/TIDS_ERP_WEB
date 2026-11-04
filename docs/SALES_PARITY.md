@@ -27,7 +27,7 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | L4 | Export the list to PDF (printable table) | ✅ | list toolbar |
 | L5 | Status as words: Draft, Approved, Confirmed, Posted (coloured) | ✅ | a list column worked out per row by a formula (status, else approval), coloured by option tone |
 | L6 | Net, Tax, Total columns as amounts | ✅ | list column kind `money` |
-| L7 | Open a document; New; Refresh; delete a return | ✅ | |
+| L7 | Open a document; New; Refresh; delete a return (never an invoice or an order) | ✅ | a BUILTIN `delete` action's enable rule decides which listed records can be deleted, checked again on the server (`UiDataEngine.DeleteAsync`); `inv` / `so` never — `sales_parity.sql` |
 
 ## Header
 
@@ -41,7 +41,7 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H6 | Customer fills name, phone, addresses, salesman | ✅ | lookup fill |
 | H7 | Currency fills today's rate (base currency = 1) | ✅ | lookup fill |
 | H8 | Raised From → Order Type → Order No.; picking it fills the header | ✅ | dependent lookups + fill |
-| H9 | Item Pull window (invoice ← order lines; return ← invoice lines) | ✅ | `FLD_PULL` `"window": true` |
+| H9 | Item Pull window (invoice ← order lines; return ← invoice lines), each line's Tax prorated to the quantity picked, Tax / Total footer | ✅ | `FLD_PULL` `"window": true`; the reference views carry each line's tax for what is left (order lines: TIDS_TAX_CALCULATE in the order's context through `UI_FN_SO_LINE_TAX`, as InvoiceController.RefNoDetail did; invoice lines: their stored tax), and a pulled read-only amount scales with the quantity picked (`lib/ui/pull.ts` `atQty`) — `sales_line_tax.sql` |
 | H10 | Quick attach without leaving the document: customer to division (with salesman and credit limit), a term, a currency, a salesman | ✅ inv · so | "+ Attach …" at the foot of the dropdown (a FIELD action, db/ui/33) opens a small form of hidden screen fields, runs the handler in code (`UiFieldActions`: the same writes as SalesMastersController / the Customer master), reloads the list and picks the new value with its fill. The old return page had none — `sales_attach.sql` |
 | H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | ✅ | server value (`FLD_SERVER`, procedure OUT) in the totals card, shown once a customer is picked — `sales_totals.sql` |
 | H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | ✅ | Gross / Disc. / Tax / Net rows (line formulas totalled), the same × the GET_LC_AMT factor (server value) as "(AED)" rows shown only for another currency. The order's and return's Tax Amount and Net Amount total their lines' Tax (I3), as the old pages did — `sales_totals.sql`, `sales_line_tax.sql` |

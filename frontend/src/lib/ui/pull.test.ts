@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampQty, mergePulled, pickedLines, pullProblem, pullRows } from './pull';
+import { atQty, clampQty, mergePulled, pickedLines, pullProblem, pullRows } from './pull';
 
 const so = [
   { inviSoiSysId: 11, inviItemCode: 'A', inviQty: 5, inviRate: 2 },
@@ -69,5 +69,17 @@ describe('mergePulled', () => {
     const grid = [{ inviSoiSysId: 11, inviItemCode: 'A', inviQty: 2 }];
     mergePulled(grid, [{ inviSoiSysId: 11, inviItemCode: 'A', inviQty: 3 }], { qty: 'inviQty', match: 'inviSoiSysId', newRow });
     expect(grid[0].inviQty).toBe(2);
+  });
+});
+
+describe('atQty', () => {
+  const r = { line: { csriItemCode: 'A', csriQty: 4, csriTaxVal: 2 }, max: 4, qty: 1, picked: true };
+  it('scales a pulled read-only amount with the part of the quantity picked', () => {
+    expect(atQty(r, 'csriQty', ['csriTaxVal'])).toEqual({ csriItemCode: 'A', csriQty: 1, csriTaxVal: 0.5 });
+    expect(pickedLines([r], 'csriQty', ['csriTaxVal'])).toEqual([{ csriItemCode: 'A', csriQty: 1, csriTaxVal: 0.5 }]);
+  });
+  it('leaves amounts alone when nothing is scaled or there is no quantity', () => {
+    expect(atQty(r, 'csriQty')).toEqual({ csriItemCode: 'A', csriQty: 1, csriTaxVal: 2 });
+    expect(atQty(r, undefined, ['csriTaxVal'])).toEqual(r.line);
   });
 });

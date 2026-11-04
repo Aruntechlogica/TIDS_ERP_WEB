@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Download, Loader2, Package, X } from 'lucide-react';
 import type { GridColumn, GridConfig } from '../lib/masters/registry';
 import { cellValue } from '../lib/ui/grid';
-import { clampQty, pickedLines, pullProblem, pullRows, type PullRow } from '../lib/ui/pull';
+import { atQty, clampQty, pickedLines, pullProblem, pullRows, type PullRow } from '../lib/ui/pull';
 
 type Row = Record<string, unknown>;
 
@@ -44,8 +44,11 @@ export default function PullWindow({ title, subtitle, grid, parent, qty, load, o
     return grid.columns.filter(c => filled.has(c.name) || (c.calc !== undefined && c.readOnly));
   }, [grid, rows]);
 
+  // Read-only amounts the reference fills (a returned invoice line's tax) follow the quantity picked.
+  const scaled = useMemo(() => columns.filter(c => c.readOnly && c.calc === undefined && NUMERIC.has(c.widget) && c.name !== qty).map(c => c.name),
+    [columns, qty]);
   // A line as the grid would hold it: its defaults, the reference's values, the chosen quantity.
-  const shown = (r: PullRow): Row => ({ ...grid.newRow(), ...r.line, ...(qty ? { [qty]: r.qty } : {}) });
+  const shown = (r: PullRow): Row => ({ ...grid.newRow(), ...atQty(r, qty, scaled) });
   const valueOf = (c: GridColumn, r: PullRow) => cellValue(c, shown(r), parent);
   const label = (r: PullRow) => String(r.line[columns.find(c => c.widget === 'item')?.name ?? columns[0]?.name ?? ''] ?? 'A line');
 
@@ -59,7 +62,7 @@ export default function PullWindow({ title, subtitle, grid, parent, qty, load, o
   const apply = () => {
     const problem = pullProblem(list, qty, label);
     if (problem) { setErr(problem); return; }
-    onApply(pickedLines(list, qty));
+    onApply(pickedLines(list, qty, scaled));
   };
 
   const cellText = (c: GridColumn, r: PullRow) => {
