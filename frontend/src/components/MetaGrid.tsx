@@ -161,7 +161,8 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
 
   const render = (col: GridColumn, row: Row, i: number) => {
     const v = row[col.name];
-    const off = disabled || col.readOnly;
+    // A "new only" cell (a CHILD row's key) is typed on a new row and locked once the row is stored (_key).
+    const off = disabled || col.readOnly || (col.newOnly && typeof row._key === 'string');
     const bad = errors?.[`${i}.${col.name}`] ? ' border-red-400 bg-red-50/40' : '';
     if (col.calc !== undefined && col.readOnly) {
       const r = cellValue(col, row, parent);
@@ -208,6 +209,9 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
           </select>
         );
       }
+      case 'date':
+        return <input className={cell + bad} type="date" value={asStr(v).slice(0, 10)} disabled={off}
+          onChange={e => set(i, { [col.name]: e.target.value || null })} />;
       case 'number': case 'money': case 'qty':
         return <input className={`${cell}${bad} text-right tabular-nums`} type="number" step="any" value={asStr(v)} disabled={off}
           min={col.min} max={col.max}

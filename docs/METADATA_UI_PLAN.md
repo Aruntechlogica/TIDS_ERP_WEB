@@ -610,3 +610,63 @@ ACM through the draft pilot screen `customer_pt`, watching the rows inside the t
 
 **Deploy:** `db/ui/30_UI_SECTION_ICON.sql`; deploy the API and frontend; then
 `db/ui/seed/customer_payment_terms.sql` and publish `customer`.
+
+## 16. Every master on metadata (2026-11-04)
+
+**Where things stood.** All 19 hand-registered masters already ran on metadata (`db/ui/seed/masters.sql`,
+`company.sql`). What was left: the hand-written child panels on those screens, and the master menus that
+open no screen at all. Reading the `ADM_MENU` export (repo root) by menu tree and legacy form gave **92**
+master / set-up menus (type `C`, web): 20 linked, **72** opening nothing — about 57 distinct tables once
+menus that share a legacy form are merged.
+
+**1. Menus that only needed a link** — `db/ui/seed/master_menu_links.sql`. Device Related › Masters runs the
+same legacy forms as menus already on metadata: PHHT2 → customergroup, PHHT3 → customer, PHHT4 → itemtype,
+PHHT5 → itemgroup, PHHT7 → uom. The importer matched menus by name and missed these "… Master" ones.
+Insert-only: a menu already linked is left alone.
+
+**2. The masters' own lists as CHILD grids** — `db/ui/seed/master_children.sql`, same pattern as §15:
+
+| Screen | Lists (source id) | Old panel |
+|---|---|---|
+| itemtype | Sub Types (`subTypes`, OM_ITEM_SUB_TYPE; update audit `IST_MOD_*` named explicitly) | `ItemTypeChildren` switched off |
+| supplier | Payment Terms (`terms`), Banks (`banks`) | `SupplierChildren` switched off |
+| itemgroup | Sub Groups (`subGroups`), Divisions (`divisions`, the division list follows the row's company) | `ItemGroupChildren` switched off — its division dropdown was empty once a company was picked |
+| division | Departments (`departments`, linked by company + division) | `DivisionDepartments` switched off |
+| item | UOM (`uoms`), Barcodes (`barcodes`, `IUB_SYS_ID` MAX+1) | `ItemChildren` keeps Suppliers, hides the two (`MOVED`) |
+| customer | Currency (`currencies`, FM_SUB_CURR by `CUST_SUB_ACNT_CODE`), Price List (`priceLists`, by company) | `CustomerCompanies` keeps Company + Divisions, hides the two (`MOVED`) |
+
+A switched-off panel is `SEC_FRZ_FLAG = 'Y'`, so the Layout tab turns it back on. Key cells are `NEW_ONLY`:
+the grid now locks them on stored rows (`GridColumn.newOnly`), so an item's UOM can't be retyped into another
+UOM that barcodes and documents already point at — the row is removed instead. Grids gained a date cell.
+
+Still hand-written, because the engine can't express them yet:
+- **a list under a list** (customer → company → divisions, salesman → company → divisions): `CustomerCompanies`
+  (Company + Divisions) and `SalesmanScope` stay;
+- **a key holding a date**: OM_SUPP_ITEM's key includes `SI_EFF_FRM_DT`, and a CHILD row's key is bound back
+  as text (`UiDataEngine.TryKeys`), so Item → Suppliers stays in `ItemChildren`;
+- `CompanyRevenue` (a chart) stays a component, as planned.
+
+**3. Masters from tables** — the remaining menus. The Screen Designer's **Masters from tables** button lists
+them (`frontend/src/lib/ui/masterCatalog.ts`: menu ids, the table each most likely maintains, and how sure
+that is). Each ticked row is one call to `POST /api/ui/designer/masters/from-table`
+(`UiDesignerController.Masters.cs`), which:
+1. makes a STATIC lookup for each single-column foreign key of the table (the wizard's generator's
+   `EnsureLookupAsync`), so the plan turns those columns into dropdowns;
+2. plans and creates the screen from the built-in **Master** template (`TemplateCreate` — the New screen
+   wizard's own path: company column, sequence keys, required = NOT NULL without a default);
+3. links the menus — insert-only, never taking a menu that already opens another screen;
+4. publishes, if asked; a draft the compiler rejects stays a draft and the dialog shows the first error.
+A screen id that exists is left as it is (only its missing menu links are added), so the dialog can be run
+again. The tables marked *sure* come from EF mappings, the old `/api/master` registry or the menu itself
+(`../Common/Page:<TABLE>`); *guess* and *find table* rows start unticked. The device (HHT) masters' tables live
+in the ROUTETRAC schema, which `USER_TAB_COLUMNS` doesn't see, and the POS (type P) ones in OPOS — both need a
+view in ERPTIDS first.
+
+**Deploy order:** deploy the API + frontend (main does it); run `db/ui/seed/master_menu_links.sql` and publish
+customergroup, customer, itemtype, itemgroup, uom; with `db/ui/30` applied, run `db/ui/seed/master_children.sql`
+and publish itemtype, supplier, itemgroup, division, item, customer; then open **Screens → Masters from tables**.
+
+**Checked here:** the API builds and its 23 non-DB tests pass; the frontend type-checks, builds and passes
+vitest (catalogue integrity in `lib/ui/masterCatalog.test.ts`); the dialog was rendered with every result state.
+The seeds and the endpoint were **not** run against ERPTIDS from this session (no database access) — Validate
+in the designer reports any column or lookup they get wrong before anything is published.

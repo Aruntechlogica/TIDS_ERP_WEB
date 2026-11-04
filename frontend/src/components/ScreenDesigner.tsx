@@ -21,6 +21,7 @@ import { ReviewDialog, SaveTemplateDialog, TemplatesManager } from './builder/te
 import { TotalsCardDialog } from './builder/totals';
 import { BehavioursTab } from './builder/behaviours';
 import { ActionsTab } from './builder/actions';
+import { MastersFromTables } from './builder/masters';
 import { ListsTab } from './builder/lookups';
 import { chainProblems } from './builder/lookupDeps';
 
@@ -52,6 +53,7 @@ export default function ScreenDesigner() {
   const [filter, setFilter] = useState('');
   const [showNew, setShowNew] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showMasters, setShowMasters] = useState(false);
   const [behind, setBehind] = useState<BehindScreen[]>([]);
   // Picking a screen folds the list away; the rail button brings it back.
   const [listOpen, setListOpen] = useState(!scr);
@@ -90,6 +92,7 @@ export default function ScreenDesigner() {
               <Wand2 size={13} /> New screen
             </button>
             <button onClick={() => setShowTemplates(true)} title="Templates" className="p-2 rounded-lg text-slate-500 border border-slate-200 hover:text-[#2a54c0] hover:border-[#6a96f7]/60"><LayoutTemplate size={15} /></button>
+            <button onClick={() => setShowMasters(true)} title="Masters from tables — every master menu without a screen" className="p-2 rounded-lg text-slate-500 border border-slate-200 hover:text-[#2a54c0] hover:border-[#6a96f7]/60"><Table2 size={15} /></button>
           </div>
           <div className="relative mt-2">
             <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -176,6 +179,7 @@ export default function ScreenDesigner() {
         flash('ok', grid ? `Grid added to '${id}' — review it, then publish.` : `Screen '${id}' created — review it, then publish.`);
       }} />}
       {showTemplates && <TemplatesManager flash={flash} onClose={() => { setShowTemplates(false); reload(); }} />}
+      {showMasters && <MastersFromTables onClose={() => setShowMasters(false)} onDone={reload} />}
       {toast && <div className={`fixed bottom-6 right-6 z-[100] px-4 py-3 rounded-lg shadow-lg text-sm font-medium text-white max-w-md ${toast.kind === 'ok' ? 'bg-emerald-600' : 'bg-red-600'}`}>{toast.msg}</div>}
     </div>
   );

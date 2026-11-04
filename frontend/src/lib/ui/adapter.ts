@@ -156,6 +156,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         widget: f.widget,
         required: f.required,
         readOnly: f.readOnly === true,
+        newOnly: f.readOnly === 'newOnly' || undefined,
         min: f.min,
         max: f.max,
         maxLength: f.maxLength,

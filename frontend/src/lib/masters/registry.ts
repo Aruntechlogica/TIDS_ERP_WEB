@@ -101,6 +101,8 @@ export interface GridColumn {
   widget: string;
   required?: boolean;
   readOnly?: boolean;
+  /** Typed on a new row only: locked on a stored one (a CHILD row's key, e.g. the UOM of an item UOM). */
+  newOnly?: boolean;
   min?: number;
   max?: number;
   maxLength?: number;

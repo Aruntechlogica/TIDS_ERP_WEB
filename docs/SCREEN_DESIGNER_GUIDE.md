@@ -277,6 +277,36 @@ is data, not code: the Templates manager lists it like any other.
 
 ---
 
+## 2g. Many masters at once (button **Masters from tables**)
+
+The table button next to **New screen** lists every master menu that has no screen yet — Price List, Location,
+Bank, Item Brand, Technician … — with the table it most likely maintains.
+
+1. **Check the rows.** *sure* and *likely* rows start ticked. *guess* rows name a table from the menu's name, and
+   *find table* rows have none yet: type part of the table's name and pick it. The **Screen id** becomes the
+   address `/ui/<id>`; **Menus** are the menu ids that should open it (several, comma-separated).
+2. **Publish each screen** (ticked by default): each screen goes live as soon as it is made, and its menus open it.
+   Untick it to get drafts you review first.
+3. Click **Create N screens**. Each row reports as it finishes:
+   - **Live v1** — done; **Open** takes you to it in the designer to refine labels and layout;
+   - **Draft** — made, but Validate found a problem (shown); open it, fix it, publish;
+   - **Already there** — a screen with that id exists; it is left as it is (missing menu links are added);
+   - a red message — nothing was made (e.g. no such table); correct the row and run again.
+
+Every screen is built from the **Master** template, exactly as *New screen → Master* would: a searchable list and
+a form with every column, foreign keys as dropdowns, the company column filled from the login. A menu that
+already opens another screen is never taken over — the row says so.
+
+## 2h. A master's own lists (side rail)
+
+Customer, Supplier, Item, Item Group, Item Type and Division show their lists — payment terms, banks, UOMs,
+barcodes, sub groups, departments … — as buttons on the right-hand rail. Each opens a grid; changes are saved
+with the record, row by row. They are ordinary designer content: a list is a *child* table with its own
+section (Layout tab), and its columns are fields of that table (Fields tab, pick the list in the source box).
+A key column such as an item's UOM can be typed on a new row only; to change it, remove the row and add another.
+
+---
+
 ## 3. Shape the fields (tab **Fields**)
 
 Each row is one field. Change a value, then click **Save** at the top; the button shows how many changes are unsaved.

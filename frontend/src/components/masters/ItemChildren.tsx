@@ -26,9 +26,18 @@ const NAV_META: Record<Tab, { label: string; icon: LucideIcon; accent: string; t
   suppliers: { label: 'Suppliers', icon: Truck,       accent: '#0ea5a4', tint: '#e6fbfa' },
 };
 
+/**
+ * Lists the metadata engine now serves as CHILD grids of the Item screen (by source id,
+ * db/ui/seed/master_children.sql). When the published screen has that grid, MasterForm shows it on
+ * the same rail and this panel hides its own copy. Suppliers stays here: its key includes a date
+ * (SI_EFF_FRM_DT), which a CHILD row's key can't carry yet.
+ */
+const MOVED: Partial<Record<Tab, string>> = { uom: 'uoms', barcode: 'barcodes' };
+
 export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
   const itemCode = asStr(row[config.keyFields[0]]);
   const blocked = isNew || !itemCode;
+  const tabs = (['uom', 'barcode', 'suppliers'] as Tab[]).filter(t => !(MOVED[t] && config.grids?.some(g => g.source === MOVED[t])));
 
   const [tab, setTab] = useState<Tab>('uom');
   const [modalTab, setModalTab] = useState<Tab | null>(null);
@@ -140,7 +149,7 @@ export default function ItemChildren({ row, config, isNew }: MasterExtraProps) {
 
       {/* Rail — one pill per child grid. */}
       <nav className="flex flex-col gap-2 w-full">
-        {(['uom', 'barcode', 'suppliers'] as Tab[]).map(t => {
+        {tabs.map(t => {
           const active = modalTab === t;
           const meta = NAV_META[t];
           const Icon = meta.icon;

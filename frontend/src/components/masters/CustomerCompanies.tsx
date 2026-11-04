@@ -42,7 +42,7 @@ const NAVS = (Object.keys(NAV_META) as Nav[]).filter(n => n !== 'Divisions');
  * When the published screen has that grid, MasterForm shows it on the same rail and this panel hides
  * its own copy — so each list moves over by publishing metadata, with no change here.
  */
-const MOVED: Partial<Record<Nav, string>> = { 'Payment Details': 'paymentTerms' };
+const MOVED: Partial<Record<Nav, string>> = { 'Payment Details': 'paymentTerms', 'Currency': 'currencies', 'Pricelist': 'priceLists' };
 
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 const asNum = (v: unknown) => (v == null || v === '' ? 0 : Number(v));

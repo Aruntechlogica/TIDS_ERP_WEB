@@ -65,6 +65,23 @@ export const rollback = (id: string, version: number) =>
   api<PublishResult>(`/api/ui/admin/screens/${enc(id)}/rollback/${version}`, { method: 'POST' });
 
 export const findTables = (q: string) => api<{ NAME: string; KIND: string }[]>(`/api/ui/designer/tables?q=${enc(q)}`);
+
+/** What POST /api/ui/designer/masters/from-table did with one table. */
+export interface MasterFromTableResult {
+  status: 'published' | 'created' | 'exists' | 'failed';
+  table: string;
+  screenId: string | null;
+  message: string;
+  errors?: string[] | null;
+  warnings?: string[] | null;
+  version?: number | null;
+  menusLinked?: string[] | null;
+  menusSkipped?: string[] | null;
+  lookupsCreated?: number;
+}
+/** One master screen from one table: the Master template, lookups for its foreign keys, menu links, optionally Publish. */
+export const masterFromTable = (req: { table: string; screenId?: string; title?: string; menus?: string[]; publish: boolean; note?: string }) =>
+  api<MasterFromTableResult>('/api/ui/designer/masters/from-table', { method: 'POST', body: JSON.stringify(req) });
 export const findMenus = (q: string) => api<{ MENU_ID: string; MENU_SCR_NAME: string; MS_SCR_ID: string | null }[]>(`/api/ui/designer/menus?q=${enc(q)}`);
 
 // ── Screen Builder templates (db/ui/23_UI_TEMPLATE.sql) ──
