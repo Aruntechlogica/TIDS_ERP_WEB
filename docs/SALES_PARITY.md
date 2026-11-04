@@ -1,7 +1,8 @@
 # Sales module — every feature of the old pages, on metadata
 
 The old hand-coded pages are `frontend/src/components/SalesInvoice.tsx`, `SalesOrder.tsx` and `SalesReturn.tsx`
-(about 6,200 lines). This is the checklist of everything they do, read from their code on 2026-11-04. The Sales module
+(about 6,200 lines). This is the checklist of everything they do, read from their code on 2026-11-04 and checked again
+line by line (every label, grid column, dialog, button and effect of the three pages) the same day. The Sales module
 is done when every line is ✅ on the metadata screens `inv`, `so` and `sr`. Each feature is built as a **generic**
 metadata capability, so Purchase, Inventory and Accounts get it too; the Sales screens then switch it on with data.
 
@@ -111,6 +112,8 @@ Run with a normal user on company 001, the same documents open in the old page (
 5. Save (dry run first as SuperAdmin), then reopen: lines, values, tax and totals equal the old page's for the same input.
    Change a quantity: the line's Tax and Total and the totals card follow within a second. Click a line's Tax: its
    components open under it (invoice, return) or its rate (order).
-6. Confirm; the document locks; Print opens the PDF.
+6. Confirm; the document locks; Print opens the PDF. More Info shows Record Info (approval status, created / updated
+   by and on); a return's Customer Info shows the customer's name, phone and address. Invoices and orders have no
+   Delete in the list; a draft return has.
 7. Sales Return against an invoice: Item Pull of returnable lines; over-return refused with the trigger's message.
 8. Sales Order: create, edit, approve status in the list.
