@@ -139,6 +139,10 @@ export const previewLines = (screen: string, source: string, id: string | null, 
 export const lineDetail = (screen: string, source: string, field: string, id: string, row: string, menu?: MenuRef) =>
   api<{ rows: unknown[][] }>(`/api/ui/data/${enc(screen)}/detail/${enc(source)}/${enc(field)}?id=${enc(id)}&row=${enc(row)}${menuQuery(menu, '&')}`);
 
+/** Runs a field action ("+ Attach …") with the form's values; answers the value the dropdown takes. */
+export const fieldAction = (screen: string, actionId: string, values: Record<string, unknown>, menu?: MenuRef) =>
+  api<{ value: unknown }>(`/api/ui/data/${enc(screen)}/field-actions/${enc(actionId)}${menuQuery(menu)}`, { method: 'POST', body: JSON.stringify(values) });
+
 /** The document types a menu lets the user pick (empty when the menu fixes its code). */
 export const docTypes = (screen: string, menu: string) =>
   api<{ value: string; label: string }[]>(`/api/ui/data/${enc(screen)}/doc-types?menu=${enc(menu)}`);

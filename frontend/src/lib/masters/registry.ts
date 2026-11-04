@@ -103,6 +103,14 @@ export interface MasterFieldConfig {
   };
   /** A value the database works out from `deps` (credit limit, base-currency factor); "new" = a new record's starting value only. */
   server?: { when: 'always' | 'new'; deps: string[]; load: (form: Record<string, unknown>) => Promise<unknown> };
+  /**
+   * "+ <label>" at the foot of the dropdown (attach a customer to the division, a term to the customer): a small form
+   * asking for `inputs` (hidden fields of this screen), run on the server, after which the dropdown reloads and takes
+   * the `pick` input's value. `enable`: JSON-Logic on the form.
+   */
+  attach?: { id: string; label: string; inputs: string[]; pick?: string; enable?: unknown; run: (form: Record<string, unknown>) => Promise<unknown> };
+  /** Asked only by an attach form: never shown on the form, its list loaded only while that form is open. */
+  attachInput?: boolean;
 }
 
 /** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */

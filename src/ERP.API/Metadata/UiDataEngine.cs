@@ -557,6 +557,58 @@ public sealed partial class UiDataEngine
         return await GetAsync(def, ctx, id, ct);
     }
 
+    /// <summary>
+    /// A field action (<see cref="UiFieldActions"/>): "+ Attach …" under a dropdown. Its arguments are read from the
+    /// form as posted (body: field id → value) by the action's "args"; it runs and commits on its own, then every
+    /// list of the screen is reloaded on this node, and the field takes the "pick" input's value.
+    /// </summary>
+    public async Task<UiDataResult> FieldActionAsync(UiScreenDef def, UiRequestCtx ctx, string actionId, Dictionary<string, JsonElement> body,
+        CancellationToken ct)
+    {
+        var action = def.Actions.FirstOrDefault(a => a.Id == actionId && !a.Hidden && a.Place == "FIELD" && a.Type == "HOOK");
+        if (action is null || !UiFieldActions.All.TryGetValue(action.Target, out var handler) || action.Params is not { ValueKind: JsonValueKind.Object } prm)
+            return UiDataResult.NotFound($"'{actionId}' is not a field action of {def.Title.En}.");
+        object? Field(string id) => body.TryGetValue(id, out var v) ? UiFieldActions.Value(v) : null;
+        if (action.EnableRule is { } rule && !UiLogic.Truthy(UiLogic.Eval(rule, n => n.StartsWith("$ctx.", StringComparison.Ordinal) ? ctx.Get(n[5..]) : Field(n))))
+            return UiDataResult.Bad(new UiFieldError(null, $"{action.Label?.En ?? action.Id} is not available yet."));
+
+        var args = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var a in prm.TryGetProperty("args", out var aj) && aj.ValueKind == JsonValueKind.Object ? aj.EnumerateObject() : default)
+        {
+            var spec = a.Value.EnumerateObject().First();
+            args[a.Name] = spec.Name switch
+            {
+                "field" => Field(spec.Value.GetString()!),
+                "ctx" => ctx.Get(spec.Value.GetString()!),
+                "menu" => ctx.Menu(spec.Value.GetString()!),
+                _ => UiFieldActions.Value(spec.Value),
+            };
+            if (args[a.Name] is null && handler.Required.Contains(a.Name))
+            {
+                var fid = spec.Name == "field" ? spec.Value.GetString() : null;
+                var label = fid is null ? a.Name : def.Fields.FirstOrDefault(f => f.Source == "main" && f.Id == fid)?.Label.En ?? fid;
+                return UiDataResult.Bad(new UiFieldError(fid, $"{label} is required."));
+            }
+        }
+
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            if (await handler.Execute(_sql, ctx, args, ct) is { } error)
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                return UiDataResult.Bad(new UiFieldError(null, error));
+            }
+            await tx.CommitAsync(ct);
+        }
+        catch (Exception ex) when (OracleError(Plan(def), ex) is { } err) { await tx.RollbackAsync(CancellationToken.None); return UiDataResult.Bad(err); }
+        foreach (var l in def.Lookups) UiDataGenerations.Bump(l.Source);
+        return UiDataResult.Ok(new { value = Str(prm, "pick") is { } pick ? Field(pick) : null });
+    }
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
     /// <summary>Physical delete, like MasterController; a document's lines go first. Locked rows and referenced rows are refused.</summary>
     public async Task<UiDataResult> DeleteAsync(UiScreenDef def, UiRequestCtx ctx, string id, CancellationToken ct)
     {

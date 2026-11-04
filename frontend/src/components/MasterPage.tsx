@@ -834,8 +834,14 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const lockedRef = useRef(false);
   lockedRef.current = locked;
   const lookupKeys = useRef<Record<string, string>>({});
-  const lookupFields = useMemo(() => config.fields.filter(f => f.lookup), [config.fields]);
-  const lookupDepsKey = lookupFields.map(f => `${f.name}=${depKey(f.lookup!.deps.map(d => form[d]))}`).join(';');
+  // "+ Attach …" under a dropdown: the field whose small form is open. Its inputs' lists load only while it is.
+  const [attachFor, setAttachFor] = useState<string | null>(null);
+  const attachField = attachFor ? config.fields.find(f => f.name === attachFor) : undefined;
+  const lookupFields = useMemo(() => config.fields.filter(f => f.lookup && (!f.attachInput || !!attachField?.attach?.inputs.includes(f.name))),
+    [config.fields, attachField]);
+  // A list reloaded on purpose (after an attach) though its parents are the same.
+  const [listNonce, setListNonce] = useState<Record<string, number>>({});
+  const lookupDepsKey = lookupFields.map(f => `${f.name}=${depKey(f.lookup!.deps.map(d => form[d]))}#${listNonce[f.name] ?? 0}`).join(';');
   useEffect(() => {
     for (const f of lookupFields) {
       const lk = f.lookup!;
@@ -915,6 +921,47 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const lookupOptsRef = useRef<Record<string, LookupOption[]>>({});
   lookupOptsRef.current = Object.fromEntries(lookupFields.map(f => [f.name, lookupOptions(f)]));
 
+  // ── "+ Attach …" (a FIELD action): adds what a dropdown's list is missing — a customer to the division, a term,
+  // currency or salesman to the customer — as the old Sales pages did, then the list reloads and the field takes it.
+  const [attachErr, setAttachErr] = useState('');
+  const [attachBusy, setAttachBusy] = useState(false);
+  const attachAction = (f: MasterFieldConfig) =>
+    f.attach && !isDisabled(f) && (f.attach.enable === undefined || rule(f.attach.enable))
+      ? { label: f.attach.label, onClick: () => openAttach(f) } : undefined;
+  /** The small form's fields go back to what the record has, so the attempt leaves nothing unsaved behind. */
+  const clearAttachInputs = (f: MasterFieldConfig, blank: boolean) => setForm(prev => {
+    const next = { ...prev };
+    for (const n of f.attach!.inputs) {
+      if (blank) next[n] = null;
+      else if (n in original.current) next[n] = original.current[n];
+      else delete next[n];
+    }
+    return next;
+  });
+  const openAttach = (f: MasterFieldConfig) => { setAttachErr(''); clearAttachInputs(f, true); setAttachFor(f.name); };
+  const closeAttach = () => { if (attachField) clearAttachInputs(attachField, false); setAttachFor(null); };
+  const submitAttach = async () => {
+    const f = attachField;
+    if (!f?.attach || attachBusy) return;
+    const missing = f.attach.inputs.map(n => config.fields.find(x => x.name === n)).find(x => x?.required && !asStr(form[x.name]));
+    if (missing) { setAttachErr(`${missing.label} is required.`); return; }
+    setAttachBusy(true); setAttachErr('');
+    try {
+      const head = Object.fromEntries(Object.entries(formRef.current).filter(([k]) => k !== '_lines'));
+      const v = await f.attach.run(head);
+      clearAttachInputs(f, false);
+      setAttachFor(null);
+      // The list reloads (the server dropped its cached copy); the new value is picked with its fill (a customer's address).
+      delete lookupKeys.current[f.name];
+      setListNonce(prev => ({ ...prev, [f.name]: (prev[f.name] ?? 0) + 1 }));
+      if (v != null && v !== '') {
+        const opts = await f.lookup!.load(formRef.current, { value: String(v) }).catch(() => [] as LookupOption[]);
+        set(f.name, String(v), opts.find(o => o.value === String(v)));
+      }
+    } catch (e) { setAttachErr((e as Error).message); }
+    finally { setAttachBusy(false); }
+  };
+
   /** A stored value that isn't a choice of its list for these parents: shown and flagged — never cleared behind the user's back. */
   const strayValue = (f: MasterFieldConfig) => {
     const v = asStr(form[f.name]);
@@ -992,6 +1039,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             fieldCls={fieldCls(f.name)}
             options={optionsFor(f)}
             select={f.lookup ? lookupUi(f) : undefined}
+            action={attachAction(f)}
           />
           {fieldErr[f.name] && (
             <span className="flex items-center gap-1 mt-1 text-[11px] text-red-600"><AlertTriangle size={11} />{fieldErr[f.name]}</span>
@@ -1101,6 +1149,70 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           setPulling(null);
           setItemsOpen(pullGrid.source);   // show what arrived (the document layout's items popup)
         }} />
+    );
+  })();
+
+  // The small form of a "+ Attach …" (a FIELD action), as the old Sales pages' attach dialogs: the company and the
+  // dropdown's parents it attaches to, its inputs (the pick input lists only what the dropdown doesn't already offer).
+  const attachDialog = attachField?.attach && (() => {
+    const a = attachField.attach;
+    const inputs = a.inputs.map(n => config.fields.find(f => f.name === n)).filter((f): f is MasterFieldConfig => !!f);
+    const listed = new Set((lookupOptsRef.current[attachField.name] ?? []).map(o => o.value));
+    const parents = (attachField.lookup?.deps ?? []).map(d => {
+      const pf = config.fields.find(f => f.name === d);
+      const v = asStr(form[d]);
+      return { label: pf?.label ?? d, value: lookupOptsRef.current[d]?.find(o => o.value === v)?.label ?? v };
+    });
+    return (
+      <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4" onClick={() => !attachBusy && closeAttach()}>
+        <div className="w-full max-w-xl bg-white rounded-2xl shadow-2xl overflow-hidden ring-1 ring-black/5" onClick={e => e.stopPropagation()}>
+          <div className="relative px-6 py-5" style={{ background: GRADIENT }}>
+            <div className="flex items-start gap-4">
+              <div className="h-11 w-11 rounded-xl flex items-center justify-center bg-white/20 ring-1 ring-white/30 shrink-0"><Plus size={20} className="text-white" /></div>
+              <div className="min-w-0 flex-1 text-white">
+                <h3 className="text-base font-semibold">{a.label}</h3>
+                <p className="text-[12px] text-white/80 mt-0.5">Adds it so it can be picked as {attachField.label} — on this document and the next ones.</p>
+              </div>
+              <button type="button" onClick={() => !attachBusy && closeAttach()} className="h-8 w-8 flex items-center justify-center rounded-lg text-white/80 hover:text-white hover:bg-white/15 shrink-0">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[{ label: 'Company', value: getActiveCompCode() ?? '' }, ...parents].map(c => (
+                <span key={c.label} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/15 text-white ring-1 ring-white/25">
+                  <span className="uppercase tracking-wider text-white/70">{c.label}</span>
+                  <span className="font-semibold">{c.value || '—'}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="px-6 py-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {inputs.map(f => {
+              const opts = optionsFor(f);
+              return (
+                <div key={f.name} className={f.name === a.pick ? 'sm:col-span-2' : ''}>
+                  <FieldInput f={{ ...f, hidden: false }} value={form[f.name]} disabled={attachBusy} invalid={false}
+                    onChange={v => set(f.name, v)} labelCls={label} fieldCls={fieldCls(f.name)}
+                    options={f.name === a.pick && opts ? opts.filter(o => !listed.has(o.value)) : opts}
+                    select={f.lookup ? (f.name === a.pick ? { ...lookupUi(f), emptyText: 'All of them are already in the list' } : lookupUi(f)) : undefined} />
+                </div>
+              );
+            })}
+            {attachErr && (
+              <div className="sm:col-span-2 flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50 border border-red-100 text-red-700 text-xs">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" /><span className="flex-1">{attachErr}</span>
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
+            <button type="button" onClick={closeAttach} disabled={attachBusy} className="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">Cancel</button>
+            <button type="button" onClick={() => void submitAttach()} disabled={attachBusy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium text-white shadow-sm disabled:opacity-60" style={{ background: GRADIENT }}>
+              {attachBusy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Attach
+            </button>
+          </div>
+        </div>
+      </div>
     );
   })();
 
@@ -1318,7 +1430,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             </div>
           </div>
         )}
-        {pullWindow}
+        {pullWindow}{attachDialog}
       </div>
     );
   }
@@ -1462,7 +1574,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           </div>
         </div>
       )}
-      {pullWindow}
+      {pullWindow}{attachDialog}
     </div>
   );
 }
@@ -1503,7 +1615,7 @@ function Cell({ row, col, isKey }: { row: MasterRow; col: MasterColumnConfig; is
 
 // ───────────────────────── Field input ─────────────────────────
 function FieldInput({
-  f, value, disabled, invalid, onChange, labelCls, fieldCls, options, select,
+  f, value, disabled, invalid, onChange, labelCls, fieldCls, options, select, action,
 }: {
   f: MasterFieldConfig;
   value: unknown;
@@ -1516,6 +1628,8 @@ function FieldInput({
   options?: { value: string; label: string }[];
   /** A metadata lookup's state: waiting for its parent, loading, searched on the server. */
   select?: { waiting?: boolean; placeholder?: string; emptyText?: string; loading?: boolean; onSearch?: (q: string) => void };
+  /** "+ Attach …" at the foot of the dropdown (a FIELD action). */
+  action?: { label: string; onClick: () => void };
 }) {
   const label = (
     // A field with no label keeps an empty one, so continuation inputs (address
@@ -1576,6 +1690,7 @@ function FieldInput({
             emptyText={select?.emptyText ?? (f.optionsFrom ? 'Loading…' : 'No options')}
             loading={select?.loading}
             onSearch={select?.onSearch}
+            emptyAction={action}
           />
         </div>
       </>

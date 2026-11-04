@@ -7,7 +7,7 @@ import type { FormAction, GridConfig, MasterColumnConfig, MasterConfig, MasterFi
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
-import { docTypes, lineDetail, lookup, openReport, previewLines, screenApi, serverValue, type MenuRef } from './api';
+import { docTypes, fieldAction, lineDetail, lookup, openReport, previewLines, screenApi, serverValue, type MenuRef } from './api';
 import { optionText } from './lookups';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
@@ -76,6 +76,10 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     f?.widget === 'toggle' ? raw === (f.flag?.on ?? 'Y')
       : f?.dataType === 'number' ? (raw ? Number(raw) : null) : (raw ?? '');
 
+  // "+ Attach …" under a dropdown (FIELD actions), by the field they sit on; their small forms' fields stay off the form.
+  const fieldActions = new Map(screen.actions.filter(a => a.place === 'FIELD' && !a.hidden && a.field && !draft).map(a => [a.field!.field, a]));
+  const attachInputs = new Set([...fieldActions.values()].flatMap(a => a.field!.inputs));
+
   const fields: MasterFieldConfig[] = ordered.map(f => {
     const deps = f.lookup?.deps ?? [];
     const fill = Object.entries(f.lookup?.fill ?? {});
@@ -99,7 +103,19 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       description: t(f.help) || undefined,
       disabled: f.readOnly === true || f.widget === 'display',
       readonlyOnEdit: f.readOnly === 'newOnly',
-      hidden: f.hidden,
+      hidden: f.hidden || attachInputs.has(f.id),
+      attachInput: attachInputs.has(f.id) || undefined,
+      attach: (() => {
+        const a = fieldActions.get(f.id);
+        return a && {
+          id: a.id,
+          label: t(a.label) || 'Attach',
+          inputs: a.field!.inputs,
+          pick: a.field!.pick,
+          enable: a.enableRule,
+          run: async (form: Record<string, unknown>) => (await fieldAction(screen.id, a.id, form, ref)).value,
+        };
+      })(),
       rules: f.rules,
       calc: f.calc,
       server: f.server && {

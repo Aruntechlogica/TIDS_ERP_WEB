@@ -166,9 +166,18 @@ public sealed class UiResolver
             def.Actions.Select(a => new ClientAction(a.Id, a.Label, a.Icon, a.Place, a.Type,
                 a.Type is "BUILTIN" or "NAVIGATE" or "REPORT" ? a.Target : null,   // PROC / HOOK targets stay on the server
                 a.Confirm, a.EnableRule, a.Perm, a.Seq, a.Hidden,
-                a.Params is { ValueKind: JsonValueKind.Object } ap && ap.TryGetProperty(UiCompiler.LabelRuleKey, out var lr) ? lr : null)).ToList(),
+                a.Params is { ValueKind: JsonValueKind.Object } ap && ap.TryGetProperty(UiCompiler.LabelRuleKey, out var lr) ? lr : null,
+                a.Place == "FIELD" && a.Params is { ValueKind: JsonValueKind.Object } fp ? FieldAction(fp) : null)).ToList(),
             menu is null ? null : new ClientMenu(menu.MenuId, menu.Params));
     }
+
+    private static ClientFieldAction? FieldAction(JsonElement p) =>
+        p.TryGetProperty("field", out var f) && f.ValueKind == JsonValueKind.String
+            ? new ClientFieldAction(f.GetString()!,
+                p.TryGetProperty("inputs", out var i) && i.ValueKind == JsonValueKind.Array
+                    ? i.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList() : [],
+                p.TryGetProperty("pick", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null)
+            : null;
 
     private static ClientField ToClient(UiScreenDef def, UiFieldDef f)
     {
@@ -247,6 +256,10 @@ internal sealed record ClientFlag(string On, string Off);
 internal sealed record ClientList(int Seq, int? Width, string? Kind, bool Secondary, LocalText? Label);
 
 internal sealed record ClientAction(string Id, LocalText? Label, string? Icon, string Place, string Type, string? Target,
-    LocalText? Confirm, JsonElement? EnableRule, string Perm, int Seq, bool Hidden, JsonElement? LabelRule = null);
+    LocalText? Confirm, JsonElement? EnableRule, string Perm, int Seq, bool Hidden, JsonElement? LabelRule = null, ClientFieldAction? Field = null);
+
+/// <summary>A field action's place and small form: the dropdown it sits under, the fields it asks for, the one the dropdown takes.
+/// Its handler and arguments stay on the server.</summary>
+internal sealed record ClientFieldAction(string Field, IReadOnlyList<string> Inputs, string? Pick);
 
 internal sealed record ClientMenu(string Id, JsonElement? Params);

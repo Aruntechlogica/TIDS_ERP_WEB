@@ -522,8 +522,11 @@ public sealed partial class UiCompiler
                     target = Norm(target);
                     if (!ProcRx().IsMatch(target) || !procs.Contains(target)) issues.Error(where, $"procedure {target} does not exist in this schema");
                     break;
-                case "HOOK" when !_hooks.Contains(target):
-                    issues.Error(where, $"hook '{target}' is not registered"); break;
+                // A field action ("+ Attach …" under a dropdown) names a handler in code (UiFieldActions); any other HOOK a screen hook.
+                case "HOOK" when a.Place == "FIELD" ? !UiFieldActions.All.ContainsKey(target) : !_hooks.Contains(target):
+                    issues.Error(where, a.Place == "FIELD"
+                        ? $"'{target}' is not a field action ({string.Join(", ", UiFieldActions.All.Keys)})"
+                        : $"hook '{target}' is not registered"); break;
                 case "NAVIGATE" when !screens.Contains(target):
                     issues.Error(where, $"screen '{target}' does not exist"); break;
                 // An API path that returns the document (e.g. a PDF); {field} placeholders take the row's values.
@@ -535,7 +538,12 @@ public sealed partial class UiCompiler
                     break;
             }
             var prm = Json(issues, $"{where} params", a.ParamsJson);
-            if (prm is { } pj) CheckActionParams(issues, where, pj, fieldIds.GetValueOrDefault("main") ?? []);
+            if (a.Place == "FIELD")
+            {
+                if (a.ActType != "HOOK") issues.Error(where, "a FIELD action runs a field action: ACT_TYPE = 'HOOK'");
+                else CheckFieldActionParams(issues, where, prm, target, fields);
+            }
+            else if (prm is { } pj) CheckActionParams(issues, where, pj, fieldIds.GetValueOrDefault("main") ?? []);
             // PROC params are bound by name (ARG => :value), so each key must be a plain argument name.
             if (prm is { ValueKind: JsonValueKind.Object } pl && pl.TryGetProperty(LabelRuleKey, out var labelRule))
                 CheckLogic(issues, $"{where} label rule", labelRule, "main", srcs, fieldIds);
@@ -856,6 +864,32 @@ public sealed partial class UiCompiler
         if (prm.ValueKind != JsonValueKind.Object) { issues.Error(where, "ACT_PARAMS must be an object"); return; }
         // "$label" is the button's text as a rule (Print → Printed), checked as JSON-Logic by the caller; never an argument.
         foreach (var p in prm.EnumerateObject().Where(p => p.Name != LabelRuleKey)) CheckDefault(issues, $"{where} param {p.Name}", p.Value, mainFields);
+    }
+
+    /// <summary>
+    /// A field action's ACT_PARAMS: {"field": a main dropdown, "inputs": [main fields the small form asks for], "pick": the
+    /// input the field takes afterwards, "args": {handler argument: default spec}} — every argument the handler needs.
+    /// </summary>
+    private static void CheckFieldActionParams(Issues issues, string where, JsonElement? prm, string target, IReadOnlyList<UiFieldDef> fields)
+    {
+        if (prm is not { ValueKind: JsonValueKind.Object } p) { issues.Error(where, "ACT_PARAMS of a FIELD action: {\"field\":…, \"inputs\":[…], \"pick\":…, \"args\":{…}}"); return; }
+        var main = fields.Where(f => f.Source == "main").ToDictionary(f => f.Id, StringComparer.Ordinal);
+        var own = main.Keys.ToHashSet(StringComparer.Ordinal);
+        if (Str(p, "field") is not { } field || !main.TryGetValue(field, out var fd) || fd.Lookup is null)
+            issues.Error(where, "\"field\" must be a dropdown (a field with a lookup) of main");
+        var inputs = p.TryGetProperty("inputs", out var ij) && ij.ValueKind == JsonValueKind.Array
+            ? ij.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : "").ToList() : [];
+        foreach (var i in inputs.Where(i => !own.Contains(i))) issues.Error(where, $"input '{i}' is not a field of main");
+        if (Str(p, "pick") is not { } pick || !inputs.Contains(pick)) issues.Error(where, "\"pick\" must be one of \"inputs\"");
+        if (!p.TryGetProperty("args", out var aj) || aj.ValueKind != JsonValueKind.Object) { issues.Error(where, "\"args\" must be an object"); return; }
+        if (!UiFieldActions.All.TryGetValue(target, out var h)) return;
+        foreach (var arg in aj.EnumerateObject())
+        {
+            if (!h.Required.Contains(arg.Name) && !h.Optional.Contains(arg.Name))
+                issues.Error(where, $"{target} takes no argument '{arg.Name}' (it takes {string.Join(", ", h.Required.Concat(h.Optional))})");
+            CheckDefault(issues, $"{where} arg {arg.Name}", arg.Value, own);
+        }
+        foreach (var r in h.Required.Where(r => !aj.TryGetProperty(r, out _))) issues.Error(where, $"{target} needs argument '{r}'");
     }
 
     /// <summary>ACT_PARAMS key holding the button's label as JSON-Logic over the record ("Printed" once printed).</summary>

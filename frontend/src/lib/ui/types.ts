@@ -118,6 +118,8 @@ export interface UiScreen {
     enableRule?: unknown;
     /** JSON-Logic on the record giving the button's text (Print → Printed). */
     labelRule?: unknown;
+    /** A FIELD action ("+ Attach …" under a dropdown): the dropdown, the fields its small form asks for, the one it takes. */
+    field?: { field: string; inputs: string[]; pick?: string };
   }[];
   menu?: { id: string; params?: Record<string, unknown> };
 }

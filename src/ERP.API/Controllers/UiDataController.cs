@@ -77,6 +77,12 @@ public class UiDataController : ControllerBase
         [FromQuery] string? menu, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.LineDetailAsync(def, ctx, id, source, fieldId, row, ct), ct);
 
+    /// <summary>A field action ("+ Attach …" under a dropdown) — body: the form's values by field id, its small form's inputs included.</summary>
+    [HttpPost("data/{scrId}/field-actions/{actionId}")]
+    public Task<IActionResult> FieldAction(string scrId, string actionId, [FromQuery] string? menu,
+        [FromBody] Dictionary<string, JsonElement> body, CancellationToken ct) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.FieldActionAsync(def, ctx, actionId, body, ct), ct);
+
     /// <summary>A field's server value (FLD_SERVER) for the form as it stands — body: the form's values by field id.</summary>
     [HttpPost("data/{scrId}/value/{fieldId}")]
     public Task<IActionResult> ServerValue(string scrId, string fieldId, [FromQuery] string? menu,

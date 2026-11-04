@@ -42,7 +42,7 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H7 | Currency fills today's rate (base currency = 1) | ✅ | lookup fill |
 | H8 | Raised From → Order Type → Order No.; picking it fills the header | ✅ | dependent lookups + fill |
 | H9 | Item Pull window (invoice ← order lines; return ← invoice lines) | ✅ | `FLD_PULL` `"window": true` |
-| H10 | Quick attach without leaving the document: customer to division (with salesman and credit limit), a term, a currency, a salesman | 🔧 | "add" on a dropdown opens a small metadata form, then reloads the list |
+| H10 | Quick attach without leaving the document: customer to division (with salesman and credit limit), a term, a currency, a salesman | ✅ inv · so | "+ Attach …" at the foot of the dropdown (a FIELD action, db/ui/33) opens a small form of hidden screen fields, runs the handler in code (`UiFieldActions`: the same writes as SalesMastersController / the Customer master), reloads the list and picks the new value with its fill. The old return page had none — `sales_attach.sql` |
 | H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | ✅ | server value (`FLD_SERVER`, procedure OUT) in the totals card, shown once a customer is picked — `sales_totals.sql` |
 | H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | ✅ | Gross / Disc. / Tax / Net rows (line formulas totalled), the same × the GET_LC_AMT factor (server value) as "(AED)" rows shown only for another currency. The order's and return's Tax Amount and Net Amount total their lines' Tax (I3), as the old pages did — `sales_totals.sql`, `sales_line_tax.sql` |
 | H13 | A new document's date is the last day of the open accounting month (OM_COMP_PARAMETER `CPMTH`) when today is past it | ✅ | server value `"when":"new"` from view `UI_V_OPEN_PERIOD` (db/ui/31); the old page did this on the invoice only |
@@ -80,14 +80,16 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H14, H18, H20, I5, I7 | `PrettyDateInput`, `Reporting/ReportTemplate.cs` + `$label` rule, dirty tracker in `MasterForm`, `MetaGrid` keyboard / template | `sales_parity.sql` (print label) |
 | H9 | `FLD_PULL` window (`PullWindow.tsx`) | `inv_item_pull.sql`, `sales_parity.sql` |
 | I3 | `IScreenHook.PreviewFields` / `PreviewLinesAsync` (inv, so, sr hooks; `LineValues.TaxOf`), `UiDataEngine.PreviewLinesAsync`, `POST /api/ui/data/{scr}/preview/{source}`; `lib/ui/preview.ts` and the preview effect in `MasterForm` | `sales_line_tax.sql` |
+| H10 | FIELD actions (db/ui/33): `UiFieldActions.cs` (handlers), `UiCompiler.CheckFieldActionParams`, `UiDataEngine.FieldActionAsync`, `POST /api/ui/data/{scr}/field-actions/{id}`; the dropdown's action and the attach dialog in `MasterForm` | `sales_attach.sql` |
 | I4 | `FLD_DETAIL` (db/ui/32): `UiCompiler.Detail.cs` checks it at publish, `UiDataEngine.LineDetailAsync` reads it (bound from the stored line and document only), `GET /api/ui/data/{scr}/detail/{source}/{field}?id=&row=`; `LineDetail.tsx` under the `MetaGrid` row | `sales_line_detail.sql` |
 
-Tests: `UiListCalcTests`, `UiRowKeysTests`, `UiPullDefTests` (API); `listView.test.ts`, `pull.test.ts`, `preview.test.ts` (frontend).
+Tests: `UiListCalcTests`, `UiRowKeysTests`, `UiPullDefTests`, `UiFieldActionsTests` (API); `listView.test.ts`, `pull.test.ts`, `preview.test.ts` (frontend).
 
 ## Database, in this order (once the API with these changes is live)
 
-1. `db/ui/31_UI_FIELD_SERVER.sql`, `db/ui/32_UI_FIELD_DETAIL.sql` — additive columns; until they run, screens serve as before.
-2. `db/ui/seed/sales_parity.sql`, `sales_totals.sql`, `sales_line_tax.sql`, `sales_line_detail.sql` (re-runnable; after
+1. `db/ui/31_UI_FIELD_SERVER.sql`, `db/ui/32_UI_FIELD_DETAIL.sql`, `db/ui/33_UI_ACTION_FIELD.sql` — additive; until they
+   run, screens serve as before.
+2. `db/ui/seed/sales_parity.sql`, `sales_totals.sql`, `sales_line_tax.sql`, `sales_line_detail.sql`, `sales_attach.sql` (re-runnable; after
    `inv.sql` / `so.sql` / `sr.sql` and `inv_item_pull.sql` if those are re-run).
 3. Publish `inv`, `so`, `sr` (Screen Designer → Publish, or `POST /api/ui/admin/screens/{id}/publish`). Publish checks
    every routine, table and column these name, and says which one is missing if any.
@@ -101,7 +103,8 @@ Run with a normal user on company 001, the same documents open in the old page (
 2. List: the same documents, columns and statuses; search; every date preset and a custom range give the same rows;
    Excel and PDF hold what the list shows.
 3. New invoice: division → customers; customer → its terms / currencies / salesmen (single ones picked); addresses
-   filled; rate filled; required-field messages.
+   filled; rate filled; required-field messages. In each of those four dropdowns "+ Attach …" adds a missing one
+   (customer to the division with salesman and credit limit; term; currency; salesman) and picks it.
 4. From a sales order: header filled; Item Pull lists the open lines; quantities capped; a second pull adds to the row.
 5. Save (dry run first as SuperAdmin), then reopen: lines, values, tax and totals equal the old page's for the same input.
    Change a quantity: the line's Tax and Total and the totals card follow within a second. Click a line's Tax: its
