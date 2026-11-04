@@ -26,9 +26,9 @@ public sealed class UiTableDictionary
 
     private readonly ConcurrentDictionary<string, Entry> _tables = new(StringComparer.Ordinal);
 
-    private sealed record Entry(Dictionary<string, UiColumnInfo> Columns, long? Rows, HashSet<string> IndexLeads, DateTime At);
+    private sealed record Entry(Dictionary<string, UiColumnInfo> Columns, long? Rows, HashSet<string> IndexLeads, HashSet<string> TriggerFilled, DateTime At);
 
-    /// <summary>Columns, row estimate and first-column indexes of each table — one query for whatever isn't cached.</summary>
+    /// <summary>Columns, row estimate, first-column indexes and trigger-filled columns of each table — for whatever isn't cached.</summary>
     public async Task<Dictionary<string, TableFacts>> FactsAsync(ISqlQuery sql, IReadOnlyCollection<string> tables, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -45,20 +45,22 @@ public sealed class UiTableDictionary
             }
             var stats = (await sql.QueryAsync<TableStatRow>(TableStatsSql, p, ct)).ToDictionary(t => t.TableName, t => t.NumRows, StringComparer.Ordinal);
             var leads = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            foreach (var ix in await sql.QueryAsync<IndexLeadRow>(IndexLeadsSql, p, ct))
+            var filled = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (var c in await sql.QueryAsync<MarkedColumnRow>(MarkedColumnsSql, p, ct))
             {
-                if (!leads.TryGetValue(ix.TableName, out var set)) leads[ix.TableName] = set = new(StringComparer.Ordinal);
-                set.Add(ix.ColumnName);
+                var into = c.Kind == "T" ? filled : leads;
+                if (!into.TryGetValue(c.TableName, out var set)) into[c.TableName] = set = new(StringComparer.Ordinal);
+                set.Add(c.ColumnName);
             }
             // A table that doesn't exist is cached as empty too, so a typo isn't re-queried on every keystroke.
             foreach (var t in missing)
                 _tables[t] = new Entry(columns.GetValueOrDefault(t) ?? new(StringComparer.Ordinal), stats.GetValueOrDefault(t),
-                    leads.GetValueOrDefault(t) ?? new(StringComparer.Ordinal), now);
+                    leads.GetValueOrDefault(t) ?? new(StringComparer.Ordinal), filled.GetValueOrDefault(t) ?? new(StringComparer.Ordinal), now);
         }
         return tables.Distinct(StringComparer.Ordinal).ToDictionary(t => t, t =>
         {
             var e = _tables[t];
-            return new TableFacts(e.Columns, e.Rows, e.IndexLeads);
+            return new TableFacts(e.Columns, e.Rows, e.IndexLeads, e.TriggerFilled);
         }, StringComparer.Ordinal);
     }
 
@@ -69,7 +71,8 @@ public sealed class UiTableDictionary
         else _tables.TryRemove(table, out _);
     }
 
-    public sealed record TableFacts(Dictionary<string, UiColumnInfo> Columns, long? Rows, HashSet<string> IndexLeads);
+    /// <param name="TriggerFilled">Columns an enabled BEFORE INSERT row trigger assigns (a system id from a sequence).</param>
+    public sealed record TableFacts(Dictionary<string, UiColumnInfo> Columns, long? Rows, HashSet<string> IndexLeads, HashSet<string> TriggerFilled);
 
     private sealed class ColumnRow
     {
@@ -89,8 +92,9 @@ public sealed class UiTableDictionary
         public long? NumRows { get; set; }
     }
 
-    private sealed class IndexLeadRow
+    private sealed class MarkedColumnRow
     {
+        public string Kind { get; set; } = "";
         public string TableName { get; set; } = "";
         public string ColumnName { get; set; } = "";
     }
@@ -103,8 +107,15 @@ public sealed class UiTableDictionary
 
     private const string TableStatsSql = "SELECT TABLE_NAME AS TableName, NUM_ROWS AS NumRows FROM USER_TABLES WHERE TABLE_NAME IN :tables";
 
-    private const string IndexLeadsSql = """
-        SELECT TABLE_NAME AS TableName, COLUMN_NAME AS ColumnName
+    // One trip for two lists: I = the leading column of an index; T = a column an enabled BEFORE INSERT
+    // row trigger assigns (USER_TRIGGER_COLS reports :NEW.col := … as "NEW IN OUT" / "NEW OUT").
+    private const string MarkedColumnsSql = """
+        SELECT 'I' AS Kind, TABLE_NAME AS TableName, COLUMN_NAME AS ColumnName
           FROM USER_IND_COLUMNS WHERE TABLE_NAME IN :tables AND COLUMN_POSITION = 1
+        UNION ALL
+        SELECT 'T', tc.TABLE_NAME, tc.COLUMN_NAME
+          FROM USER_TRIGGER_COLS tc JOIN USER_TRIGGERS t ON t.TRIGGER_NAME = tc.TRIGGER_NAME
+         WHERE tc.TABLE_NAME IN :tables AND t.STATUS = 'ENABLED' AND t.TRIGGER_TYPE = 'BEFORE EACH ROW'
+           AND t.TRIGGERING_EVENT LIKE '%INSERT%' AND tc.COLUMN_USAGE LIKE '%OUT%'
         """;
 }

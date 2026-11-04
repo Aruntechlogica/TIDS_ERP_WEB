@@ -64,6 +64,8 @@ export interface UiSection {
   cols: number;
   source?: string;
   component?: string;
+  /** lucide icon name for the side-rail button of a CHILD grid. */
+  icon?: string;
   onCreate?: boolean;
   collapsed?: boolean;
   visibleRule?: unknown;

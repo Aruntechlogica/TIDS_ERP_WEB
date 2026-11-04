@@ -131,6 +131,13 @@ export interface GridConfig {
   minRows: number;
   /** A fresh row with its defaults. */
   newRow: () => Record<string, unknown>;
+  /**
+   * A master's own records (a CHILD source — a customer's payment terms), not document lines: shown
+   * on the side rail, and saved row by row — only the rows the user added, edited or removed.
+   */
+  child?: boolean;
+  /** The side-rail button's icon (child grids). */
+  icon?: LucideIcon;
 }
 
 export interface MasterColumnConfig {

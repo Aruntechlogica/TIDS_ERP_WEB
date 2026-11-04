@@ -109,6 +109,8 @@ public sealed record UiSectionDef
     public int Cols { get; init; }
     public string? Source { get; init; }
     public string? Component { get; init; }
+    /// <summary>lucide-react icon name for the side-rail button of a CHILD grid.</summary>
+    public string? Icon { get; init; }
     public bool OnCreate { get; init; }
     public bool Collapsed { get; init; }
     public JsonElement? VisibleRule { get; init; }

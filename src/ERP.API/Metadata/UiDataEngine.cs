@@ -65,6 +65,12 @@ public sealed class UiDocument
 public sealed partial class UiDataEngine
 {
     public const string LinesKey = "_lines";
+    /// <summary>On a CHILD row: the stored row it was loaded from (its key, see <see cref="StoredRowId"/>). No key = a new row.</summary>
+    public const string RowKeyKey = "_key";
+    /// <summary>On a CHILD row that has a <see cref="RowKeyKey"/>: true when the user edited it. Untouched rows aren't written.</summary>
+    public const string ChangedKey = "_changed";
+    /// <summary>In a save body: per CHILD source, the keys of the stored rows the user removed.</summary>
+    public const string RemovedKey = "_removed";
 
     private readonly ERPDbContext _db;
     private readonly ISqlQuery _sql;
@@ -136,7 +142,12 @@ public sealed partial class UiDataEngine
             {
                 var (where, p) = LinkWhere(lp, stored);
                 var rows = await QueryRows($"SELECT {lp.SelectCols} FROM {lp.Table}{Where(where)} ORDER BY {lp.OrderBy}", p, ct);
-                lines[lp.Source.Id] = rows.Select(r => ToClientRow(lp, lp.Fields, r)).ToList();
+                lines[lp.Source.Id] = rows.Select(r =>
+                {
+                    var line = ToClientRow(lp, lp.Fields, r);
+                    if (lp.Source.Role == "CHILD") line[RowKeyKey] = StoredRowId(lp, r);
+                    return line;
+                }).ToList();
             }
             row[LinesKey] = lines;
         }
@@ -194,38 +205,82 @@ public sealed partial class UiDataEngine
         var full = new Dictionary<string, object?>(stored ?? [], StringComparer.Ordinal);   // stored, overlaid with what was sent
         foreach (var (k, v) in header) full[k] = v;
 
-        // Lines: every line source the body carries is replaced as a set.
+        // Lines: every LINE source the body carries is replaced as a set. A CHILD source is saved row by
+        // row (SaveChildRowsAsync): each row says which stored row it is (_key, none = new) and whether the
+        // user changed it (_changed); _removed lists the stored rows the user deleted.
         var lines = new Dictionary<string, List<Dictionary<string, object?>>>(StringComparer.Ordinal);
+        var rowKeys = new Dictionary<string, List<List<object?>?>>(StringComparer.Ordinal);   // CHILD: each row's stored key
+        var untouched = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);         // CHILD: rows not to write
+        var removed = new Dictionary<string, List<List<object?>>>(StringComparer.Ordinal);    // CHILD: stored rows to delete
         var sent = body.TryGetValue(LinesKey, out var lj) && lj.ValueKind == JsonValueKind.Object ? lj : (JsonElement?)null;
+        var sentRemoved = body.TryGetValue(RemovedKey, out var rj) && rj.ValueKind == JsonValueKind.Object ? rj : (JsonElement?)null;
         foreach (var lp in screen.Lines)
         {
+            var child = lp.Source.Role == "CHILD";
+            if (child && sentRemoved is { } allRemoved && allRemoved.TryGetProperty(lp.Source.Id, out var gone) && gone.ValueKind == JsonValueKind.Array)
+            {
+                var keysGone = new List<List<object?>>();
+                foreach (var k in gone.EnumerateArray())
+                {
+                    if (isNew || k.ValueKind != JsonValueKind.String || !TryKeys(lp, k.GetString()!, out var kg))
+                        return UiDataResult.Bad(new UiFieldError(null, $"'{k}' is not a stored row of this {def.Title.En} — reload it and try again."));
+                    keysGone.Add(kg);
+                }
+                removed[lp.Source.Id] = keysGone;
+            }
             if (sent is not { } all || !all.TryGetProperty(lp.Source.Id, out var arr) || arr.ValueKind != JsonValueKind.Array)
             {
                 if (isNew && (lp.Source.MinRows ?? 0) > 0) return UiDataResult.Bad(new UiFieldError(null, MinRowsMessage(lp)));
+                // Removals alone still need the source in the write below.
+                if (removed.ContainsKey(lp.Source.Id)) { lines[lp.Source.Id] = []; rowKeys[lp.Source.Id] = []; }
                 continue;
             }
             var rows = new List<Dictionary<string, object?>>();
+            var keysOf = new List<List<object?>?>();
             var i = 0;
             foreach (var el in arr.EnumerateArray())
             {
                 if (el.ValueKind != JsonValueKind.Object) return UiDataResult.Bad(new UiFieldError(null, $"Line {i + 1} is not a row."));
                 var rowBody = el.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
-                var (rv, rerr) = ReadValues(lp, rowBody, ctx, isNew: true, main, full);
+                List<object?>? rowKey = null;
+                if (child && rowBody.TryGetValue(RowKeyKey, out var kj) && kj.ValueKind == JsonValueKind.String)
+                {
+                    if (isNew || !TryKeys(lp, kj.GetString()!, out var parsed))
+                        return UiDataResult.Bad(LineError(lp, i, new UiFieldError(null, $"this row is not a stored row of this {def.Title.En} — reload it and try again.")));
+                    rowKey = parsed;
+                    if (!(rowBody.TryGetValue(ChangedKey, out var cj) && cj.ValueKind == JsonValueKind.True))
+                    {
+                        if (!untouched.TryGetValue(lp.Source.Id, out var set)) untouched[lp.Source.Id] = set = [];
+                        set.Add(i);
+                    }
+                }
+                var (rv, rerr) = ReadValues(lp, rowBody, ctx, isNew: rowKey is null, main, full);
                 if (rerr is not null) return UiDataResult.Bad(LineError(lp, i, rerr));
+                if (child) FillLinks(lp, rv, full);
                 rows.Add(rv);
+                keysOf.Add(rowKey);
                 i++;
             }
             if (rows.Count < (lp.Source.MinRows ?? 0)) return UiDataResult.Bad(new UiFieldError(null, MinRowsMessage(lp)));
             lines[lp.Source.Id] = rows;
+            if (child) rowKeys[lp.Source.Id] = keysOf;
         }
 
         if (Validate(main, header, Vars(main, header, ctx), isNew) is { } valErr) return UiDataResult.Bad(valErr);
         foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id)))
+        {
+            var skip = untouched.GetValueOrDefault(lp.Source.Id);
+            var keyed = rowKeys.GetValueOrDefault(lp.Source.Id);
             for (var i = 0; i < lines[lp.Source.Id].Count; i++)
-                if (Validate(lp, lines[lp.Source.Id][i], Vars(lp, lines[lp.Source.Id][i], ctx, main, full), isNew: true) is { } le)
+            {
+                // A CHILD row the user didn't touch isn't written, so legacy values in it never block a save.
+                if (skip?.Contains(i) == true) continue;
+                if (Validate(lp, lines[lp.Source.Id][i], Vars(lp, lines[lp.Source.Id][i], ctx, main, full), isNew: keyed?[i] is null) is { } le)
                     return UiDataResult.Bad(LineError(lp, i, le));
+            }
+        }
         // Every lookup value must be a legal pick under this save's parent values (UiLookupCheck.cs).
-        if (await CheckLookupsAsync(def, screen, ctx, isNew, keys, header, stored, full, lines, ct) is { } lookupErr)
+        if (await CheckLookupsAsync(def, screen, ctx, isNew, keys, header, stored, full, lines, untouched, ct) is { } lookupErr)
             return UiDataResult.Bad(lookupErr);
 
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
@@ -318,6 +373,14 @@ public sealed partial class UiDataEngine
             foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id)))
             {
                 var linkValues = lp.Links.Select(l => (l.Column, parentRaw.GetValueOrDefault(l.ParentField.Column!))).ToList();
+                if (lp.Source.Role == "CHILD")
+                {
+                    if (isNew) foreach (var row in lines[lp.Source.Id]) FillLinks(lp, row, header);   // a generated parent key is known only now
+                    if (await SaveChildRowsAsync(lp, lines[lp.Source.Id], rowKeys[lp.Source.Id], untouched.GetValueOrDefault(lp.Source.Id),
+                            removed.GetValueOrDefault(lp.Source.Id) ?? [], parentRaw, linkValues, isNew, ctx, ct) is { } childErr)
+                        return UiDataResult.Bad(childErr);
+                    continue;
+                }
                 if (!isNew)
                 {
                     var (where, p) = LinkWhere(lp, parentRaw);
@@ -350,6 +413,69 @@ public sealed partial class UiDataEngine
             return UiDataResult.Ok(saved);
         }
         catch (Exception ex) when (OracleError(screen, ex) is { } oraErr) { return UiDataResult.Bad(oraErr); }
+    }
+
+    /// <summary>
+    /// Saves a CHILD source row by row — a master's own records, like a customer's payment terms.
+    /// Only what the user did is written: stored rows they removed are deleted, rows they edited are
+    /// updated (only the columns the screen shows), new rows are inserted. Rows nobody touched stay as
+    /// they are — including rows another user or the desktop app added meanwhile, and columns the screen
+    /// doesn't carry (credit used, system ids) — and their triggers don't fire again. Deletes run first,
+    /// so a row removed and added back with the same key saves. On a new record, a row the database's own
+    /// triggers already made isn't inserted twice (a new customer with a salesman gets a default
+    /// payment term from TRG_DEVICE_CUST_UPD, and the user can't see that row yet).
+    /// </summary>
+    private async Task<UiFieldError?> SaveChildRowsAsync(SrcPlan lp, List<Dictionary<string, object?>> rows, List<List<object?>?> rowKeys,
+        HashSet<int>? untouched, List<List<object?>> removed, Dictionary<string, object?> parentRaw,
+        IReadOnlyList<(string Column, object? Value)> linkValues, bool isNew, UiRequestCtx ctx, CancellationToken ct)
+    {
+        foreach (var key in removed)
+        {
+            var (where, p) = LinkWhere(lp, parentRaw);   // the parent's link too: a key can only reach this record's rows
+            AddKeyWhere(lp, key, where, p);
+            await _sql.ExecuteAsync($"DELETE FROM {lp.Table}{Where(where)}", p, ct);   // already gone is what the user wanted
+        }
+
+        var linkCols = lp.Links.Select(l => l.Column).ToHashSet(StringComparer.Ordinal);
+        var inserts = new List<Dictionary<string, object?>>();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rowKeys[i] is not { } key) { inserts.Add(rows[i]); continue; }
+            if (untouched?.Contains(i) == true) continue;
+            var (where, p) = LinkWhere(lp, parentRaw);
+            var sets = new List<string>();
+            var n = 0;
+            foreach (var f in lp.Fields)
+            {
+                if (!rows[i].TryGetValue(f.Id, out var v) || linkCols.Contains(f.Column!) || f.Column == lp.Source.CompanyColumn
+                    || f.ReadOnly == "NEW_ONLY" || (f.ReadOnly == "Y" && f.Calc is null)) continue;
+                sets.Add($"{f.Column} = :v{n}");
+                p.Add($"v{n++}", v);
+            }
+            if (sets.Count == 0) continue;
+            if (lp.Source.Audit.UpdatedBy is { } ub) { sets.Add($"{ub} = :p_uid"); p.Add("p_uid", Uid(ctx)); }
+            if (lp.Source.Audit.UpdatedAt is { } ua) sets.Add($"{ua} = SYSDATE");
+            AddKeyWhere(lp, key, where, p);
+            if (await _sql.ExecuteAsync($"UPDATE {lp.Table} SET {string.Join(", ", sets)}{Where(where)}", p, ct) == 0)
+                return LineError(lp, i, new UiFieldError(null, "this row was removed meanwhile — reload the record and try again."));
+        }
+
+        if (inserts.Count > 0 && isNew)
+        {
+            var (where, p) = LinkWhere(lp, parentRaw);
+            var made = (await QueryRows($"SELECT {lp.SelectCols} FROM {lp.Table}{Where(where)}", p, ct))
+                .Select(r => StoredRowId(lp, r)).ToHashSet(StringComparer.Ordinal);
+            inserts.RemoveAll(r => made.Contains(RowId(lp, r)));
+        }
+
+        if (inserts.Count == 0) return null;
+        if (lp.Source.KeyGen != "NONE")
+        {
+            var newKeys = await NextKeysAsync(lp, inserts.Count, ct);
+            for (var r = 0; r < inserts.Count; r++) inserts[r][lp.KeyFields[0].Id] = newKeys[r];
+        }
+        await InsertRowsAsync(lp, inserts, linkValues, ctx, ct);
+        return null;
     }
 
     /// <summary>
@@ -937,6 +1063,25 @@ public sealed partial class UiDataEngine
 
     private static string RowId(SrcPlan plan, Dictionary<string, object?> values) =>
         string.Join("~", plan.KeyFields.Select(f => Convert.ToString(values.GetValueOrDefault(f.Id), CultureInfo.InvariantCulture)));
+
+    /// <summary>A stored row's key from its raw column values — CHAR padding kept, so it binds back to exactly that row.</summary>
+    private static string StoredRowId(SrcPlan plan, IDictionary<string, object?> raw) =>
+        string.Join("~", plan.KeyFields.Select(f => Convert.ToString(raw.TryGetValue(f.Column!, out var v) && v is not DBNull ? v : null, CultureInfo.InvariantCulture)));
+
+    /// <summary>
+    /// A CHILD row's link columns hold its parent's values (a payment term's customer code), so its key
+    /// and required checks see them. A parent value not known yet (a generated key on create) is left
+    /// out here and stamped at insert, as the link's fixed column.
+    /// </summary>
+    private static void FillLinks(SrcPlan lp, Dictionary<string, object?> row, Dictionary<string, object?> parent)
+    {
+        foreach (var (col, pf) in lp.Links)
+        {
+            if (!lp.ByColumn.TryGetValue(col, out var lf)) continue;
+            if (parent.GetValueOrDefault(pf.Id) is { } v and not "") row[lf.Id] = v;
+            else row.Remove(lf.Id);
+        }
+    }
 
     private static string Ident(string name) =>
         IdentRx().IsMatch(name) ? name : throw new InvalidOperationException($"'{name}' is not a valid Oracle identifier.");

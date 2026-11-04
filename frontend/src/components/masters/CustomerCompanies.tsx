@@ -37,11 +37,19 @@ const NAV_META: Record<Nav, { icon: LucideIcon; accent: string; tint: string }> 
 // only appears as a sub-tab inside the drawer once a company is picked.
 const NAVS = (Object.keys(NAV_META) as Nav[]).filter(n => n !== 'Divisions');
 
+/**
+ * Rail items the metadata engine now serves as a CHILD grid of the Customer screen (by its source id).
+ * When the published screen has that grid, MasterForm shows it on the same rail and this panel hides
+ * its own copy — so each list moves over by publishing metadata, with no change here.
+ */
+const MOVED: Partial<Record<Nav, string>> = { 'Payment Details': 'paymentTerms' };
+
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 const asNum = (v: unknown) => (v == null || v === '' ? 0 : Number(v));
 
 export default function CustomerCompanies({ row, config, isNew }: MasterExtraProps) {
   const custCode = asStr(row[config.keyFields[0]]);
+  const navs = NAVS.filter(n => !(MOVED[n] && config.grids?.some(g => g.source === MOVED[n])));
 
   const [rows, setRows] = useState<MasterRow[]>([]);
   const [companies, setCompanies] = useState<MasterRow[]>([]);
@@ -731,7 +739,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
           instead of squeezing into this narrow side panel. Kept as tall as its
           content so the panel doesn't grow a giant empty area beneath it. */}
       <nav className="flex flex-col gap-2 w-full">
-        {NAVS.map(n => {
+        {navs.map(n => {
           const active = overlay === n;
           const meta = NAV_META[n];
           const Icon = meta.icon;
@@ -789,7 +797,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                 leaving the drawer. Same pattern as SupplierChildren. */}
             <div className="px-5 pt-3 pb-2 border-b border-slate-100">
               <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 w-full">
-                {NAVS.map(n => {
+                {navs.map(n => {
                   const active = overlay === n;
                   const meta = NAV_META[n];
                   const Icon = meta.icon;
@@ -1128,7 +1136,7 @@ export default function CustomerCompanies({ row, config, isNew }: MasterExtraPro
                   to the parent drawer (closing this nested one first). */}
               <div className="px-5 pt-3 pb-2 border-b border-slate-100">
                 <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 w-full">
-                  {(['Company', 'Divisions', 'Payment Details', 'Currency', 'Pricelist'] as Nav[]).map(n => {
+                  {(['Company', 'Divisions', 'Payment Details', 'Currency', 'Pricelist'] as Nav[]).filter(n => n === 'Divisions' || navs.includes(n)).map(n => {
                     const active = n === 'Divisions';
                     const meta = NAV_META[n];
                     const Icon = meta.icon;

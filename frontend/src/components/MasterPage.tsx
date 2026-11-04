@@ -12,10 +12,19 @@ import { isSuperAdmin } from '../lib/auth';
 import MetaGrid from './MetaGrid';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
+import { withChildChanges } from '../lib/ui/children';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
 const GRADIENT = `linear-gradient(135deg, ${ACCENT_LIGHT}, ${ACCENT})`;
+
+/** Side-rail button colours, in rail order — the same accent / tint pairs the Customer panel uses. */
+const RAIL_TINTS = [
+  { accent: '#0ea5a4', tint: '#e6fbfa' },
+  { accent: '#d97706', tint: '#fff5e5' },
+  { accent: '#7c3aed', tint: '#f1ebff' },
+  { accent: '#2a54c0', tint: '#eaf0ff' },
+];
 
 const asStr = (v: unknown) => (v == null ? '' : String(v));
 
@@ -304,6 +313,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const [docTab, setDocTab] = useState<string | undefined>(undefined);
   const activeDocTab = docTab && docTabs?.includes(docTab) ? docTab : docTabs?.[0];
   const [itemsOpen, setItemsOpen] = useState<string | null>(null);
+  // Which side-rail list (a CHILD grid) is open in its popup.
+  const [railOpen, setRailOpen] = useState<string | null>(null);
   const groups = useMemo(() => groupFields(config.fields.filter(f => !f.hidden && !f.tab && !pinned.has(f.name))), [config.fields, pinned]);
   const baseGroups = useMemo(() => groups.filter(g => !g.name), [groups]);
   const tabGroups = useMemo(() => groups.filter(g => !!g.name), [groups]);
@@ -449,7 +460,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             : c.min !== undefined && v !== null && v !== '' && Number(v) < c.min ? `${c.label} must be at least ${c.min}.`
             : c.max !== undefined && v !== null && v !== '' && Number(v) > c.max ? `${c.label} must be at most ${c.max}.`
             : null;
-          if (msg) { (errs[g.source] ??= {})[`${i}.${c.name}`] = msg; first ??= `Line ${i + 1}: ${msg}`; }
+          // A side-rail list isn't on screen, so its message names it.
+          if (msg) { (errs[g.source] ??= {})[`${i}.${c.name}`] = msg; first ??= `${g.child ? `${g.title}, line` : 'Line'} ${i + 1}: ${msg}`; }
         }
       });
     }
@@ -487,7 +499,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     if (!api.dryRun || !validate()) return;
     setTrying(true); setErr('');
     try {
-      const r = await api.dryRun(config.key, isEdit ? routeId : null, form);
+      const r = await api.dryRun(config.key, isEdit ? routeId : null, withChildChanges(form, original.current, config.grids));
       const shown = asStr(r[config.displayField]);
       setOk(`Dry run passed — the database accepted it${shown ? ` (${config.displayField} would be ${shown})` : ''}. Nothing was saved.`);
       setTimeout(() => setOk(''), 6000);
@@ -516,7 +528,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     setSaving(true); setErr('');
     try {
       if (isEdit) {
-        await api.update(config.key, routeId, form);
+        // Child grids (side rail) send only what changed: edited rows are marked, removed ones listed.
+        await api.update(config.key, routeId, withChildChanges(form, original.current, config.grids));
         // Stay on the edit form after saving; refresh from the server so any
         // DB-side changes (computed columns, trims) are reflected, and show an
         // in-place success toast instead of bouncing back to the list.
@@ -530,7 +543,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         setOk(msg);
         setTimeout(() => setOk(''), 4000);
       } else {
-        const saved = await api.create(config.key, form);
+        const saved = await api.create(config.key, withChildChanges(form, undefined, config.grids));
         // A master with a child panel continues straight to its edit page — children
         // can only be added once the parent exists, so bouncing to the list would
         // force the user to find and reopen the record they just created.
@@ -711,6 +724,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   // into another's screen.
   const Extra = config.renderExtra;
   const showExtra = !!Extra && !loading && (isEdit || !!config.extraOnCreate);
+  // A master's own lists (CHILD grids — a customer's payment terms) sit on the side rail, each in a popup.
+  // They're saved with the record, so they're there on create too.
+  const railGrids = config.grids?.filter(g => g.child) ?? [];
+  const openRail = railGrids.find(g => g.source === railOpen);
+  const showSide = !loading && (showExtra || railGrids.length > 0);
 
   /**
    * One uniform grid, so every input is exactly one column wide. A section whose
@@ -808,8 +826,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         </>
       )}
 
-      {/* Document lines (metadata LINE sources), full width under the header fields. */}
-      {config.grids?.map(g => (
+      {/* Document lines (metadata LINE sources), full width under the header fields. A master's own
+          lists (CHILD sources) open from the side rail instead. */}
+      {config.grids?.filter(g => !g.child).map(g => (
         <Fragment key={g.source}>
           <div className="flex items-center gap-3 mt-6 mb-3">
             <span className="px-3 py-1 rounded-full text-xs font-medium text-white shadow-sm" style={{ background: GRADIENT }}>{g.title}</span>
@@ -1080,16 +1099,39 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
         {loading ? (
           <div className="flex-1 flex items-center justify-center text-slate-400"><Loader2 size={22} className="animate-spin" /></div>
-        ) : showExtra && Extra ? (
-          // Form on the left, the master's own panel on the right — both inside this card.
+        ) : showSide ? (
+          // Form on the left; on the right the master's own panel and/or its side-rail lists — both inside this card.
           <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1fr_280px] xl:grid-rows-1">
             {formBody}
             <div className="min-h-0 overflow-auto border-t xl:border-t-0 xl:border-l border-slate-100 bg-slate-50/30 p-5">
               {/* Suspense covers the lazy import; a master's panel failing to load
                   must never take the form down with it. */}
-              <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-300"><Loader2 size={18} className="animate-spin" /></div>}>
-                <Extra row={form} config={config} isNew={!isEdit} />
-              </Suspense>
+              {showExtra && Extra && (
+                <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-300"><Loader2 size={18} className="animate-spin" /></div>}>
+                  <Extra row={form} config={config} isNew={!isEdit} />
+                </Suspense>
+              )}
+              {railGrids.length > 0 && (
+                <nav className={`flex flex-col gap-2 w-full ${showExtra && Extra ? 'mt-2' : ''}`}>
+                  {railGrids.map((g, i) => {
+                    const { accent, tint } = RAIL_TINTS[i % RAIL_TINTS.length];
+                    const Icon = g.icon ?? Database;
+                    const count = (lines[g.source] ?? []).length;
+                    const bad = Object.keys(gridErr[g.source] ?? {}).length > 0;
+                    return (
+                      <button key={g.source} type="button" onClick={() => setRailOpen(g.source)}
+                        className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-all border text-slate-700 bg-white hover:border-slate-300 hover:shadow-sm ${bad ? 'border-red-300' : 'border-slate-200'}`}>
+                        <span className="h-7 w-7 shrink-0 rounded-md flex items-center justify-center" style={{ background: tint, color: accent }}>
+                          <Icon size={14} />
+                        </span>
+                        <span className="truncate flex-1 text-left">{g.title}</span>
+                        {bad ? <AlertTriangle size={13} className="text-red-500 shrink-0" />
+                          : count > 0 && <span className="text-[11px] tabular-nums text-slate-400 shrink-0">{count}</span>}
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
             </div>
           </div>
         ) : (
@@ -1126,6 +1168,33 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           )}
         </div>
       </div>
+
+      {/* A side-rail list in its popup. Edits stay on the form until Save, like a document's items. */}
+      {openRail && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-4xl h-[75vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-slate-800">{openRail.title}</h2>
+                <p className="text-xs text-slate-400 truncate">{config.title}{asStr(form[config.displayField]) ? ` · ${asStr(form[config.displayField])}` : ''}</p>
+              </div>
+              <button onClick={() => setRailOpen(null)} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-auto p-4">
+              <MetaGrid grid={openRail} rows={lines[openRail.source] ?? []} parent={form} disabled={locked} errors={gridErr[openRail.source]}
+                onChange={rows => setLines(openRail.source, rows)} />
+            </div>
+            <div className="flex items-center justify-between gap-4 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
+              <p className="text-xs text-slate-500">
+                {locked ? 'This record is locked.' : `Changes are saved with the ${config.title.toLowerCase()} — press ${isEdit ? 'Save Changes' : `Create ${config.title}`}.`}
+              </p>
+              <button onClick={() => setRailOpen(null)} className="px-5 py-2 rounded-lg text-sm font-medium text-white flex items-center gap-2" style={{ background: GRADIENT }}>
+                <Check size={15} /> Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

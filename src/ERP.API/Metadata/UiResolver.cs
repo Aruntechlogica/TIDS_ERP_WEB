@@ -161,7 +161,7 @@ public sealed class UiResolver
             def.Sources.Select(s => new ClientSource(s.Id, s.Role, s.ParentSource,
                 s.KeyColumns.Select(k => FieldFor(s, k)!).ToList(), s.ReadOnly, s.LockRule, s.LockMessage, s.MinRows)).ToList(),
             def.Sections.Select(s => new ClientSection(s.Id, s.Kind, s.Parent, s.Title, s.Seq, s.Cols, s.Source, s.Component,
-                s.OnCreate, s.Collapsed, s.VisibleRule, s.Hidden)).ToList(),
+                s.Icon, s.OnCreate, s.Collapsed, s.VisibleRule, s.Hidden)).ToList(),
             def.Fields.Select(f => ToClient(def, f)).ToList(),
             def.Actions.Select(a => new ClientAction(a.Id, a.Label, a.Icon, a.Place, a.Type,
                 a.Type is "BUILTIN" or "NAVIGATE" or "REPORT" ? a.Target : null,   // PROC / HOOK targets stay on the server
@@ -205,7 +205,7 @@ internal sealed record ClientSource(string Id, string Role, string? Parent, IRea
     JsonElement? LockRule, LocalText? LockMessage, int? MinRows);
 
 internal sealed record ClientSection(string Id, string Kind, string? Parent, LocalText? Title, int Seq, int Cols, string? Source,
-    string? Component, bool OnCreate, bool Collapsed, JsonElement? VisibleRule, bool Hidden);
+    string? Component, string? Icon, bool OnCreate, bool Collapsed, JsonElement? VisibleRule, bool Hidden);
 
 internal sealed record ClientField(string Id, string Source, LocalText Label, string Widget, string DataType, string? Section, int Seq,
     int Span, bool Required, object? ReadOnly, bool Hidden, bool Upper, int? MaxLength, decimal? Min, decimal? Max, string? Pattern,

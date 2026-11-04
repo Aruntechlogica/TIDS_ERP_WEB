@@ -54,6 +54,10 @@ public sealed partial class UiCompiler
     [GeneratedRegex(@"^/api/[A-Za-z0-9_\-/{}]+$")]
     private static partial Regex ReportRx();
 
+    // A section icon: a lucide-react name such as Wallet (CK_UI_SECTION_ICON).
+    [GeneratedRegex("^[A-Z][A-Za-z0-9]{0,39}$")]
+    private static partial Regex IconRx();
+
     // A field above this many rows is "big": its searchable columns should be indexed.
     private const long BigTableRows = 10_000;
 
@@ -93,12 +97,14 @@ public sealed partial class UiCompiler
         var dict = new Dictionary<string, Dictionary<string, UiColumnInfo>>(StringComparer.Ordinal);
         var rowEstimates = new Dictionary<string, long?>(StringComparer.Ordinal);
         var indexed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var triggerFilled = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         if (tableNames.Count > 0)
             foreach (var (table, facts) in await _dictionary.FactsAsync(_sql, tableNames, ct))
             {
                 if (facts.Columns.Count > 0) dict[table] = facts.Columns;
                 rowEstimates[table] = facts.Rows;
                 indexed[table] = facts.IndexLeads;
+                triggerFilled[table] = facts.TriggerFilled;
             }
 
         // ── Sources (pass 1: structure) ─────────────────────────────────────────
@@ -114,6 +120,7 @@ public sealed partial class UiCompiler
             sb.TableCols = cols;
             sb.Rows = rowEstimates.GetValueOrDefault(table);
             sb.Indexed = indexed.GetValueOrDefault(table) ?? [];
+            sb.TriggerFilled = triggerFilled.GetValueOrDefault(table) ?? [];
         }
 
         var mains = srcRows.Where(s => s.Role == "MAIN").ToList();
@@ -133,6 +140,8 @@ public sealed partial class UiCompiler
                 if (r.ParentSrc is null || !srcs.TryGetValue(r.ParentSrc, out var parent)) issues.Error(sb.Where, $"parent source '{r.ParentSrc}' not found");
                 else
                 {
+                    if (r.Role == "CHILD" && parent.Row.Role != "MAIN")
+                        issues.Error(sb.Where, "a CHILD source belongs to the screen's MAIN source (one level deep)");
                     foreach (var pair in (r.LinkCols ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
                         var parts = pair.Split('=', StringSplitOptions.TrimEntries);
@@ -180,8 +189,11 @@ public sealed partial class UiCompiler
             sb.Filter = ParseFilter(issues, $"{sb.Where} filter", Json(issues, $"{sb.Where} filter", r.FilterJson),
                 allowParams: false, col => sb.Use(col, issues, "filter column"));
             sb.LockRule = Json(issues, $"{sb.Where} lock rule", r.LockRule);
-            if (r.MinRows is not null && r.Role == "MAIN") issues.Warn(sb.Where, "SRC_MIN_ROWS only applies to LINE / CHILD sources");
-            if (r.Role != "MAIN" && keyGen == "NONE")
+            if (r.MinRows is not null && r.Role == "MAIN") issues.Warn(sb.Where, "SRC_MIN_ROWS only applies to LINE sources");
+            // A CHILD row is saved on its own (insert / update / delete only what the user changed), so a
+            // save never holds the whole set and can't count it.
+            if (r.MinRows is not null && r.Role == "CHILD") issues.Error(sb.Where, "SRC_MIN_ROWS only applies to LINE sources — CHILD rows are saved one by one");
+            if (r.Role == "LINE" && keyGen == "NONE")
                 issues.Warn(sb.Where, "lines are saved as a set — give them generated keys (SEQ:<name> or MAX+1)");
         }
 
@@ -220,12 +232,14 @@ public sealed partial class UiCompiler
                 issues.Error(where, $"SEC_SRC '{s.Src}' must name a LINE or CHILD source of this screen");
             if (s.Component is not null && !UiRegistry.Components.Contains(s.Component))
                 issues.Error(where, $"component '{s.Component}' is not registered");
+            if (s.Icon is not null && !IconRx().IsMatch(s.Icon))
+                issues.Error(where, $"icon '{s.Icon}' must be an icon name like Wallet or CreditCard");
             var rule = Json(issues, $"{where} visible rule", s.VisibleRule);
             pending.Add(ids => CheckLogic(issues, $"{where} visible rule", rule, "main", srcs, ids));
             sections.Add(new UiSectionDef
             {
                 Id = s.Id, Kind = s.Kind, Parent = s.ParentId, Title = LocalText.Of(s.TitleEn, s.TitleAr), Seq = s.Seq, Cols = s.Cols,
-                Source = s.Src, Component = s.Component, OnCreate = s.OnCreateYn == "Y", Collapsed = s.CollapsedYn == "Y", VisibleRule = rule,
+                Source = s.Src, Component = s.Component, Icon = s.Icon, OnCreate = s.OnCreateYn == "Y", Collapsed = s.CollapsedYn == "Y", VisibleRule = rule,
             });
         }
 
@@ -444,7 +458,8 @@ public sealed partial class UiCompiler
 
             if (!(sb.Row.ReadOnlyYn == "Y"))
                 foreach (var (name, info) in sb.TableCols!)
-                    if (info is { Nullable: false, HasDefault: false } && !byColumn.ContainsKey(name) && !sb.IsSystemColumn(name) && scr.Hook is null)
+                    if (info is { Nullable: false, HasDefault: false } && !byColumn.ContainsKey(name) && !sb.IsSystemColumn(name)
+                        && !sb.TriggerFilled.Contains(name) && scr.Hook is null)
                         issues.Warn(sb.Where, $"inserts will fail: {name} is NOT NULL with no default and isn't on the screen (add a field with a default, or a hook)");
 
             if (sb.Rows > BigTableRows)
@@ -851,6 +866,8 @@ public sealed partial class UiCompiler
                     && arg[0].ValueKind == JsonValueKind.String && arg[1].ValueKind == JsonValueKind.String ? arg[0].GetString() : null;
                 if (sumSrc is null) issues.Error(where, $"total: name the grid and the column to add up, as [\"items\", \"amount\"] — got {Trim(arg.GetRawText())}");
                 else if (!srcs.ContainsKey(sumSrc)) issues.Error(where, $"totals '{sumSrc}', which is not a grid on this screen");
+                else if (srcs[sumSrc].Row.Role == "CHILD")
+                    issues.Error(where, $"can't total '{sumSrc}': its rows are saved one by one, so a save never sees them all");
                 else if (fieldIds.GetValueOrDefault(sumSrc)?.Contains(arg[1].GetString()!) != true)
                     issues.Error(where, $"totals '{arg[1].GetString()}', which is not a column of {sumSrc}");
                 return;
@@ -956,6 +973,8 @@ public sealed partial class UiCompiler
         public Dictionary<string, UiColumnInfo>? TableCols { get; set; }
         public long? Rows { get; set; }
         public HashSet<string> Indexed { get; set; } = [];
+        /// <summary>Columns a BEFORE INSERT trigger fills (CPT_SYS_ID from its sequence) — an insert needn't.</summary>
+        public HashSet<string> TriggerFilled { get; set; } = [];
         public Dictionary<string, UiColumnInfo> Used { get; } = new(StringComparer.Ordinal);
         public List<string> Keys { get; } = [];
         public List<UiLinkDef> Links { get; } = [];
@@ -1053,6 +1072,7 @@ public sealed partial class UiCompiler
         public int Cols { get; set; }
         public string? Src { get; set; }
         public string? Component { get; set; }
+        public string? Icon { get; set; }
         public string OnCreateYn { get; set; } = "Y";
         public string CollapsedYn { get; set; } = "N";
         public string? VisibleRule { get; set; }
@@ -1203,7 +1223,7 @@ public sealed partial class UiCompiler
 
     private const string SectionsSql = """
         SELECT SEC_ID AS Id, SEC_KIND AS Kind, SEC_PARENT_ID AS ParentId, SEC_TITLE_EN AS TitleEn, SEC_TITLE_AR AS TitleAr,
-               SEC_SEQ AS Seq, SEC_COLS AS Cols, SEC_SRC AS Src, SEC_COMPONENT AS Component, SEC_ON_CREATE AS OnCreateYn,
+               SEC_SEQ AS Seq, SEC_COLS AS Cols, SEC_SRC AS Src, SEC_COMPONENT AS Component, SEC_ICON AS Icon, SEC_ON_CREATE AS OnCreateYn,
                SEC_COLLAPSED AS CollapsedYn, SEC_VISIBLE_RULE AS VisibleRule, SEC_FRZ_FLAG AS Frz
           FROM UI_SECTION WHERE SEC_SCR_ID = :id ORDER BY SEC_SEQ, SEC_ID
         """;

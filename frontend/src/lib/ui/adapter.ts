@@ -147,6 +147,9 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       source: src.id,
       title: t(sec.title) || src.id,
       minRows: src.minRows ?? 0,
+      // A CHILD source is the record's own list (a customer's payment terms): a side-rail button, saved row by row.
+      child: src.role === 'CHILD' || undefined,
+      icon: src.role === 'CHILD' ? (sec.icon && ICON_LIBRARY[sec.icon]) || ICON_LIBRARY.Table : undefined,
       columns: lineFields.filter(f => !f.hidden).map(f => ({
         name: f.id,
         label: t(f.label),

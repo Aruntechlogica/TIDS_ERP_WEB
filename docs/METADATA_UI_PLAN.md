@@ -550,3 +550,63 @@ checks on ERPTIDS (dry runs only). `frontend`: `npm test` (vitest) for clearing,
 designer's dependency helpers.
 
 **Deploy:** `db/ui/29_UI_LOOKUP_DISPLAY.sql`, then `db/ui/seed/lookup_fixes.sql`, then publish `mrv` and `prt`.
+
+## 15. A master's own lists: CHILD grids on the side rail (2026-11-03)
+
+**Why.** The Customer form's right-hand rail (Company, Payment Details, Currency, Pricelist, and the
+per-company Divisions) was one hand-written panel, `CustomerCompanies.tsx`, on the old `/api/master`
+endpoints — which return the **whole** table, filtered by customer in the browser. Nothing in it could be
+changed from the Screen Designer. These lists now move onto metadata one at a time, Payment Details first.
+
+**What a CHILD source is.** A `UI_SOURCE` row with role `CHILD` under the screen's `MAIN` source (one level),
+linked by `SRC_LINK_COLS` (`CPT_CUST_CODE=CUST_CODE`), placed by a section whose `SEC_SRC` names it. On a
+master form it is a **side-rail button** (`UI_SECTION.SEC_ICON`, `db/ui/30`) that opens its grid in a popup;
+edits stay on the form until **Save**, like a document's items, and a new record can carry its rows from the start.
+
+**How it saves — the difference from a LINE source.** Document lines are replaced as a set (delete all,
+insert all). That is wrong for a master's own records: the desktop VB app writes the same tables, and a
+web save that "makes the table match my grid" would delete a row someone added meanwhile, re-fire every
+insert/delete trigger (credit checks, sub-account currencies) and lose columns the screen doesn't show
+(`CCO_CREDIT_USED`, trigger-assigned system ids). So a CHILD source is saved **row by row**
+(`UiDataEngine.SaveChildRowsAsync`), and only what the user did is written:
+
+| The browser sends (`lib/ui/children.ts`) | The engine does |
+|---|---|
+| a row without `_key` | INSERT, with the parent's link values |
+| a row with `_key` and `_changed: true` | UPDATE that stored row — only the columns the screen shows, never the link / company columns; refused if the row is gone |
+| a row with `_key`, not changed | nothing: not checked, not written (legacy values never block a save) |
+| `_removed: { <source>: [keys] }` | DELETE those rows — scoped to this parent, so a key of another record can't reach its rows |
+
+`_key` is the stored row's key as loaded (`GET` adds it to every CHILD row); the form computes `_changed`
+and `_removed` against what it loaded (`original`), so rows it never loaded are never touched. Deletes run
+first, so a row removed and added back with the same key saves. The lookup save check (§14) and field checks
+run on new and changed rows only.
+
+**New records and triggers.** On a new record, a row the database's own triggers already made isn't
+inserted twice: with a salesman, `TRG_DEVICE_CUST_UPD` creates the term `002 / WS01 / CASH` (plus
+`OM_CUST_COMP` and `OM_CUST_COMP_DIVN` rows), and it shows in the grid after the save. `FM_DIVISION` has no
+`WS01` today, so the screen can't offer that row yet; three customers' stored terms already use it, and the
+grid keeps such a value, marked "(not in list)", and saves it as long as it isn't changed. `TRG_CUST_CODE_GEN`
+only numbers a customer whose code is blank (`WHEN NEW.CUST_CODE IS NULL`), which the screen doesn't allow,
+because a key field is always required.
+
+**Publish refuses** a CHILD source under anything but `MAIN`, `SRC_MIN_ROWS` on a CHILD source, and a
+`sumOf` over one (a save never holds every row, so neither can be kept true); the "give lines generated
+keys" warning is for LINE sources only. A natural composite key (Payment Details: customer, company,
+division, term) is fine — an edited key column is an UPDATE of that row.
+
+**Moving a list over.** Add the CHILD source, its fields and its section (e.g.
+`db/ui/seed/customer_payment_terms.sql`), publish the screen, and the hand-written panel hides its own copy
+(`MOVED` in `CustomerCompanies.tsx`, by source id). Next: Pricelist (`OM_CUST_COMP_PRICE_LIST`, needs a key),
+Currency (`FM_SUB_CURR`, linked by the sub-account, has INSERT/DELETE triggers), Company (credit limit and
+its Divisions — the divisions become their own customer-level list with a Company column).
+
+**Order on a shared database.** The API that saves CHILD rows one by one must be live **before** a screen
+with a CHILD source is published: an older API reads one as a LINE source and would save it as a set.
+
+**Tests.** `tests/ERP.API.Tests/ChildRowsDbTests.cs` (`ERP_DB_TESTS=1`) runs the save as dry runs on customer
+ACM through the draft pilot screen `customer_pt`, watching the rows inside the transaction with a probe hook;
+`frontend`: `lib/ui/children.test.ts`.
+
+**Deploy:** `db/ui/30_UI_SECTION_ICON.sql`; deploy the API and frontend; then
+`db/ui/seed/customer_payment_terms.sql` and publish `customer`.

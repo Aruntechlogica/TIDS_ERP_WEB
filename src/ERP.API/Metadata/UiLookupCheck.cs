@@ -22,7 +22,7 @@ public sealed partial class UiDataEngine
 
     private async Task<UiFieldError?> CheckLookupsAsync(UiScreenDef def, ScreenPlan screen, UiRequestCtx ctx, bool isNew, IReadOnlyList<object?> keys,
         Dictionary<string, object?> header, Dictionary<string, object?>? stored, Dictionary<string, object?> full,
-        Dictionary<string, List<Dictionary<string, object?>>> lines, CancellationToken ct)
+        Dictionary<string, List<Dictionary<string, object?>>> lines, IReadOnlyDictionary<string, HashSet<int>> untouched, CancellationToken ct)
     {
         var probes = new List<PendingProbe>();
         var main = screen.Main;
@@ -49,8 +49,11 @@ public sealed partial class UiDataEngine
         foreach (var lp in screen.Lines.Where(l => lines.ContainsKey(l.Source.Id)))
         {
             var rows = lines[lp.Source.Id];
+            var skip = untouched.GetValueOrDefault(lp.Source.Id);
             for (var i = 0; i < rows.Count; i++)
             {
+                // A CHILD row the user didn't touch is not written, so there is nothing to check.
+                if (skip?.Contains(i) == true) continue;
                 var row = rows[i];
                 var index = i;
                 foreach (var f in lp.Fields.Where(f => Checkable(f, lp, isNew: true)))
