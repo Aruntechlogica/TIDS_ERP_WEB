@@ -75,4 +75,23 @@ UPDATE UI_FIELD SET FLD_SERVER = '{"from":"UI_V_OPEN_PERIOD","value":"DOC_DT","w
        FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
  WHERE FLD_SCR_ID = 'inv' AND FLD_SRC = 'main' AND FLD_ID = 'invhDt';
 
+-- ── A return's customer, as its old "Customer Info" tab showed it (H22): name, phone and address from the customer
+--    master — the return keeps no copy, so they are server values read whenever the customer changes or the return opens.
+CREATE OR REPLACE VIEW UI_V_CUST_INFO AS
+SELECT CUST_CODE, CUST_NAME, CUST_PHONE,
+       SUBSTR(   CASE WHEN TRIM(CUST_INV_ADD_1) IS NOT NULL THEN ', ' || TRIM(CUST_INV_ADD_1) END
+              || CASE WHEN TRIM(CUST_INV_ADD_2) IS NOT NULL THEN ', ' || TRIM(CUST_INV_ADD_2) END
+              || CASE WHEN TRIM(CUST_INV_ADD_3) IS NOT NULL THEN ', ' || TRIM(CUST_INV_ADD_3) END, 3) AS ADDRESS
+  FROM OM_CUSTOMER;
+DELETE FROM UI_FIELD WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'main' AND FLD_ID IN ('custInfoName', 'custInfoPhone', 'custInfoAddress');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_VISIBLE_RULE, FLD_SERVER, FLD_CR_UID)
+VALUES ('sr', 'custInfoName', 'Customer Name', 'اسم العميل', 'text', 'customer', 70, 'Y', '{"!!":[{"var":"csrhCustCode"}]}',
+        '{"from":"UI_V_CUST_INFO","value":"CUST_NAME","where":{"CUST_CODE":{"field":"csrhCustCode"}}}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_VISIBLE_RULE, FLD_SERVER, FLD_CR_UID)
+VALUES ('sr', 'custInfoPhone', 'Phone', 'الهاتف', 'text', 'customer', 71, 'Y', '{"!!":[{"var":"csrhCustCode"}]}',
+        '{"from":"UI_V_CUST_INFO","value":"CUST_PHONE","where":{"CUST_CODE":{"field":"csrhCustCode"}}}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_VISIBLE_RULE, FLD_SERVER, FLD_CR_UID)
+VALUES ('sr', 'custInfoAddress', 'Address', 'العنوان', 'text', 'customer', 72, 'Y', '{"!!":[{"var":"csrhCustCode"}]}',
+        '{"from":"UI_V_CUST_INFO","value":"ADDRESS","where":{"CUST_CODE":{"field":"csrhCustCode"}}}', 'CLAUDE');
+
 COMMIT;

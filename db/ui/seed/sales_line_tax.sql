@@ -30,6 +30,13 @@ UPDATE UI_FIELD SET FLD_CALC = '{"round":[{"+":[{"sumOf":["items","inviFcVal"]},
        FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
  WHERE FLD_SCR_ID = 'inv' AND FLD_SRC = 'main' AND FLD_ID = 'invhTotIncTax';
 
+-- Column headings in the old grids' words.
+UPDATE UI_FIELD SET FLD_LABEL_EN = 'Disc Val', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SRC = 'items' AND ((FLD_SCR_ID = 'inv' AND FLD_ID = 'inviFcDiscVal') OR (FLD_SCR_ID = 'so' AND FLD_ID = 'soiFcDiscVal')
+                              OR (FLD_SCR_ID = 'sr' AND FLD_ID = 'csriFcDiscVal'));
+UPDATE UI_FIELD SET FLD_LABEL_EN = 'Item Name', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'items' AND FLD_ID = 'csriItemDesc1';
+
 -- ── so ──
 UPDATE UI_FIELD SET FLD_SEQ = 65, FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
  WHERE FLD_SCR_ID = 'so' AND FLD_SRC = 'items' AND FLD_ID = 'soiFocFlag';

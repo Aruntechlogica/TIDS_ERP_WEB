@@ -33,14 +33,14 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 
 | # | Old behaviour | Status | How on metadata |
 |---|---|---|---|
-| H1 | Tabs: Info, Customer, Delivery Address, Record Info | ✅ | TAB sections |
+| H1 | Tabs: Info, Customer, Delivery Address, Record Info; the document's code (ISV, SO …) shown first | ✅ | TAB sections; the txn code field shown read-only on the Info tab — `sales_parity.sql` |
 | H2 | Divisions limited to the document type (OM_TXN_DIVISION, else the company's) | ✅ | `doc_txn_division` |
 | H3 | Division → only customers attached to it (credit customers) | ✅ | `doc_divn_customer` |
 | H4 | Customer → its terms, currencies and salesmen only; a single option is picked for you | ✅ | dependent lookups, auto-pick |
 | H5 | Changing a parent clears what depends on it | ✅ | dependency clearing |
 | H6 | Customer fills name, phone, addresses, salesman | ✅ | lookup fill |
 | H7 | Currency fills today's rate (base currency = 1) | ✅ | lookup fill |
-| H8 | Raised From → Order Type → Order No.; picking it fills the header | ✅ | dependent lookups + fill |
+| H8 | Ref From → Ref Code → Ref No. (the old labels); picking it fills the header | ✅ | dependent lookups + fill; labels as on the old pages — `sales_parity.sql` |
 | H9 | Item Pull window (invoice ← order lines; return ← invoice lines), each line's Tax prorated to the quantity picked, Tax / Total footer | ✅ | `FLD_PULL` `"window": true`; the reference views carry each line's tax for what is left (order lines: TIDS_TAX_CALCULATE in the order's context through `UI_FN_SO_LINE_TAX`, as InvoiceController.RefNoDetail did; invoice lines: their stored tax), and a pulled read-only amount scales with the quantity picked (`lib/ui/pull.ts` `atQty`) — `sales_line_tax.sql` |
 | H10 | Quick attach without leaving the document: customer to division (with salesman and credit limit), a term, a currency, a salesman | ✅ inv · so | "+ Attach …" at the foot of the dropdown (a FIELD action, db/ui/33) opens a small form of hidden screen fields, runs the handler in code (`UiFieldActions`: the same writes as SalesMastersController / the Customer master), reloads the list and picks the new value with its fill. The old return page had none — `sales_attach.sql` |
 | H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | ✅ | server value (`FLD_SERVER`, procedure OUT) in the totals card, shown once a customer is picked — `sales_totals.sql` |
@@ -53,6 +53,8 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H18 | Print (PDF); the button reads "Printed / Reprint" once printed | ✅ | the template's embedded Oracle connection removed at load (`Reporting/ReportTemplate.cs`), so print works; label rule `$label` on the button; saves first, reloads after |
 | H19 | Cancel discards edits | ✅ | |
 | H20 | Unsaved changes: warning before switching company, signing out or leaving | ✅ | metadata forms register with `lib/dirtyTracker`; closing the tab warns too |
+| H21 | Record Info: approval status (a return's document status too), created by / on, updated by / on | ✅ | a read-only "Record Info" section on the More Info tab: formula fields for the statuses, the audit columns every save fills — `sales_parity.sql` |
+| H22 | A return's Customer Info: the customer's name, phone and address (from the customer master) | ✅ | server values from view `UI_V_CUST_INFO`, read when the customer changes or the return opens — `sales_totals.sql` |
 
 ## Items
 

@@ -106,4 +106,70 @@ VALUES ('inv', 'delete', 'Delete', 'ROW', 'BUILTIN', 'delete', '{"!!":[0]}', 'DE
 INSERT INTO UI_ACTION (ACT_SCR_ID, ACT_ID, ACT_LABEL_EN, ACT_PLACE, ACT_TYPE, ACT_TARGET, ACT_ENABLE_RULE, ACT_PERM, ACT_SEQ, ACT_CR_UID)
 VALUES ('so', 'delete', 'Delete', 'ROW', 'BUILTIN', 'delete', '{"!!":[0]}', 'DELETE', 990, 'CLAUDE');
 
+-- ── Record Info, as on the old pages' "Record Info" tab (H21): approval status (and a return's document status),
+--    created / updated by and on — read-only, on the More Info tab. The audit columns are filled by every save. ──
+MERGE INTO UI_SECTION t USING DUAL ON (t.SEC_SCR_ID = 'inv' AND t.SEC_ID = 'record')
+ WHEN MATCHED THEN UPDATE SET t.SEC_PARENT_ID = 'tabMore', t.SEC_TITLE_EN = 'Record Info', t.SEC_TITLE_AR = 'معلومات السجل', t.SEC_SEQ = 32, t.SEC_COLS = 3
+ WHEN NOT MATCHED THEN INSERT (SEC_SCR_ID, SEC_ID, SEC_PARENT_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID)
+   VALUES ('inv', 'record', 'tabMore', 'Record Info', 'معلومات السجل', 32, 3, 'CLAUDE');
+DELETE FROM UI_FIELD WHERE FLD_SCR_ID = 'inv' AND FLD_SRC = 'main' AND FLD_ID IN ('recApr', 'recDocStatus', 'invhCrUid', 'invhCrDt', 'invhUpdUid', 'invhUpdDt');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('inv', 'recApr', 'Approval Status', 'حالة الاعتماد', 'text', 'record', 5, 'Y', '{"if":[{"==":[{"var":"invhAprStatus"},"A"]},"Approved","Draft"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('inv', 'invhCrUid', 'INVH_CR_UID', 'Created By', 'أنشئ بواسطة', 'text', 'record', 10, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('inv', 'invhCrDt', 'INVH_CR_DT', 'Created On', 'تاريخ الإنشاء', 'datetime', 'record', 20, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('inv', 'invhUpdUid', 'INVH_UPD_UID', 'Updated By', 'عدّل بواسطة', 'text', 'record', 30, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('inv', 'invhUpdDt', 'INVH_UPD_DT', 'Updated On', 'تاريخ التعديل', 'datetime', 'record', 40, 'Y', 'CLAUDE');
+MERGE INTO UI_SECTION t USING DUAL ON (t.SEC_SCR_ID = 'so' AND t.SEC_ID = 'record')
+ WHEN MATCHED THEN UPDATE SET t.SEC_PARENT_ID = 'tabMore', t.SEC_TITLE_EN = 'Record Info', t.SEC_TITLE_AR = 'معلومات السجل', t.SEC_SEQ = 32, t.SEC_COLS = 3
+ WHEN NOT MATCHED THEN INSERT (SEC_SCR_ID, SEC_ID, SEC_PARENT_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID)
+   VALUES ('so', 'record', 'tabMore', 'Record Info', 'معلومات السجل', 32, 3, 'CLAUDE');
+DELETE FROM UI_FIELD WHERE FLD_SCR_ID = 'so' AND FLD_SRC = 'main' AND FLD_ID IN ('recApr', 'recDocStatus', 'sohCrUid', 'sohCrDt', 'sohUpdUid', 'sohUpdDt');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('so', 'recApr', 'Approval Status', 'حالة الاعتماد', 'text', 'record', 5, 'Y', '{"if":[{"==":[{"var":"sohAprStatus"},"A"]},"Approved","Draft"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('so', 'sohCrUid', 'SOH_CR_UID', 'Created By', 'أنشئ بواسطة', 'text', 'record', 10, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('so', 'sohCrDt', 'SOH_CR_DT', 'Created On', 'تاريخ الإنشاء', 'datetime', 'record', 20, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('so', 'sohUpdUid', 'SOH_UPD_UID', 'Updated By', 'عدّل بواسطة', 'text', 'record', 30, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('so', 'sohUpdDt', 'SOH_UPD_DT', 'Updated On', 'تاريخ التعديل', 'datetime', 'record', 40, 'Y', 'CLAUDE');
+MERGE INTO UI_SECTION t USING DUAL ON (t.SEC_SCR_ID = 'sr' AND t.SEC_ID = 'record')
+ WHEN MATCHED THEN UPDATE SET t.SEC_PARENT_ID = 'tabMore', t.SEC_TITLE_EN = 'Record Info', t.SEC_TITLE_AR = 'معلومات السجل', t.SEC_SEQ = 32, t.SEC_COLS = 3
+ WHEN NOT MATCHED THEN INSERT (SEC_SCR_ID, SEC_ID, SEC_PARENT_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID)
+   VALUES ('sr', 'record', 'tabMore', 'Record Info', 'معلومات السجل', 32, 3, 'CLAUDE');
+DELETE FROM UI_FIELD WHERE FLD_SCR_ID = 'sr' AND FLD_SRC = 'main' AND FLD_ID IN ('recApr', 'recDocStatus', 'csrhCrUid', 'csrhCrDt', 'csrhUpdUid', 'csrhUpdDt');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('sr', 'recApr', 'Approval Status', 'حالة الاعتماد', 'text', 'record', 5, 'Y', '{"if":[{"==":[{"var":"csrhAprStatus"},"A"]},"Approved","Draft"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CALC, FLD_CR_UID)
+VALUES ('sr', 'recDocStatus', 'Doc Status', 'حالة المستند', 'text', 'record', 6, 'Y', '{"if":[{"==":[{"var":"csrhStatus"},2]},"Posted",{"==":[{"var":"csrhStatus"},1]},"Confirmed","Draft"]}', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('sr', 'csrhCrUid', 'CSRH_CR_UID', 'Created By', 'أنشئ بواسطة', 'text', 'record', 10, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('sr', 'csrhCrDt', 'CSRH_CR_DT', 'Created On', 'تاريخ الإنشاء', 'datetime', 'record', 20, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('sr', 'csrhUpdUid', 'CSRH_UPD_UID', 'Updated By', 'عدّل بواسطة', 'text', 'record', 30, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_LABEL_AR, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_READONLY, FLD_CR_UID)
+VALUES ('sr', 'csrhUpdDt', 'CSRH_UPD_DT', 'Updated On', 'تاريخ التعديل', 'datetime', 'record', 40, 'Y', 'CLAUDE');
+
+-- ── The document's transaction code ("Code": ISV, SO …) shown read-only first on the Info tab, as on the old invoice
+--    and order pages (H1). ──
+UPDATE UI_FIELD SET FLD_HIDDEN = 'N', FLD_READONLY = 'Y', FLD_SEC = 'doc', FLD_SEQ = 5, FLD_LABEL_EN = 'Code', FLD_LABEL_AR = 'الرمز',
+       FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SRC = 'main' AND ((FLD_SCR_ID = 'inv' AND FLD_ID = 'invhTxnCode') OR (FLD_SCR_ID = 'so' AND FLD_ID = 'sohTxnCode'));
+
+-- ── The reference fields in the old pages' words (H8): Ref From · Ref Code · Ref No.; the invoice's delivery name. ──
+UPDATE UI_FIELD SET FLD_LABEL_EN = 'Ref From', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SRC = 'main' AND ((FLD_SCR_ID = 'inv' AND FLD_ID = 'invhRefFrom') OR (FLD_SCR_ID = 'sr' AND FLD_ID = 'csrhRefFrom'));
+UPDATE UI_FIELD SET FLD_LABEL_EN = 'Ref Code', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SRC = 'main' AND ((FLD_SCR_ID = 'inv' AND FLD_ID = 'invhRefTxnCode') OR (FLD_SCR_ID = 'sr' AND FLD_ID = 'csrhRefTxnCode'));
+UPDATE UI_FIELD SET FLD_LABEL_EN = 'Ref No.', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SRC = 'main' AND ((FLD_SCR_ID = 'inv' AND FLD_ID = 'invhRefSysId') OR (FLD_SCR_ID = 'sr' AND FLD_ID = 'csrhRefSysId'));
+UPDATE UI_FIELD SET FLD_LABEL_EN = 'Delivery Customer Name', FLD_UPD_UID = 'CLAUDE', FLD_UPD_DT = SYSDATE
+ WHERE FLD_SCR_ID = 'inv' AND FLD_SRC = 'main' AND FLD_ID = 'invhDelCustName';
+
 COMMIT;
