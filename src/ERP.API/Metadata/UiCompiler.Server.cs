@@ -23,9 +23,17 @@ public sealed partial class UiCompiler
           FROM USER_ARGUMENTS WHERE OBJECT_NAME = :name AND PACKAGE_NAME IS NULL AND DATA_LEVEL = 0 ORDER BY POSITION
         """;
 
-    /// <summary>Whether this schema has UI_FIELD.FLD_SERVER yet (db/ui/31): until it does, screens compile without it.</summary>
-    private async Task<bool> HasFieldServerAsync(CancellationToken ct) =>
-        (await _dictionary.FactsAsync(_sql, ["UI_FIELD"], ct)).TryGetValue("UI_FIELD", out var t) && t.Columns.ContainsKey("FLD_SERVER");
+    /// <summary>
+    /// The field query, with FLD_SERVER (db/ui/31) and FLD_DETAIL (db/ui/32) once this schema has them: until it does,
+    /// screens compile without them.
+    /// </summary>
+    private async Task<string> FieldsSqlAsync(CancellationToken ct)
+    {
+        var cols = (await _dictionary.FactsAsync(_sql, ["UI_FIELD"], ct)).TryGetValue("UI_FIELD", out var t) ? t.Columns : null;
+        var extra = (cols?.ContainsKey("FLD_SERVER") == true ? ", FLD_SERVER AS Server" : "")
+                  + (cols?.ContainsKey("FLD_DETAIL") == true ? ", FLD_DETAIL AS Detail" : "");
+        return FieldsSql.Replace("FLD_LIST_LABEL_AR AS ListLabelAr", "FLD_LIST_LABEL_AR AS ListLabelAr" + extra);
+    }
 
     private async Task<UiServerDef?> ServerAsync(Issues issues, string where, JsonElement? json, CancellationToken ct)
     {

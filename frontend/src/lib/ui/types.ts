@@ -51,6 +51,13 @@ export interface UiField {
   /** A value the database works out (credit limit, base-currency factor, open-period date): asked when `deps` change;
    *  "new" = only a new record's starting value. */
   server?: { when: 'always' | 'new'; deps: string[] };
+  /** A line cell's breakdown, opened under the line: rows of a table (`cols`: their headings) for a stored line, or
+   *  worked out from two fields of the line (`derive`: rate = part ÷ base). */
+  detail?: {
+    title?: LocalText; empty?: LocalText;
+    cols?: { label: LocalText; kind: string; total?: boolean }[];
+    derive?: { base: string; part: string };
+  };
   /** Picker dependencies without a lookup: item → its UOMs / name, item ← the document's location. */
   deps?: { param: string; field: string }[];
   /** Picking a value loads line source `into` from the field's pull lookup (value passed as `param`);

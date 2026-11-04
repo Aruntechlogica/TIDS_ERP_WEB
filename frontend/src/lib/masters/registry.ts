@@ -134,11 +134,25 @@ export interface GridColumn {
   total?: string;
   flag?: { on: string; off: string };
   help?: string;
+  /** The cell opens a breakdown under its line (an invoice line's tax components): see `LineDetail`. */
+  detail?: LineDetailConfig;
 }
 
 /** A document's line source, edited as a grid on the form. Rows live in form._lines[source]. */
+/** A line cell's breakdown: rows loaded for a stored line (`load`), or worked out from the line (`derive`). */
+export interface LineDetailConfig {
+  title?: string;
+  empty?: string;
+  cols?: { label: string; kind: string; total?: boolean }[];
+  derive?: { base: string; part: string };
+  /** The rows for one stored line of one stored document, in `cols` order. */
+  load?: (docId: string, rowKey: string) => Promise<unknown[][]>;
+}
+
 export interface GridConfig {
   source: string;
+  /** The line's key fields — what addresses a stored line (its detail rows). */
+  keys?: string[];
   title: string;
   columns: GridColumn[];
   minRows: number;

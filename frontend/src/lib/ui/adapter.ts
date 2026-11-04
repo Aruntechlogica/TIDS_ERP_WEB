@@ -7,7 +7,7 @@ import type { FormAction, GridConfig, MasterColumnConfig, MasterConfig, MasterFi
 import { ICON_LIBRARY } from '../menuIcons';
 import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
-import { docTypes, lookup, openReport, previewLines, screenApi, serverValue, type MenuRef } from './api';
+import { docTypes, lineDetail, lookup, openReport, previewLines, screenApi, serverValue, type MenuRef } from './api';
 import { optionText } from './lookups';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
@@ -165,6 +165,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     const lineFields = screen.fields.filter(f => f.source === src.id).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     return [{
       source: src.id,
+      keys: src.keys,
       title: t(sec.title) || src.id,
       minRows: src.minRows ?? 0,
       // A CHILD source is the record's own list (a customer's payment terms): a side-rail button, saved row by row.
@@ -201,6 +202,15 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         total: f.total,
         flag: f.flag,
         help: t(f.help) || undefined,
+        detail: f.detail && {
+          title: t(f.detail.title) || undefined,
+          empty: t(f.detail.empty) || undefined,
+          cols: f.detail.cols?.map(c => ({ label: t(c.label), kind: c.kind, total: c.total })),
+          derive: f.detail.derive,
+          load: f.detail.cols && !draft
+            ? (docId: string, rowKey: string) => lineDetail(screen.id, src.id, f.id, docId, rowKey, ref).then(r => r.rows)
+            : undefined,
+        },
       })),
       hiddenCalcs: lineFields.filter(f => f.hidden && f.calc !== undefined).map(f => ({ name: f.id, label: t(f.label), widget: f.widget, calc: f.calc })),
       // Hidden line fields are filled by the server (header copies, the hook); only seed what the user sees.

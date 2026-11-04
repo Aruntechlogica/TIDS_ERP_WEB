@@ -82,6 +82,21 @@ public static class LineValues
     public sealed record Tax(string Field, string CustCode, decimal DocSysId, string TxnType, string TxnCode, string RefFrom,
         string CompCode, DateTime Dt, string CurrCode, decimal ExgeRate, string UserId);
 
+    /// <summary>
+    /// The tax context TIDS_TAX_CALCULATE needs, from a sales document's header fields named &lt;prefix&gt;CustCode,
+    /// TxnCode, RefFrom, CompCode, Dt, CurrCode, ExgeRate (invh…, soh…, csrh…). <paramref name="refFrom"/>: when the
+    /// header has none. The engine reads the stored header by <paramref name="id"/>.
+    /// </summary>
+    public static Tax TaxOf(UiHookContext ctx, IReadOnlyDictionary<string, object?> h, decimal id, string field, string prefix,
+        string txnType, string refFrom)
+    {
+        string S(string f) => h.GetValueOrDefault(prefix + f) as string ?? "";
+        return new Tax(field, S("CustCode"), id, txnType, S("TxnCode"),
+            S("RefFrom") is { Length: > 0 } rf ? rf : refFrom, S("CompCode") is { Length: > 0 } cc ? cc : ctx.CompCode ?? "",
+            h.GetValueOrDefault(prefix + "Dt") as DateTime? ?? DateTime.Today,
+            S("CurrCode"), h.GetValueOrDefault(prefix + "ExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
+    }
+
     public static async Task ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f, Tax? tax = null)
     {
         if (lines.Count == 0) return;
@@ -255,6 +270,21 @@ public sealed class SalesOrderHook : IScreenHook
     private static readonly LineValues.Fields Cols = new("soiItemCode", "soiUomCode", "soiQty", "soiQtyLs", "soiRate", "soiDiscPerc",
         "soiFcDiscVal", "soiFcVal", "soiQtyBu");
 
+    // Live line value and tax while typing, as the old order page showed them: TIDS_TAX_CALCULATE with the invoice's
+    // context ('INV' — this database keys its tax rules on the invoice type; SalesOrderController.CalcSoLineTaxAsync).
+    // The order keeps no tax per line (OT_WP_TAX_SO writes OT_SO_TAX on save), so "soiTaxVal" is shown, not stored; it
+    // needs the stored header (the tax engine reads it by id), so a new order shows it from its first save, as before.
+    public IReadOnlySet<string> PreviewFields { get; } = new HashSet<string>(StringComparer.Ordinal) { "soiFcVal", "soiTaxVal" };
+
+    public async Task<UiFieldError?> PreviewLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+        var h = doc.Current ?? doc.Header;
+        var id = h.GetValueOrDefault("sohSysId") as decimal? ?? 0m;
+        await LineValues.ApplyAsync(ctx, lines, Cols, id > 0 ? LineValues.TaxOf(ctx, h, id, "soiTaxVal", "soh", "INV", "D") : null);
+        return null;
+    }
+
     public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
     {
         if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
@@ -287,6 +317,44 @@ public sealed class SalesReturnHook : IScreenHook
     private static readonly LineValues.Fields Cols = new("csriItemCode", "csriUomCode", "csriQty", "csriQtyLs", "csriRate", "csriDiscPerc",
         "csriFcDiscVal", "csriFcVal", "csriQtyBu");
 
+    // Live line value and tax while typing, as the old return page showed them (SalesReturnController.TaxCalc): the
+    // tax type is the transaction's OM_TXN.TXN_TYPE, a direct return's reference "DIR". The return keeps its tax in
+    // OT_CUST_SALE_RET_TAX (OT_WP_TAX_SARTN), so "csriTaxVal" is shown, not stored: worked out while typing on a
+    // stored return, and read back from the tax rows when one opens.
+    public IReadOnlySet<string> PreviewFields { get; } = new HashSet<string>(StringComparer.Ordinal) { "csriFcVal", "csriTaxVal" };
+
+    public async Task<UiFieldError?> PreviewLinesAsync(UiHookContext ctx, UiDocument doc)
+    {
+        if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
+        var h = doc.Current ?? doc.Header;
+        var id = h.GetValueOrDefault("csrhSysId") as decimal? ?? 0m;
+        foreach (var l in lines.Where(l => l.GetValueOrDefault("csriInviSysId") is not null)) l["csriQtyLs"] = 0m;
+        LineValues.Tax? tax = null;
+        if (id > 0)
+        {
+            var type = await ctx.Sql.QueryFirstOrDefaultAsync<string>("SELECT TXN_TYPE FROM OM_TXN WHERE TXN_CODE = :code",
+                new { code = h.GetValueOrDefault("csrhTxnCode") as string ?? "" });
+            tax = LineValues.TaxOf(ctx, h, id, "csriTaxVal", "csrh", type ?? "", "DIR");
+        }
+        await LineValues.ApplyAsync(ctx, lines, Cols, tax);
+        return null;
+    }
+
+    /// <summary>Each line's tax as the database wrote it (OT_CUST_SALE_RET_TAX, item rows), as the old page loaded it.</summary>
+    public async Task OnLoadAsync(UiHookContext ctx, IDictionary<string, object?> row)
+    {
+        if (!row.TryGetValue("csrhSysId", out var key) || key is not decimal id) return;
+        if (!row.TryGetValue(UiDataEngine.LinesKey, out var linesObj) || linesObj is not IDictionary<string, object?> all
+            || !all.TryGetValue("items", out var io) || io is not IEnumerable<Dictionary<string, object?>> items) return;
+        var tax = (await ctx.Sql.QueryAsync<(decimal LineId, decimal TaxVal)>(
+            """
+            SELECT CSRX_CSRI_SYS_ID AS LINEID, SUM(CSRX_TAX_VAL) AS TAXVAL FROM OT_CUST_SALE_RET_TAX
+             WHERE CSRX_CSRH_SYS_ID = :id AND CSRX_TYPE = 'I' AND CSRX_CSRI_SYS_ID IS NOT NULL GROUP BY CSRX_CSRI_SYS_ID
+            """, new { id })).ToDictionary(t => t.LineId, t => t.TaxVal);
+        foreach (var l in items)
+            l["csriTaxVal"] = l.GetValueOrDefault("csriSysId") is decimal lid && tax.TryGetValue(lid, out var t) ? t : 0m;
+    }
+
     public async Task<UiFieldError?> BeforeSaveAsync(UiHookContext ctx, UiDocument doc)
     {
         if (!doc.Lines.TryGetValue("items", out var lines) || lines.Count == 0) return null;
@@ -315,15 +383,8 @@ public sealed class InvoiceHook : IScreenHook
     private static readonly LineValues.Fields Cols = new("inviItemCode", "inviUomCode", "inviQty", "inviQtyLs", "inviRate", "inviDiscPerc",
         "inviFcDiscVal", "inviFcVal", "inviQtyBu");
 
-    /// <summary>The tax context TIDS_TAX_CALCULATE needs, from the header (it reads the stored header by its id).</summary>
-    private static LineValues.Tax TaxOf(UiHookContext ctx, IReadOnlyDictionary<string, object?> h, decimal id)
-    {
-        string S(string f) => h.GetValueOrDefault(f) as string ?? "";
-        return new LineValues.Tax("inviFcTaxVal", S("invhCustCode"), id, "INV", S("invhTxnCode"),
-            S("invhRefFrom") is { Length: > 0 } rf ? rf : "D", S("invhCompCode") is { Length: > 0 } cc ? cc : ctx.CompCode ?? "",
-            h.GetValueOrDefault("invhDt") as DateTime? ?? DateTime.Today,
-            S("invhCurrCode"), h.GetValueOrDefault("invhExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
-    }
+    private static LineValues.Tax TaxOf(UiHookContext ctx, IReadOnlyDictionary<string, object?> h, decimal id) =>
+        LineValues.TaxOf(ctx, h, id, "inviFcTaxVal", "invh", "INV", "D");
 
     // Live line value and tax while typing, as the old invoice page showed them. Tax needs the stored header (the tax
     // engine reads it by id — the delivery country), so a new invoice shows it from its first save on, as before.

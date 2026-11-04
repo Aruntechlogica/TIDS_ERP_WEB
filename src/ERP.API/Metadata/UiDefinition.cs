@@ -154,6 +154,8 @@ public sealed record UiFieldDef
     public UiPullDef? Pull { get; init; }
     /// <summary>A value the database works out from the form (FLD_SERVER): credit limit, base-currency factor, open-period date.</summary>
     public UiServerDef? Server { get; init; }
+    /// <summary>A line cell's breakdown, opened under the line (FLD_DETAIL): an invoice line's tax components.</summary>
+    public UiDetailDef? Detail { get; init; }
     public JsonElement? Options { get; init; }
     public JsonElement? VisibleRule { get; init; }
     public JsonElement? ReadOnlyRule { get; init; }
@@ -244,4 +246,30 @@ public sealed record UiServerDef
     public string When { get; init; } = "always";
     /// <summary>The fields it reads — the browser recomputes it when one of them changes.</summary>
     public IReadOnlyList<string> Deps { get; init; } = [];
+}
+
+/// <summary>One column of a line detail: the table column, its heading, how it is shown (text | code | number | money | percent), totalled or not.</summary>
+public sealed record UiDetailCol(string Column, LocalText Label, string Kind, bool Total);
+
+/// <summary>
+/// FLD_DETAIL — a line cell's breakdown, opened under the line, checked at Publish:
+///   {"from":"OT_INVOICE_TAX","where":{"INVX_INVH_SYS_ID":{"parent":"invhSysId"},"INVX_INVI_SYS_ID":{"field":"inviSysId"}},
+///    "cols":[{"col":"INVX_TAX_CODE","label":"Tax","kind":"code"},…,{"col":"INVX_TAX_VAL","label":"Value","kind":"money","total":true}],
+///    "order":"INVX_SYS_ID","empty":{"en":"No tax components yet."}}     rows of a table, for the STORED line and document
+///   {"derive":{"base":"soiFcVal","part":"soiTaxVal"},"title":…}           worked out in the browser from the line itself
+///                                                                           (rate = part ÷ base), as the old order page did
+/// Where values are default specs read from the stored rows ({"field": line field}, {"parent": header field}, {"const"},
+/// {"ctx"}, {"menu"}) — never from the browser, so a detail can only show rows of a line the user can open.
+/// </summary>
+public sealed record UiDetailDef
+{
+    public string? From { get; init; }
+    public IReadOnlyList<UiServerArg> Where { get; init; } = [];
+    public IReadOnlyList<UiDetailCol> Cols { get; init; } = [];
+    public string? Order { get; init; }
+    public LocalText? Title { get; init; }
+    public LocalText? Empty { get; init; }
+    /// <summary>A breakdown worked out from the line: its base field and the part of it shown as a rate.</summary>
+    public string? DeriveBase { get; init; }
+    public string? DerivePart { get; init; }
 }

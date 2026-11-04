@@ -135,6 +135,10 @@ export const previewLines = (screen: string, source: string, id: string | null, 
   api<LinePreview>(`/api/ui/data/${enc(screen)}/preview/${enc(source)}${id ? `?id=${enc(id)}${menuQuery(menu, '&')}` : menuQuery(menu)}`,
     { method: 'POST', body: JSON.stringify(body) });
 
+/** A stored line's breakdown (FLD_DETAIL): rows in the detail's column order. */
+export const lineDetail = (screen: string, source: string, field: string, id: string, row: string, menu?: MenuRef) =>
+  api<{ rows: unknown[][] }>(`/api/ui/data/${enc(screen)}/detail/${enc(source)}/${enc(field)}?id=${enc(id)}&row=${enc(row)}${menuQuery(menu, '&')}`);
+
 /** The document types a menu lets the user pick (empty when the menu fixes its code). */
 export const docTypes = (screen: string, menu: string) =>
   api<{ value: string; label: string }[]>(`/api/ui/data/${enc(screen)}/doc-types?menu=${enc(menu)}`);

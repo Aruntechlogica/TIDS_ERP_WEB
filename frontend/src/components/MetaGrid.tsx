@@ -2,11 +2,12 @@
 // widgets, formulas and totals come from the definition; rows live in the form's
 // _lines[source]. Formula columns show their result as the user types — the server
 // recomputes every one on save (and a hook may replace it, e.g. with PROC_CALC_VALUE).
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileDown, Filter, Keyboard, Plus, Printer, Search, Sheet, Trash2, Upload } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, FileDown, Filter, Keyboard, Plus, Printer, Search, Sheet, Trash2, Upload } from 'lucide-react';
 import ItemPicker from './ItemPicker';
 import ItemUomPicker from './ItemUomPicker';
 import PrettyDateInput from './PrettyDateInput';
+import LineDetail from './LineDetail';
 import type { GridColumn, GridConfig } from '../lib/masters/registry';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, depKey, isAbort, type DepMap } from '../lib/ui/lookups';
@@ -52,11 +53,13 @@ function parseCsv(text: string): string[][] {
 const WIDTHS: Record<string, number> = { item: 170, uom: 100, text: 170, textarea: 200, select: 130, number: 90, qty: 90, money: 110, toggle: 56, date: 140 };
 const minWidth = (c: GridColumn) => c.width ?? WIDTHS[c.widget] ?? 120;
 
-export default function MetaGrid({ grid, rows, parent, disabled, errors, onChange }: {
+export default function MetaGrid({ grid, rows, parent, disabled, errors, onChange, docId }: {
   grid: GridConfig;
   rows: Row[];
   parent: Row;
   disabled?: boolean;
+  /** The stored document these lines belong to (null while new): what a line's breakdown is read for. */
+  docId?: string | null;
   /** "rowIndex.field" → message, from the last save attempt. */
   errors?: Record<string, string>;
   onChange: (rows: Row[]) => void;
@@ -98,7 +101,24 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
     return next;
   }));
   const add = () => onChange([...rows, grid.newRow()]);
-  const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
+  const remove = (i: number) => { setDetail(null); onChange(rows.filter((_, j) => j !== i)); };
+
+  // A cell's breakdown, open under its line (one at a time, as on the old invoice page): rows read for the stored
+  // line, or worked out from the line itself. A line not saved yet has nothing stored to show.
+  const [detail, setDetail] = useState<{ i: number; col: string; rows: unknown[][] | null; error?: string } | null>(null);
+  const lineKey = (row: Row) => (grid.keys ?? []).map(k => asStr(row[k])).join('~');
+  const hasDetail = (col: GridColumn, row: Row) => !!col.detail
+    && ((!!col.detail.derive && num(shown(col, row)) !== 0) || (!!col.detail.load && !!docId && (grid.keys?.length ?? 0) > 0 && (grid.keys ?? []).every(k => asStr(row[k]) !== '')));
+  const toggleDetail = (col: GridColumn, row: Row, i: number) => {
+    if (detail?.i === i && detail.col === col.name) { setDetail(null); return; }
+    const d = col.detail!;
+    if (d.derive || !d.load || !docId) { setDetail({ i, col: col.name, rows: [] }); return; }
+    setDetail({ i, col: col.name, rows: null });
+    d.load(docId, lineKey(row))
+      .then(r => setDetail(cur => (cur?.i === i && cur.col === col.name ? { ...cur, rows: r } : cur)))
+      .catch(e => setDetail(cur => (cur?.i === i && cur.col === col.name ? { ...cur, rows: [], error: (e as Error).message } : cur)));
+  };
+  const shown = (col: GridColumn, row: Row) => (col.calc !== undefined ? cellValue(col, row, parent) : row[col.name]);
   const totals = grid.columns.filter(c => c.total === 'SUM');
 
   // Toolbar: search over every column, an optional filter row (one box per column), Excel (CSV)
@@ -208,6 +228,17 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
     // A "new only" cell (a CHILD row's key) is typed on a new row and locked once the row is stored (_key).
     const off = disabled || col.readOnly || (col.newOnly && typeof row._key === 'string');
     const bad = errors?.[`${i}.${col.name}`] ? ' border-red-400 bg-red-50/40' : '';
+    if (col.readOnly && hasDetail(col, row)) {
+      const open = detail?.i === i && detail.col === col.name;
+      const r = shown(col, row);
+      return (
+        <button type="button" onClick={() => toggleDetail(col, row, i)} title={col.detail!.title ?? 'Show the breakdown'}
+          className={`w-full flex items-center justify-end gap-1 px-2 py-1.5 text-[13px] font-medium tabular-nums ${open ? 'text-[#e11d74]' : 'text-[#2a54c0] hover:text-[#e11d74]'}`}>
+          <ChevronRight size={12} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+          {r == null || r === '' ? '—' : fmt(num(r), col.widget)}
+        </button>
+      );
+    }
     if (col.calc !== undefined && col.readOnly) {
       const r = cellValue(col, row, parent);
       return <div className="px-2 py-1.5 text-right text-[13px] tabular-nums text-slate-700">{r == null || r === '' ? '—' : fmt(num(r), col.widget)}</div>;
@@ -324,7 +355,8 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
           </thead>
           <tbody className="divide-y divide-slate-100">
             {visible.map(({ row, i }) => (
-              <tr key={i} className="align-top">
+              <Fragment key={i}>
+              <tr className={`align-top ${detail?.i === i ? 'bg-[#2a54c0]/5' : ''}`}>
                 <td className="px-2 py-2.5 text-xs text-right text-slate-400 tabular-nums">{i + 1}</td>
                 {grid.columns.map(c => <td key={c.name} className="px-1.5 py-1" style={{ minWidth: minWidth(c) }}>{render(c, row, i)}</td>)}
                 <td className="px-1 py-1.5 text-right">
@@ -335,6 +367,22 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
                   )}
                 </td>
               </tr>
+              {detail?.i === i && (() => {
+                const col = grid.columns.find(c => c.name === detail.col);
+                if (!col?.detail) return null;
+                const d = col.detail;
+                const byName = (n: string) => grid.columns.find(c => c.name === n) ?? grid.hiddenCalcs?.find(c => c.name === n);
+                const val = (n: string) => { const c = byName(n); return num(c ? shown(c, row) : row[n]); };
+                return (
+                  <tr>
+                    <td colSpan={grid.columns.length + 2} className="p-0 border-b border-slate-100">
+                      <LineDetail detail={d} rows={detail.rows} error={detail.error}
+                        derived={d.derive ? { base: val(d.derive.base), part: val(d.derive.part) } : undefined} />
+                    </td>
+                  </tr>
+                );
+              })()}
+              </Fragment>
             ))}
             {visible.length === 0 && (
               <tr><td colSpan={grid.columns.length + 2} className="px-3 py-6 text-left text-sm font-medium text-slate-500">

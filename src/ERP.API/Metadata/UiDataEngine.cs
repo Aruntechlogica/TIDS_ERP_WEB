@@ -923,8 +923,65 @@ public sealed partial class UiDataEngine
         }
         return UiDataResult.Ok(new
         {
-            lines = rows.Select(r => r is null ? null : ToClientValues(lp, r.Where(kv => hook.PreviewFields.Contains(kv.Key))
-                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal))).ToList(),
+            // A previewed field may have no column (an order line's tax, shown but kept in the tax table): sent as worked out.
+            lines = rows.Select(r => r?.Where(kv => hook.PreviewFields.Contains(kv.Key)).ToDictionary(kv => kv.Key,
+                kv => lp.ById.TryGetValue(kv.Key, out var pf) ? FromDb(pf, lp.Source.Columns[pf.Column!], kv.Value) : kv.Value,
+                StringComparer.Ordinal)).ToList(),
+        });
+    }
+
+    /// <summary>
+    /// A line cell's breakdown (FLD_DETAIL): the rows of its table for one STORED line of one stored document — the
+    /// document by its id (company-scoped like any read), the line by its key under that document. The conditions are
+    /// bound from those stored rows, never from the request, so a detail can only show what belongs to a line the user
+    /// can open. Rows come back as arrays in the detail's column order (at most 200).
+    /// </summary>
+    public async Task<UiDataResult> LineDetailAsync(UiScreenDef def, UiRequestCtx ctx, string id, string source, string fieldId,
+        string row, CancellationToken ct)
+    {
+        var f = def.Fields.FirstOrDefault(x => x.Source == source && x.Id == fieldId);
+        if (f?.Detail is not { From: { } from } d) return UiDataResult.NotFound($"'{source}.{fieldId}' has no detail.");
+        var screen = Plan(def);
+        var lp = screen.Lines.FirstOrDefault(l => l.Source.Id == source);
+        if (lp is null) return UiDataResult.NotFound($"No lines '{source}'.");
+        if (!TryKeys(screen.Main, id, out var keys)) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        var head = await LoadRawAsync(screen.Main, ctx, keys, ct);
+        if (head is null) return UiDataResult.NotFound($"No {def.Title.En} '{id}'.");
+        if (!TryKeys(lp, row, out var lineKeys)) return UiDataResult.NotFound("No such line.");
+        var (lw, lprm) = LinkWhere(lp, head);
+        AddKeyWhere(lp, lineKeys, lw, lprm);
+        var line = (await QueryRows($"SELECT {lp.SelectCols} FROM {lp.Table}{Where(lw)}", lprm, ct)).FirstOrDefault();
+        if (line is null) return UiDataResult.NotFound("No such line.");
+
+        object? Raw(SrcPlan plan, IDictionary<string, object?> raw, string field) =>
+            plan.ById.TryGetValue(field, out var pf) && raw.TryGetValue(pf.Column!, out var v) && v is not DBNull ? v : null;
+        object? Bind(JsonElement spec)
+        {
+            var p = spec.EnumerateObject().First();
+            return p.Name switch
+            {
+                "field" => Raw(lp, line, p.Value.GetString()!),
+                "parent" => Raw(screen.Main, head, p.Value.GetString()!),
+                "ctx" => ctx.Get(p.Value.GetString()!),
+                "menu" => ctx.Menu(p.Value.GetString()!),
+                _ => p.Value.ValueKind switch
+                {
+                    JsonValueKind.Number => p.Value.GetDecimal(),
+                    JsonValueKind.String => p.Value.GetString(),
+                    JsonValueKind.True => "Y",
+                    JsonValueKind.False => "N",
+                    _ => null,
+                },
+            };
+        }
+        var prm = new DynamicParameters();
+        var where = d.Where.Select((w, i) => { prm.Add($"w{i}", Bind(w.Value)); return $"{Ident(w.Name!)} = :w{i}"; }).ToList();
+        var cols = string.Join(", ", d.Cols.Select(c => Ident(c.Column)));
+        var order = d.Order is { } o ? $" ORDER BY {Ident(o)}" : "";
+        var rows = await QueryRows($"SELECT {cols} FROM {Ident(from)}{Where(where)}{order} FETCH FIRST 200 ROWS ONLY", prm, ct);
+        return UiDataResult.Ok(new
+        {
+            rows = rows.Select(r => d.Cols.Select(c => r.TryGetValue(c.Column, out var v) ? v is DBNull ? null : v is string str ? str.TrimEnd() : v : null).ToList()).ToList(),
         });
     }
 

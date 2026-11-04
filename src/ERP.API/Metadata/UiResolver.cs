@@ -196,7 +196,13 @@ public sealed class UiResolver
                     p.Window, p.Qty, p.Match, p.Button, p.Title)
                 : null,
             // Only when to ask and what it depends on: the routine / view and its arguments stay on the server.
-            f.Server is { } sv ? new ClientServer(sv.When, sv.Deps) : null);
+            f.Server is { } sv ? new ClientServer(sv.When, sv.Deps) : null,
+            // The headings only: the table, its columns and conditions stay on the server.
+            f.Detail is { } dt
+                ? new ClientDetail(dt.Title, dt.Empty,
+                    dt.From is null ? null : dt.Cols.Select(c => new ClientDetailCol(c.Label, c.Kind, c.Total)).ToList(),
+                    dt.DeriveBase is { } db && dt.DerivePart is { } dp ? new ClientDerive(db, dp) : null)
+                : null);
     }
 }
 
@@ -215,9 +221,14 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
     int Span, bool Required, object? ReadOnly, bool Hidden, bool Upper, int? MaxLength, decimal? Min, decimal? Max, string? Pattern,
     string? Format, LocalText? Placeholder, LocalText? Help, JsonElement? Default, string? MirrorFrom, ClientLookup? Lookup,
     JsonElement? Options, ClientRules? Rules, JsonElement? Calc, ClientFlag? Flag, ClientList? List, bool Searchable, string? Total,
-    JsonElement? Deps, ClientPull? Pull, ClientServer? Server = null);
+    JsonElement? Deps, ClientPull? Pull, ClientServer? Server = null, ClientDetail? Detail = null);
 
 internal sealed record ClientServer(string When, IReadOnlyList<string> Deps);
+
+/// <summary>A line cell's breakdown: its headings (rows from GET …/detail/{source}/{field}?id=&amp;row=), or what to derive it from.</summary>
+internal sealed record ClientDetail(LocalText? Title, LocalText? Empty, IReadOnlyList<ClientDetailCol>? Cols, ClientDerive? Derive);
+internal sealed record ClientDetailCol(LocalText Label, string Kind, bool Total);
+internal sealed record ClientDerive(string Base, string Part);
 
 /// <summary>Rows come from GET /api/ui/lookup/{screen}/{field}?pull=true&amp;{param}=value; map: line field → extras index.
 /// Window: the lines are ticked in a pull window (Button opens it), Qty capped at what the reference has, Match merges repeats.</summary>

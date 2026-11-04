@@ -71,6 +71,12 @@ public class UiDataController : ControllerBase
         [FromBody] Dictionary<string, JsonElement> body, CancellationToken ct) =>
         Run(scrId, menu, (def, _, ctx) => _engine.PreviewLinesAsync(def, ctx, id, source, body, ct), ct);
 
+    /// <summary>A stored line's breakdown (FLD_DETAIL) — an invoice line's tax components. <c>id</c>: the document; <c>row</c>: the line's key.</summary>
+    [HttpGet("data/{scrId}/detail/{source}/{fieldId}")]
+    public Task<IActionResult> LineDetail(string scrId, string source, string fieldId, [FromQuery] string id, [FromQuery] string row,
+        [FromQuery] string? menu, CancellationToken ct) =>
+        Run(scrId, menu, (def, _, ctx) => _engine.LineDetailAsync(def, ctx, id, source, fieldId, row, ct), ct);
+
     /// <summary>A field's server value (FLD_SERVER) for the form as it stands — body: the form's values by field id.</summary>
     [HttpPost("data/{scrId}/value/{fieldId}")]
     public Task<IActionResult> ServerValue(string scrId, string fieldId, [FromQuery] string? menu,

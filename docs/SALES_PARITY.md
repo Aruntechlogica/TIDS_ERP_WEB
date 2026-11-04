@@ -44,7 +44,7 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H9 | Item Pull window (invoice ← order lines; return ← invoice lines) | ✅ | `FLD_PULL` `"window": true` |
 | H10 | Quick attach without leaving the document: customer to division (with salesman and credit limit), a term, a currency, a salesman | 🔧 | "add" on a dropdown opens a small metadata form, then reloads the list |
 | H11 | Credit limit card (PROC_GLMINUSCUR_VAL, by division when one is picked) | ✅ | server value (`FLD_SERVER`, procedure OUT) in the totals card, shown once a customer is picked — `sales_totals.sql` |
-| H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | ✅ inv · ⚠️ so/sr | Gross / Disc. / Tax / Net rows (hidden line formulas totalled), the same × the GET_LC_AMT factor (server value) as "(AED)" rows shown only for another currency. **Open:** the order's and return's *Tax* row — their tax lives in trigger-written tax tables; needs the Tax behaviour set on those tables (checked on ERPTIDS) |
+| H12 | Totals in document currency **and** base currency (GET_LC_AMT); one column when they are the same | ✅ | Gross / Disc. / Tax / Net rows (line formulas totalled), the same × the GET_LC_AMT factor (server value) as "(AED)" rows shown only for another currency. The order's and return's Tax Amount and Net Amount total their lines' Tax (I3), as the old pages did — `sales_totals.sql`, `sales_line_tax.sql` |
 | H13 | A new document's date is the last day of the open accounting month (OM_COMP_PARAMETER `CPMTH`) when today is past it | ✅ | server value `"when":"new"` from view `UI_V_OPEN_PERIOD` (db/ui/31); the old page did this on the invoice only |
 | H14 | Dates shown as dd-Mon-yyyy | ✅ | `PrettyDateInput` on every date field and grid cell; list dates too |
 | H15 | Required fields: message under the field; first one revealed on its tab | ✅ | |
@@ -60,8 +60,8 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 |---|---|---|---|
 | I1 | Item picker with location stock; UOM picker; description fill | ✅ | |
 | I2 | Gross, Disc % / Disc value (value wins), net, live | ✅ | `FLD_CALC` |
-| I3 | Tax per line, live while typing (TIDS_TAX_CALCULATE) | ✅ inv | `POST api/ui/data/{scr}/preview/{source}` runs the screen hook's own line computation (InvoiceHook: PROC_CALC_VALUE + TIDS_TAX_CALCULATE) in a rolled-back transaction; the form asks 0.5 s after the typed cells or the header change and fills Value / Tax by row. As on the old page, tax needs the stored header, so a new invoice shows it from its first save. SO / SR: no line tax on their old pages either |
-| I4 | Tax / VAT breakdown under a line (OT_*_TAX components) | 🔧 | line detail rows from a lookup |
+| I3 | Tax per line, live while typing (TIDS_TAX_CALCULATE); each line's Total (value + tax); tax filled in when a stored document opens | ✅ | `POST api/ui/data/{scr}/preview/{source}` runs the screen hook's own line computation (PROC_CALC_VALUE + TIDS_TAX_CALCULATE, in the context each old page used: invoice `INV`; order `INV` too, as SalesOrderController did; return the transaction's `OM_TXN.TXN_TYPE`, reference `DIR`) in a rolled-back transaction. The form asks 0.5 s after the typed cells or the header change and fills Value / Tax by row; a stored document as it opens fills only what its lines lack, as the old pages did (the order keeps no tax per line; an invoice line saved with none). Tax needs the stored header, so a new document shows it from its first save — as before. Grid: … Rate · FOC · Disc % · Disc Val · Value · Tax · Total, the old order. The return's line tax is read from OT_CUST_SALE_RET_TAX when it opens — `sales_line_tax.sql` |
+| I4 | Tax / VAT breakdown under a line, opened by clicking its Tax | ✅ | `FLD_DETAIL` (db/ui/32): the invoice line's OT_INVOICE_TAX components (code, rate, taxable, GL account, value and AED value, totals), the return's OT_CUST_SALE_RET_TAX (new — the old return page had none), the order's one derived row (rate = tax ÷ value), as its old page — `sales_line_detail.sql` |
 | I5 | Keyboard: Enter moves cell to cell, Enter on the last cell adds a line; Alt+N add, Alt+E export, Alt+P print; shortcuts help | ✅ | `MetaGrid` keyboard and shortcuts panel |
 | I6 | Export, Import CSV, Print | ✅ | |
 | I7 | Download an import template | ✅ | `MetaGrid` toolbar |
@@ -79,8 +79,18 @@ metadata capability, so Purchase, Inventory and Accounts get it too; the Sales s
 | H11–H13 | `FLD_SERVER` (db/ui/31): `UiCompiler.Server.cs` checks it at publish, `UiDataEngine.ServerValueAsync` runs it (rolled back), `POST /api/ui/data/{scr}/value/{field}`, the form asks when its fields change | `sales_totals.sql` |
 | H14, H18, H20, I5, I7 | `PrettyDateInput`, `Reporting/ReportTemplate.cs` + `$label` rule, dirty tracker in `MasterForm`, `MetaGrid` keyboard / template | `sales_parity.sql` (print label) |
 | H9 | `FLD_PULL` window (`PullWindow.tsx`) | `inv_item_pull.sql`, `sales_parity.sql` |
+| I3 | `IScreenHook.PreviewFields` / `PreviewLinesAsync` (inv, so, sr hooks; `LineValues.TaxOf`), `UiDataEngine.PreviewLinesAsync`, `POST /api/ui/data/{scr}/preview/{source}`; `lib/ui/preview.ts` and the preview effect in `MasterForm` | `sales_line_tax.sql` |
+| I4 | `FLD_DETAIL` (db/ui/32): `UiCompiler.Detail.cs` checks it at publish, `UiDataEngine.LineDetailAsync` reads it (bound from the stored line and document only), `GET /api/ui/data/{scr}/detail/{source}/{field}?id=&row=`; `LineDetail.tsx` under the `MetaGrid` row | `sales_line_detail.sql` |
 
-Tests: `UiListCalcTests`, `UiRowKeysTests`, `UiPullDefTests` (API); `listView.test.ts`, `pull.test.ts` (frontend).
+Tests: `UiListCalcTests`, `UiRowKeysTests`, `UiPullDefTests` (API); `listView.test.ts`, `pull.test.ts`, `preview.test.ts` (frontend).
+
+## Database, in this order (once the API with these changes is live)
+
+1. `db/ui/31_UI_FIELD_SERVER.sql`, `db/ui/32_UI_FIELD_DETAIL.sql` — additive columns; until they run, screens serve as before.
+2. `db/ui/seed/sales_parity.sql`, `sales_totals.sql`, `sales_line_tax.sql`, `sales_line_detail.sql` (re-runnable; after
+   `inv.sql` / `so.sql` / `sr.sql` and `inv_item_pull.sql` if those are re-run).
+3. Publish `inv`, `so`, `sr` (Screen Designer → Publish, or `POST /api/ui/admin/screens/{id}/publish`). Publish checks
+   every routine, table and column these name, and says which one is missing if any.
 
 ## Acceptance on the live database (old page beside the new)
 
@@ -94,6 +104,8 @@ Run with a normal user on company 001, the same documents open in the old page (
    filled; rate filled; required-field messages.
 4. From a sales order: header filled; Item Pull lists the open lines; quantities capped; a second pull adds to the row.
 5. Save (dry run first as SuperAdmin), then reopen: lines, values, tax and totals equal the old page's for the same input.
+   Change a quantity: the line's Tax and Total and the totals card follow within a second. Click a line's Tax: its
+   components open under it (invoice, return) or its rate (order).
 6. Confirm; the document locks; Print opens the PDF.
 7. Sales Return against an invoice: Item Pull of returnable lines; over-return refused with the trigger's message.
 8. Sales Order: create, edit, approve status in the list.

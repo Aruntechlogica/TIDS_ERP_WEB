@@ -584,10 +584,12 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverKey, loading, serverFields]);
 
-  // Live line values (an invoice line's value and tax): the screen's hook works them out on the server when the typed
-  // cells or the header change — the old invoice page asked TIDS_TAX_CALCULATE line by line. The form as loaded keeps
-  // its stored values; an answer is merged only into rows that still hold what was sent, and an untouched loaded row
-  // takes it too, so it doesn't count as an unsaved change. A grid the server says "off" for is not asked again.
+  // Live line values (a line's value and tax): the screen's hook works them out on the server when the typed cells or
+  // the header change — the old invoice / order / return pages asked TIDS_TAX_CALCULATE line by line. A stored document
+  // as it opens fills only what its lines lack (an order's tax, which no line stores; an invoice line saved with none),
+  // as the old pages did; a blank form waits for input. An answer is merged only into rows that still hold what was
+  // sent, and an untouched loaded row takes it too, so it doesn't count as an unsaved change. A grid the server says
+  // "off" for is not asked again.
   const previewGrids = useMemo(() => (config.grids ?? []).filter(g => g.preview && !g.child), [config.grids]);
   const headerTyped = useMemo(() => config.fields.filter(f => f.calc === undefined && !f.server && f.disabled !== true).map(f => f.name), [config.fields]);
   const previewKey = previewGrids.length === 0 || loading ? ''
@@ -596,7 +598,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const previewOff = useRef(new Set<string>());
   useEffect(() => {
     if (!previewKey || locked) return;
-    if (previewAsked.current === null) { previewAsked.current = previewKey; return; }   // as loaded / blank
+    const opening = previewAsked.current === null;
+    if (opening && !isEdit) { previewAsked.current = previewKey; return; }
     if (previewAsked.current === previewKey) return;
     const t = setTimeout(() => {
       previewAsked.current = previewKey;
@@ -608,15 +611,15 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           setForm(prev => {
             const rows = ((prev._lines ?? {}) as Lines)[g.source] ?? [];
             if (!sameInput(g, rows, sent)) return prev;   // edited meanwhile: the next answer applies
-            const merged = mergePreview(rows, r.lines);
+            const merged = mergePreview(rows, r.lines, opening);
             if (merged === rows) return prev;
             const was = ((original.current._lines ?? {}) as Lines)[g.source];
-            if (was) original.current = { ...original.current, _lines: { ...(original.current._lines as Lines), [g.source]: patchLoaded(g, was, rows, r.lines) } };
+            if (was) original.current = { ...original.current, _lines: { ...(original.current._lines as Lines), [g.source]: patchLoaded(g, was, rows, r.lines, opening) } };
             return { ...prev, _lines: { ...((prev._lines ?? {}) as Lines), [g.source]: merged } };
           });
         }).catch(() => { /* the line keeps what it shows; the save works it out again */ });
       }
-    }, 500);
+    }, opening ? 0 : 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey, locked]);
@@ -744,6 +747,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         if (isEdit) {
           const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
           original.current = fresh;
+          previewAsked.current = null;   // reloaded: its lines fill only what they lack
           setForm(fresh);
         }
         return;
@@ -771,6 +775,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         try {
           const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
           original.current = fresh;
+          previewAsked.current = null;   // reloaded: its lines fill only what they lack
           setForm(fresh);
         } catch { /* keep current form */ }
         setSaving(false);
@@ -1071,7 +1076,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
             <span className="flex-1 h-px bg-slate-100" />
             {pullButtons(g.source)}
           </div>
-          <MetaGrid grid={g} rows={lines[g.source] ?? []} parent={form} disabled={locked} errors={gridErr[g.source]}
+          <MetaGrid grid={g} rows={lines[g.source] ?? []} parent={form} disabled={locked} docId={isEdit ? routeId : null} errors={gridErr[g.source]}
             onChange={rows => setLines(g.source, rows)} />
         </Fragment>
       ))}
@@ -1290,7 +1295,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
                 </div>
               </div>
               <div className="flex-1 min-h-0 overflow-auto p-4">
-                <MetaGrid grid={openGrid} rows={lines[openGrid.source] ?? []} parent={form} disabled={locked} errors={gridErr[openGrid.source]}
+                <MetaGrid grid={openGrid} rows={lines[openGrid.source] ?? []} parent={form} disabled={locked} docId={isEdit ? routeId : null} errors={gridErr[openGrid.source]}
                   onChange={rows => setLines(openGrid.source, rows)} />
               </div>
               <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/60">
@@ -1443,7 +1448,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
               <button onClick={() => setRailOpen(null)} className="h-9 w-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-700"><X size={18} /></button>
             </div>
             <div className="flex-1 min-h-0 overflow-auto p-4">
-              <MetaGrid grid={openRail} rows={lines[openRail.source] ?? []} parent={form} disabled={locked} errors={gridErr[openRail.source]}
+              <MetaGrid grid={openRail} rows={lines[openRail.source] ?? []} parent={form} disabled={locked} docId={isEdit ? routeId : null} errors={gridErr[openRail.source]}
                 onChange={rows => setLines(openRail.source, rows)} />
             </div>
             <div className="flex items-center justify-between gap-4 px-6 py-4 border-t border-slate-100 bg-slate-50/60">

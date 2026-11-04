@@ -16,17 +16,20 @@ export function sameInput(grid: GridConfig, a: Row[], b: Row[]): boolean {
   return JSON.stringify(previewInput(grid, a)) === JSON.stringify(previewInput(grid, b));
 }
 
+const isEmpty = (v: unknown) => v === null || v === undefined || v === '' || v === 0;
+
 /**
  * The rows with the previewed fields merged in, by index. A row the server couldn't read yet (null) keeps what it
- * has, and so does a field it left empty (a new invoice's tax, worked out from its first save); the same array comes
- * back when nothing changed, so React sees no update.
+ * has, and so does a field it left empty (a new invoice's tax, worked out from its first save); `onlyEmpty` fills
+ * only fields the row lacks (a stored document as it opens). The same array comes back when nothing changed, so
+ * React sees no update.
  */
-export function mergePreview(rows: Row[], preview: (Row | null)[]): Row[] {
+export function mergePreview(rows: Row[], preview: (Row | null)[], onlyEmpty = false): Row[] {
   let changed = false;
   const out = rows.map((r, i) => {
     const p = preview[i];
     if (!p) return r;
-    const diff = Object.entries(p).filter(([k, v]) => v !== null && v !== undefined && r[k] !== v);
+    const diff = Object.entries(p).filter(([k, v]) => !isEmpty(v) && r[k] !== v && (!onlyEmpty || isEmpty(r[k])));
     if (diff.length === 0) return r;
     changed = true;
     return { ...r, ...Object.fromEntries(diff) };
@@ -38,8 +41,8 @@ export function mergePreview(rows: Row[], preview: (Row | null)[]): Row[] {
  * The loaded rows, patched with a preview where a row still matches the one on screen — values the server works out
  * aren't the user's edits, so an untouched line doesn't make the form "unsaved".
  */
-export function patchLoaded(grid: GridConfig, loaded: Row[], onScreen: Row[], preview: (Row | null)[]): Row[] {
+export function patchLoaded(grid: GridConfig, loaded: Row[], onScreen: Row[], preview: (Row | null)[], onlyEmpty = false): Row[] {
   const typed = previewInput(grid, onScreen).map(r => JSON.stringify(r));
   const was = previewInput(grid, loaded).map(r => JSON.stringify(r));
-  return mergePreview(loaded, loaded.map((_, i) => (i < typed.length && typed[i] === was[i] ? preview[i] ?? null : null)));
+  return mergePreview(loaded, loaded.map((_, i) => (i < typed.length && typed[i] === was[i] ? preview[i] ?? null : null)), onlyEmpty);
 }

@@ -32,6 +32,11 @@ describe('mergePreview', () => {
   it('leaves a field the server left empty as it is', () => {
     expect(mergePreview([{ inviFcVal: 1, inviFcTaxVal: 0.25 }], [{ inviFcVal: 2, inviFcTaxVal: null }])).toEqual([{ inviFcVal: 2, inviFcTaxVal: 0.25 }]);
   });
+  it('as a document opens, fills only what a line lacks', () => {
+    const loaded = [{ inviFcVal: 10, inviFcTaxVal: 0 }, { inviFcVal: 20, inviFcTaxVal: 1 }];
+    expect(mergePreview(loaded, [{ inviFcVal: 11, inviFcTaxVal: 0.5 }, { inviFcVal: 21, inviFcTaxVal: 1.05 }], true))
+      .toEqual([{ inviFcVal: 10, inviFcTaxVal: 0.5 }, loaded[1]]);
+  });
   it('returns the same array when nothing changed', () => {
     expect(mergePreview(rows, [{ inviFcTaxVal: 0 }, null])).toBe(rows);
     expect(mergePreview(rows, [])).toBe(rows);
