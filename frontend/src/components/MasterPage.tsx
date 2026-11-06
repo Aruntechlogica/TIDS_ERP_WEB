@@ -872,10 +872,10 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     const value = asStr(form[pullField.name]);
     const picked = lookupOptsRef.current[pullField.name]?.find(o => o.value === value);
     return (
-      <PullWindow title={w.title} subtitle={`${pullField.label} ${picked?.label ?? value}`} grid={pullGrid} parent={form} qty={w.qty}
+      <PullWindow title={w.title} subtitle={`${pullField.label} ${picked?.label ?? value}`} grid={pullGrid} parent={form} qty={w.qty} qtyLs={w.qtyLs}
         load={() => pull.load(value)} onClose={() => setPulling(null)}
         onApply={rows => {
-          setLines(pullGrid.source, mergePulled(lines[pullGrid.source] ?? [], rows, { qty: w.qty, match: w.match, newRow: pullGrid.newRow }));
+          setLines(pullGrid.source, mergePulled(lines[pullGrid.source] ?? [], rows, { qty: w.qty, qtyLs: w.qtyLs, match: w.match, newRow: pullGrid.newRow }));
           setPulling(null);
           setItemsOpen(pullGrid.source);   // show what arrived (the document layout's items popup)
         }} />

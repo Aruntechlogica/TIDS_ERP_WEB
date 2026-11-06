@@ -35,6 +35,7 @@ END;
 @@master_menu_links.sql
 @@master_children.sql
 @@inv_item_pull.sql
+@@inv_pull_units.sql
 
 -- What changed, to check before publishing.
 SELECT MS_MENU_ID, MS_SCR_ID, MS_ACTIVE FROM UI_MENU_SCREEN WHERE MS_MENU_ID IN ('PHHT2', 'PHHT3', 'PHHT4', 'PHHT5', 'PHHT7') ORDER BY MS_MENU_ID;

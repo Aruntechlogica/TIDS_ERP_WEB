@@ -16,13 +16,13 @@ export interface PullRow { line: Row; max: number | null; qty: number; picked: b
 /**
  * The window's starting rows. With a qty field, the reference's mapped quantity is both what is still
  * available and the starting qty, and lines with nothing left are not offered (the reference view
- * normally leaves them out already).
+ * normally leaves them out already). A line with only loose units left (`qtyLs`) is still offered.
  */
-export function pullRows(lines: Row[], qty?: string): PullRow[] {
+export function pullRows(lines: Row[], qty?: string, qtyLs?: string): PullRow[] {
   if (!qty) return lines.map(line => ({ line, max: null, qty: 0, picked: false }));
   return lines
     .map(line => ({ line, max: num(line[qty]), qty: num(line[qty]), picked: false }))
-    .filter(r => (r.max ?? 0) > 0);
+    .filter(r => (r.max ?? 0) > 0 || (qtyLs !== undefined && num(r.line[qtyLs]) > 0));
 }
 
 /** A typed quantity, kept between 0 and what the reference still has. */
@@ -32,11 +32,11 @@ export const clampQty = (value: unknown, max: number | null): number => {
 };
 
 /** Why the picked rows can't be pulled yet, or null. */
-export function pullProblem(rows: PullRow[], qty: string | undefined, label: (r: PullRow) => string): string | null {
+export function pullProblem(rows: PullRow[], qty: string | undefined, label: (r: PullRow) => string, qtyLs?: string): string | null {
   const picked = rows.filter(r => r.picked);
   if (picked.length === 0) return 'Tick at least one line.';
   if (!qty) return null;
-  const zero = picked.find(r => !(r.qty > 0));
+  const zero = picked.find(r => !(r.qty > 0) && !(qtyLs !== undefined && num(r.line[qtyLs]) > 0));
   if (zero) return `${label(zero)}: enter a quantity above 0.`;
   const over = picked.find(r => r.max !== null && r.qty > r.max);
   return over ? `${label(over)}: only ${over.max} left.` : null;
@@ -53,7 +53,7 @@ export function pickedLines(rows: PullRow[], qty?: string): Row[] {
  * old Item Pull did. Rows still as blank as a fresh row (the empty first line a new document starts with)
  * make way for the pulled ones. New rows start from `newRow()`, so the grid's defaults still apply.
  */
-export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; match?: string; newRow: () => Row }): Row[] {
+export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; qtyLs?: string; match?: string; newRow: () => Row }): Row[] {
   const fresh = opts.newRow();
   const keys = new Set(picked.flatMap(p => Object.keys(p)));
   const isBlank = (r: Row) => [...keys].every(k => empty(r[k]) || String(r[k]) === String(fresh[k] ?? ''));
@@ -64,6 +64,7 @@ export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; ma
       : -1;
     if (at >= 0) {
       if (opts.qty) out[at] = { ...out[at], [opts.qty]: num(out[at][opts.qty]) + num(p[opts.qty]) };
+      if (opts.qtyLs) out[at] = { ...out[at], [opts.qtyLs]: num(out[at][opts.qtyLs]) + num(p[opts.qtyLs]) };
     } else {
       out.push({ ...opts.newRow(), ...p });
     }

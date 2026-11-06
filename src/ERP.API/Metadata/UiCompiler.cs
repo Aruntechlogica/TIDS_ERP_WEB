@@ -356,13 +356,14 @@ public sealed partial class UiCompiler
                     }
                     // The pull window: lines are ticked in a popup, their quantity capped at what the reference has left.
                     var window = pj.TryGetProperty("window", out var wv) && wv.ValueKind == JsonValueKind.True;
-                    var (qtyFld, matchFld) = (Str(pj, "qty"), Str(pj, "match"));
+                    var (qtyFld, qtyLsFld, matchFld) = (Str(pj, "qty"), Str(pj, "qtyLs"), Str(pj, "match"));
                     var (button, title) = (PullText(issues, where, pj, "button"), PullText(issues, where, pj, "title"));
-                    if (!window && (qtyFld is not null || matchFld is not null || button is not null || title is not null))
-                        issues.Warn(where, "pull qty, match, button and title only apply with \"window\": true");
+                    if (!window && (qtyFld is not null || qtyLsFld is not null || matchFld is not null || button is not null || title is not null))
+                        issues.Warn(where, "pull qty, qtyLs, match, button and title only apply with \"window\": true");
                     if (qtyFld is not null && !map.ContainsKey(qtyFld)) issues.Error(where, $"pull qty '{qtyFld}' must be one of the line fields the pull maps");
+                    if (qtyLsFld is not null && (qtyFld is null || !map.ContainsKey(qtyLsFld))) issues.Error(where, $"pull qtyLs '{qtyLsFld}' needs a qty, and must be one of the line fields the pull maps");
                     if (matchFld is not null && !map.ContainsKey(matchFld)) issues.Error(where, $"pull match '{matchFld}' must be one of the line fields the pull maps");
-                    pull = new UiPullDef(into, plk, prm, map, window, qtyFld, matchFld, button, title);
+                    pull = new UiPullDef(into, plk, prm, map, window, qtyFld, matchFld, button, title, qtyLsFld);
                 }
             }
             var visible = Json(issues, $"{where} visible rule", f.VisibleRule);

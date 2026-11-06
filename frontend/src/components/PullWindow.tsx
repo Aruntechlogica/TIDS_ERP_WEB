@@ -16,7 +16,7 @@ const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
 const fmt = (v: unknown, widget: string) =>
   num(v).toLocaleString(undefined, widget === 'money' ? { minimumFractionDigits: 2, maximumFractionDigits: 3 } : { maximumFractionDigits: 3 });
 
-export default function PullWindow({ title, subtitle, grid, parent, qty, load, onClose, onApply }: {
+export default function PullWindow({ title, subtitle, grid, parent, qty, qtyLs, load, onClose, onApply }: {
   title: string;
   subtitle: string;
   grid: GridConfig;
@@ -24,6 +24,8 @@ export default function PullWindow({ title, subtitle, grid, parent, qty, load, o
   parent: Row;
   /** The editable quantity column. */
   qty?: string;
+  /** The loose quantity that comes with it. */
+  qtyLs?: string;
   load: () => Promise<Row[]>;
   onClose: () => void;
   onApply: (lines: Row[]) => void;
@@ -34,7 +36,7 @@ export default function PullWindow({ title, subtitle, grid, parent, qty, load, o
   // Loaded once, when the window opens: what is left on the reference is read fresh each time it is opened.
   useEffect(() => {
     let live = true;
-    load().then(lines => { if (live) setRows(pullRows(lines, qty)); }).catch(e => { if (live) { setErr((e as Error).message); setRows([]); } });
+    load().then(lines => { if (live) setRows(pullRows(lines, qty, qtyLs)); }).catch(e => { if (live) { setErr((e as Error).message); setRows([]); } });
     return () => { live = false; };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -57,7 +59,7 @@ export default function PullWindow({ title, subtitle, grid, parent, qty, load, o
   const toggleAll = () => setRows(rs => (rs ?? []).map(r => ({ ...r, picked: !allPicked })));
 
   const apply = () => {
-    const problem = pullProblem(list, qty, label);
+    const problem = pullProblem(list, qty, label, qtyLs);
     if (problem) { setErr(problem); return; }
     onApply(pickedLines(list, qty));
   };

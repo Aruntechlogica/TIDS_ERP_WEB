@@ -58,6 +58,8 @@ export interface UiField {
     window?: boolean;
     /** The editable quantity column, capped at the reference's mapped quantity. */
     qty?: string;
+    /** The loose quantity that travels with `qty` (a line can have only loose units left). */
+    qtyLs?: string;
     /** A pulled line whose value of this field is already on the grid adds to that row. */
     match?: string;
     button?: LocalText;

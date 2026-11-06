@@ -192,7 +192,7 @@ public sealed class UiResolver
             lookup is null ? f.LookupDeps : null,   // dependencies of a picker without a lookup (item / UOM / item name)
             f.Pull is { } p && def.Lookups.FirstOrDefault(l => l.Id == p.Lookup) is { } pl
                 ? new ClientPull(p.Into, p.Param, p.Map.ToDictionary(kv => kv.Key, kv => pl.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal),
-                    p.Window, p.Qty, p.Match, p.Button, p.Title)
+                    p.Window, p.Qty, p.Match, p.Button, p.Title, p.QtyLs)
                 : null);
     }
 }
@@ -217,7 +217,7 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
 /// <summary>Rows come from GET /api/ui/lookup/{screen}/{field}?pull=true&amp;{param}=value; map: line field → extras index.
 /// Window: the lines are ticked in a pull window (Button opens it), Qty capped at what the reference has, Match merges repeats.</summary>
 internal sealed record ClientPull(string Into, string Param, IReadOnlyDictionary<string, int> Map,
-    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null);
+    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null, string? QtyLs = null);
 
 /// <summary>MaxRows: a searched (NONE) list that comes back this full may have more rows — the browser then asks the server as the
 /// user types. Display: how an option reads, when not "CODE - NAME".</summary>

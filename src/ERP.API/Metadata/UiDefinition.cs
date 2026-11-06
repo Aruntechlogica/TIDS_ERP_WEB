@@ -72,7 +72,7 @@ public sealed record UiLinkDef(string Column, string ParentColumn);
 /// reference still has — and a pulled line whose <see cref="Match"/> value is already on the grid adds to
 /// that row instead of repeating it (a Sales Invoice's "Item Pull" from its Sales Order).</summary>
 public sealed record UiPullDef(string Into, string Lookup, string Param, IReadOnlyDictionary<string, string> Map,
-    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null);
+    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null, string? QtyLs = null);
 
 public sealed record UiOrderDef(string Field, bool Desc);
 

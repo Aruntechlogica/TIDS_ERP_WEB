@@ -57,7 +57,8 @@ public sealed record UiFieldError(string? Field, string Message);
 /// FN_GET_QTY_BU, gross from PROC_CALC_VALUE (it knows each item's UOM conversion and loose
 /// quantity; rounded to 3), discount by value — which wins — or percent, value = gross − discount.
 /// The controllers made two calls per line; here every line is computed in ONE PL/SQL block, and
-/// a line whose procedure fails falls back exactly as before (qty, qty × rate).
+/// a line whose procedure fails falls back exactly as before (qty, qty × rate). A failed tax calculation
+/// is different: zero tax would look like a tax-free line, so it comes back to the caller as a message.
 /// </summary>
 public static class LineValues
 {
@@ -73,9 +74,10 @@ public static class LineValues
     public sealed record Tax(string Field, string CustCode, decimal DocSysId, string TxnType, string TxnCode, string RefFrom,
         string CompCode, DateTime Dt, string CurrCode, decimal ExgeRate, string UserId);
 
-    public static async Task ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f, Tax? tax = null)
+    /// <returns>Why a line's tax couldn't be calculated, or null. Only with <paramref name="tax"/>.</returns>
+    public static async Task<string?> ApplyAsync(UiHookContext ctx, IReadOnlyList<Dictionary<string, object?>> lines, Fields f, Tax? tax = null)
     {
-        if (lines.Count == 0) return;
+        if (lines.Count == 0) return null;
         static decimal D(object? v) => v is decimal d ? d : 0m;
         var block = new System.Text.StringBuilder("BEGIN\n");
         var p = new Dapper.DynamicParameters();
@@ -105,11 +107,12 @@ public static class LineValues
                 p.Add($"dv{i}", l.GetValueOrDefault(f.DiscVal) as decimal?, System.Data.DbType.Decimal);
                 p.Add($"dp{i}", D(l.GetValueOrDefault(f.DiscPerc)));
                 p.Add($"t{i}", dbType: System.Data.DbType.Decimal, direction: System.Data.ParameterDirection.Output);
+                p.Add($"te{i}", dbType: System.Data.DbType.String, direction: System.Data.ParameterDirection.Output, size: 400);
                 block.Append($"    g := ROUND(NVL(g, :q{i} * :r{i}), 3);\n");
                 block.Append($"    d := CASE WHEN :dv{i} > 0 THEN ROUND(:dv{i}, 3) ELSE ROUND(g * :dp{i} / 100, 3) END;\n");
                 block.Append($"    BEGIN :t{i} := NVL(TIDS_TAX_CALCULATE(:tc_cust, NULL, :tc_doc, 'I', 'INSERT', :tc_type, :tc_txn, :i{i},\n");
                 block.Append($"        NVL(bu, :q{i}), g, d, g - d, 0, 0, :tc_uid, :tc_ref, 0, 0, :tc_comp, :tc_dt, :tc_curr, :tc_rate), 0);\n");
-                block.Append($"    EXCEPTION WHEN OTHERS THEN :t{i} := 0; END;\n");
+                block.Append($"    EXCEPTION WHEN OTHERS THEN :t{i} := 0; :te{i} := SUBSTR(SQLERRM, 1, 300); END;\n");
             }
             block.Append("  END;\n");
         }
@@ -130,6 +133,10 @@ public static class LineValues
             l[f.Value] = gross - discVal;
             if (tax is not null) l[tax.Field] = Math.Round(p.Get<decimal?>($"t{i}") ?? 0m, 3, MidpointRounding.AwayFromZero);
         }
+        if (tax is not null)
+            for (var i = 0; i < lines.Count; i++)
+                if (p.Get<string?>($"te{i}") is { Length: > 0 } failed) return $"Line {i + 1}: the tax could not be calculated ({failed}).";
+        return null;
     }
 }
 
@@ -315,7 +322,7 @@ public sealed class InvoiceHook : IScreenHook
         var tax = new LineValues.Tax("inviFcTaxVal", S("invhCustCode"), id, "INV", S("invhTxnCode"),
             S("invhRefFrom") is { Length: > 0 } rf ? rf : "D", S("invhCompCode"), h.GetValueOrDefault("invhDt") as DateTime? ?? DateTime.Today,
             S("invhCurrCode"), h.GetValueOrDefault("invhExgeRate") as decimal? ?? 1m, ctx.UserId ?? "SYSTEM");
-        await LineValues.ApplyAsync(ctx, lines, Cols, tax);
+        if (await LineValues.ApplyAsync(ctx, lines, Cols, tax) is { } taxFailed) return new UiFieldError(null, taxFailed);
 
         decimal net = 0, taxTotal = 0;
         for (var i = 0; i < lines.Count; i++)

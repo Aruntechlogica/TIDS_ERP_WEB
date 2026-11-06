@@ -98,7 +98,7 @@ export interface MasterFieldConfig {
      * Pick the lines in a window instead of loading them all on pick (a Sales Invoice's "Item Pull"):
      * `qty` is editable and capped at what the reference has left, `match` merges repeat pulls of a line.
      */
-    window?: { button: string; title: string; qty?: string; match?: string };
+    window?: { button: string; title: string; qty?: string; qtyLs?: string; match?: string };
   };
 }
 

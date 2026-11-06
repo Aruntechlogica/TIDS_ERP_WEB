@@ -262,132 +262,121 @@ namespace FastReport
   }
 }</ScriptText>
   <Dictionary>
-    <OracleDataConnection Name="Connection" ConnectionString="rijcmlq3P/cRtyhJNEXC6UzxUpPz/ffCGxhy2yvWP2hanvxzl/wwgpIA9yV6s3k6Eyxxkx7v4feB9OR+T0HMQv1t2UVWTCYwfb8X/77Ts9rCByAurrztj7WS9bMkvIXr7iqit9j">
-      <TableDataSource Name="Table" Alias="Invoice" DataType="System.Int32" Enabled="true" SelectCommand="SELECT *&#13;&#10;FROM (&#13;&#10;    SELECT&#13;&#10;        H.INVH_SYS_ID,&#13;&#10;        H.INVH_COMP_CODE,&#13;&#10;        H.INVH_DIVN_CODE,&#13;&#10;        H.INVH_TXN_CODE,&#13;&#10;        H.INVH_NO,&#13;&#10;        H.INVH_DT,&#13;&#10;        H.INVH_ACNT_YEAR_MTH,&#13;&#10;        H.INVH_REF_FROM,&#13;&#10;        H.INVH_REF_TXN_CODE,&#13;&#10;        H.INVH_REF_NO,&#13;&#10;        H.INVH_REF_SYS_ID,&#13;&#10;        H.INVH_LOCN_CODE,&#13;&#10;        H.INVH_DEL_LOCN_CODE,&#13;&#10;        H.INVH_SM_CODE,&#13;&#10;        H.INVH_CUST_CODE,&#13;&#10;        H.INVH_TYPE,&#13;&#10;        H.INVH_TERM_CODE,&#13;&#10;        H.INVH_CURR_CODE,&#13;&#10;        H.INVH_EXGE_RATE,&#13;&#10;        H.INVH_DISC_PERC,&#13;&#10;        H.INVH_FC_DISC_VAL * H.INVH_EXGE_RATE AS INVH_FC_DISC_VAL,&#13;&#10;        H.INVH_RES_AT,&#13;&#10;        H.INVH_DEL_DT,&#13;&#10;        H.INVH_LPO_NO,&#13;&#10;        H.INVH_CUST_NAME INVH_CUST_NAME,&#13;&#10;        H.INVH_CUST_ADD_1,&#13;&#10;        H.INVH_CUST_ADD_2,&#13;&#10;        H.INVH_CUST_ADD_3,&#13;&#10;        H.INVH_DEL_CUST_NAME DEL_CUST_NAME,&#13;&#10;        H.INVH_DEL_ADD_1,&#13;&#10;        H.INVH_DEL_ADD_2,&#13;&#10;        H.INVH_DEL_ADD_3,&#13;&#10;        H.INVH_REMARK,&#13;&#10; H.INVH_FC_GROSS_VALUE,&#13;&#10;        H.INVH_DOC_TOTAL,&#13;&#10;        H.INVH_LC_DOC_TOTAL,&#13;&#10;        H.INVH_TOT_INC_TAX,&#13;&#10;        H.INVH_LC_TOT_INC_TAX,&#13;&#10;        I.INVI_SYS_ID,&#13;&#10;        CASE WHEN H.INVH_STATUS = 2 THEN 'CONFIRMED'&#13;&#10;             ELSE 'UNCONFIRMED'&#13;&#10;        END AS STATUS,&#13;&#10;        I.INVI_INVH_SYS_ID,&#13;&#10;        I.INVI_INVR_SYS_ID,&#13;&#10;        I.INVI_SOI_SYS_ID,&#13;&#10;        I.INVI_DNI_SYS_ID,&#13;&#10;        I.INVI_ITEM_CODE,&#13;&#10;        I.INVI_UOM_CODE,&#13;&#10;        I.INVI_QTY,&#13;&#10;        I.INVI_QTY_LS,&#13;&#10;        I.INVI_QTY_BU,&#13;&#10;        I.INVI_RESV_UTIL_QTY_BU,&#13;&#10;        I.INVI_RATE,&#13;&#10;        I.INVI_DISC_PERC,&#13;&#10;        I.INVI_FC_DISC_VAL,&#13;&#10;        I.INVI_FC_DISC_VAL * H.INVH_EXGE_RATE AS INVI_LC_DISC_VAL,&#13;&#10;        I.INVI_FC_VAL AS ITEMTOTAL,&#13;&#10;        I.INVI_FC_VAL_INC_TAX,&#13;&#10;        I.INVI_FOC_FLAG,&#13;&#10;        I.INVI_DNI_QTY_BU,&#13;&#10;        I.INVI_CSRI_QTY_BU,&#13;&#10;        I.INVI_UPD_STK_FLAG,&#13;&#10;        I.INVI_ITEM_DESC_1,&#13;&#10;        I.INVI_ITEM_DESC_2,&#13;&#10;        I.INVI_ITEM_DESC_3,&#13;&#10;        I.INVI_RES_CODE,&#13;&#10;        I.INVI_PREF_EXP_DT,&#13;&#10;        I.INVI_CR_DT,&#13;&#10;        I.INVI_CR_UID,&#13;&#10;        I.INVI_UPD_DT,&#13;&#10;        I.INVI_UPD_UID,&#13;&#10;        I.INVI_FC_VAL_AFTR_H_DISC,&#13;&#10;        I.INVI_FOC_VAL,&#13;&#10;        I.INVI_FOC_RATE,&#13;&#10;        I.INVI_PROF_PERC,&#13;&#10;        U.UOM_NAME,&#13;&#10; I.INVI_FC_VAL_WITHOUT_DISC,&#13;&#10;        NVL(&#13;&#10;            (SELECT DECODE (X.INVX_TAX_PERC, 0, X.INVX_TAX_VAL, X.INVX_TAX_PERC)&#13;&#10;               FROM OT_INVOICE_TAX X&#13;&#10;              WHERE X.INVX_INVH_SYS_ID = H.INVH_SYS_ID&#13;&#10;                AND X.INVX_INVI_SYS_ID = I.INVI_SYS_ID&#13;&#10;                AND ROWNUM = 1),&#13;&#10;            0.00&#13;&#10;        ) AS TAXPER,&#13;&#10;        NVL(&#13;&#10;            (SELECT SUM (X.INVX_FC_TAX_VAL)&#13;&#10;               FROM OT_INVOICE_TAX X&#13;&#10;              WHERE X.INVX_INVH_SYS_ID = H.INVH_SYS_ID&#13;&#10;                AND X.INVX_INVI_SYS_ID = I.INVI_SYS_ID),&#13;&#10;            0.00&#13;&#10;        ) AS TAXAMT,&#13;&#10;        I.INVI_FC_VAL +&#13;&#10;        NVL(&#13;&#10;            (SELECT SUM (X.INVX_FC_TAX_VAL)&#13;&#10;               FROM OT_INVOICE_TAX X&#13;&#10;              WHERE X.INVX_INVH_SYS_ID = H.INVH_SYS_ID&#13;&#10;                AND X.INVX_INVI_SYS_ID = I.INVI_SYS_ID),&#13;&#10;            0&#13;&#10;        ) AS TOTAL,&#13;&#10;&#13;&#10;        F.COMP_CODE,&#13;&#10;        F.COMP_NAME,&#13;&#10;        F.COMP_SHORT_NAME,&#13;&#10;        F.COMP_HEADER,&#13;&#10;        F.COMP_ADD_1,&#13;&#10;        F.COMP_ADD_2,&#13;&#10;        F.COMP_ADD_3,&#13;&#10;        F.COMP_VAT_NO,&#13;&#10;&#13;&#10;        C.CUST_NAME,&#13;&#10;        C.CUST_INV_ADD_2,&#13;&#10;        C.CUST_INV_ADD_3,&#13;&#10;        C.CUST_DEL_ADD_1,&#13;&#10;        C.CUST_DEL_ADD_2,&#13;&#10;        C.CUST_DEL_ADD_3,&#13;&#10;        C.CUST_CONTACT,&#13;&#10;        C.CUST_PHONE,&#13;&#10;        C.CUST_DEL_CIT_CODE,&#13;&#10;&#13;&#10;        CT.CIT_NAME AS CUST_CITY,&#13;&#10;        C.CUST_DEL_ARE_CODE,&#13;&#10;        AR.ARE_NAME AS CUST_AREA,&#13;&#10;        C.CUST_VAT_NO,&#13;&#10;&#13;&#10;        T.TERM_NAME AS PAY_TERM,&#13;&#10;&#13;&#10;        S.SM_CODE || ' - ' || S.SM_NAME AS SM_DET,&#13;&#10;&#13;&#10;        I.INVI_ITEM_CODE || ' ' || I.INVI_ITEM_DESC_1 AS ITEM_DET,&#13;&#10;        H.INVH_LOCN_CODE || '-' || L.LOCN_NAME AS LCN_NAME,&#13;&#10;&#13;&#10;        ROW_NUMBER() OVER (&#13;&#10;            PARTITION BY I.INVI_SYS_ID&#13;&#10;            ORDER BY I.INVI_SYS_ID&#13;&#10;        ) AS RN&#13;&#10;    FROM OT_INVOICE_HEAD   H&#13;&#10;    JOIN OT_INVOICE_ITEM   I  ON H.INVH_SYS_ID    = I.INVI_INVH_SYS_ID&#13;&#10;    JOIN FM_COMPANY        F  ON F.COMP_CODE      = H.INVH_COMP_CODE&#13;&#10;    JOIN OM_CUSTOMER       C  ON H.INVH_CUST_CODE = C.CUST_CODE&#13;&#10;    LEFT JOIN OM_TERM      T  ON T.TERM_CODE      = H.INVH_TERM_CODE&#13;&#10;    LEFT JOIN OM_SALESMAN  S  ON S.SM_CODE        = H.INVH_SM_CODE&#13;&#10;    LEFT JOIN OM_LOCATION  L  ON L.LOCN_CODE      = H.INVH_LOCN_CODE&#13;&#10;    LEFT JOIN OM_CITY      CT ON CT.CIT_CODE      = C.CUST_CIT_CODE&#13;&#10;                              AND CT.CIT_COU_CODE = C.CUST_COU_CODE&#13;&#10;    LEFT JOIN OM_AREA      AR ON AR.ARE_CIT_CODE  = C.CUST_CIT_CODE&#13;&#10;                              AND AR.ARE_CODE     = C.CUST_ARE_CODE&#13;&#10;    LEFT JOIN OM_UOM U ON I.INVI_UOM_CODE = U.UOM_CODE                          &#13;&#10;    WHERE H.INVH_NO        = :From_Doc&#13;&#10;      AND H.INVH_TXN_CODE  = :Txn_Code&#13;&#10;      AND H.INVH_CUST_CODE = :cust_code&#13;&#10;      AND H.INVH_COMP_CODE = :Comp_Code&#13;&#10;      AND F.CLIENT_IDENTIFIER = :CLIENT_IDENTIFIER&#13;&#10;      AND I.CLIENT_IDENTIFIER = :CLIENT_IDENTIFIER&#13;&#10;      AND C.CLIENT_IDENTIFIER = :CLIENT_IDENTIFIER&#13;&#10;AND L.CLIENT_IDENTIFIER = :CLIENT_IDENTIFIER&#13;&#10;) q&#13;&#10;WHERE q.RN = 1">
-        <Column Name="INVH_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVH_COMP_CODE" DataType="System.String" />
-        <Column Name="INVH_DIVN_CODE" DataType="System.String" />
-        <Column Name="INVH_TXN_CODE" DataType="System.String" />
-        <Column Name="INVH_NO" DataType="System.Int64" />
-        <Column Name="INVH_DT" DataType="System.DateTime" />
-        <Column Name="INVH_ACNT_YEAR_MTH" DataType="System.DateTime" />
-        <Column Name="INVH_REF_FROM" DataType="System.String" />
-        <Column Name="INVH_REF_TXN_CODE" DataType="System.String" />
-        <Column Name="INVH_REF_NO" DataType="System.Int32" />
-        <Column Name="INVH_REF_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVH_LOCN_CODE" DataType="System.String" />
-        <Column Name="INVH_DEL_LOCN_CODE" DataType="System.String" />
-        <Column Name="INVH_SM_CODE" DataType="System.String" />
-        <Column Name="INVH_CUST_CODE" DataType="System.String" />
-        <Column Name="INVH_TYPE" DataType="System.String" />
-        <Column Name="INVH_TERM_CODE" DataType="System.String" />
-        <Column Name="INVH_CURR_CODE" DataType="System.String" />
-        <Column Name="INVH_EXGE_RATE" DataType="System.Double" />
-        <Column Name="INVH_DISC_PERC" DataType="System.Single" />
-        <Column Name="INVH_FC_DISC_VAL" DataType="System.Decimal" />
-        <Column Name="INVH_RES_AT" DataType="System.String" />
-        <Column Name="INVH_DEL_DT" DataType="System.DateTime" />
-        <Column Name="INVH_LPO_NO" DataType="System.String" />
-        <Column Name="INVH_CUST_NAME" DataType="System.String" />
-        <Column Name="INVH_CUST_ADD_1" DataType="System.String" />
-        <Column Name="INVH_CUST_ADD_2" DataType="System.String" />
-        <Column Name="INVH_CUST_ADD_3" DataType="System.String" />
-        <Column Name="INVH_DEL_ADD_1" DataType="System.String" />
-        <Column Name="INVH_DEL_ADD_2" DataType="System.String" />
-        <Column Name="INVH_DEL_ADD_3" DataType="System.String" />
-        <Column Name="INVH_REMARK" DataType="System.String" />
-        <Column Name="INVI_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVI_INVH_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVI_INVR_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVI_SOI_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVI_DNI_SYS_ID" DataType="System.Int64" />
-        <Column Name="INVI_ITEM_CODE" DataType="System.String" />
-        <Column Name="INVI_UOM_CODE" DataType="System.String" />
-        <Column Name="INVI_QTY" DataType="System.Int32" />
-        <Column Name="INVI_QTY_LS" DataType="System.Int32" />
-        <Column Name="INVI_QTY_BU" DataType="System.Decimal" />
-        <Column Name="INVI_RESV_UTIL_QTY_BU" DataType="System.Decimal" />
-        <Column Name="INVI_RATE" DataType="System.Double" />
-        <Column Name="INVI_DISC_PERC" DataType="System.Single" />
-        <Column Name="INVI_FC_DISC_VAL" DataType="System.Decimal" />
-        <Column Name="ITEMTOTAL" DataType="System.Double" />
-        <Column Name="INVI_FOC_FLAG" DataType="System.String" />
-        <Column Name="INVI_DNI_QTY_BU" DataType="System.Decimal" />
-        <Column Name="INVI_CSRI_QTY_BU" DataType="System.Decimal" />
-        <Column Name="INVI_UPD_STK_FLAG" DataType="System.String" />
-        <Column Name="INVI_ITEM_DESC_1" DataType="System.String" />
-        <Column Name="INVI_ITEM_DESC_2" DataType="System.String" />
-        <Column Name="INVI_ITEM_DESC_3" DataType="System.String" />
-        <Column Name="INVI_RES_CODE" DataType="System.String" />
-        <Column Name="INVI_PREF_EXP_DT" DataType="System.DateTime" />
-        <Column Name="INVI_CR_DT" DataType="System.DateTime" />
-        <Column Name="INVI_CR_UID" DataType="System.String" />
-        <Column Name="INVI_UPD_DT" DataType="System.DateTime" />
-        <Column Name="INVI_UPD_UID" DataType="System.String" />
-        <Column Name="INVI_FC_VAL_AFTR_H_DISC" DataType="System.Decimal" />
-        <Column Name="INVI_FOC_VAL" DataType="System.Decimal" />
-        <Column Name="INVI_FOC_RATE" DataType="System.Decimal" />
-        <Column Name="INVI_PROF_PERC" DataType="System.Single" />
-        <Column Name="TAXPER" DataType="System.Decimal" />
-        <Column Name="TAXAMT" DataType="System.Decimal" />
-        <Column Name="TOTAL" DataType="System.Decimal" />
-        <Column Name="COMP_CODE" DataType="System.String" />
-        <Column Name="COMP_NAME" DataType="System.String" />
-        <Column Name="COMP_SHORT_NAME" DataType="System.String" />
-        <Column Name="COMP_HEADER" DataType="System.String" />
-        <Column Name="COMP_ADD_1" DataType="System.String" />
-        <Column Name="COMP_ADD_2" DataType="System.String" />
-        <Column Name="COMP_ADD_3" DataType="System.String" />
-        <Column Name="COMP_VAT_NO" DataType="System.String" />
-        <Column Name="CUST_NAME" DataType="System.String" />
-        <Column Name="CUST_INV_ADD_2" DataType="System.String" />
-        <Column Name="CUST_INV_ADD_3" DataType="System.String" />
-        <Column Name="CUST_DEL_ADD_1" DataType="System.String" />
-        <Column Name="CUST_DEL_ADD_2" DataType="System.String" />
-        <Column Name="CUST_DEL_ADD_3" DataType="System.String" />
-        <Column Name="CUST_CONTACT" DataType="System.String" />
-        <Column Name="CUST_PHONE" DataType="System.String" />
-        <Column Name="CUST_DEL_CIT_CODE" DataType="System.String" />
-        <Column Name="CUST_CITY" DataType="System.String" />
-        <Column Name="CUST_DEL_ARE_CODE" DataType="System.String" />
-        <Column Name="CUST_AREA" DataType="System.String" />
-        <Column Name="CUST_VAT_NO" DataType="System.String" />
-        <Column Name="PAY_TERM" DataType="System.String" />
-        <Column Name="SM_DET" DataType="System.String" />
-        <Column Name="ITEM_DET" DataType="System.String" />
-        <Column Name="LCN_NAME" DataType="System.String" />
-        <Column Name="Column" Alias="Cal_TOT" DataType="System.Int32" Calculated="true" Expression="[Total]-[Invoice.INVH_FC_DISC_VAL]" />
-        <Column Name="STATUS" DataType="System.String" />
-        <Column Name="INVH_DOC_TOTAL" DataType="System.Double" />
-        <Column Name="INVH_LC_DOC_TOTAL" DataType="System.Double" />
-        <Column Name="INVH_TOT_INC_TAX" DataType="System.Decimal" />
-        <Column Name="INVH_LC_TOT_INC_TAX" DataType="System.Double" />
-        <Column Name="RN" DataType="System.Decimal" />
-        <Column Name="INVI_FC_VAL_WITHOUT_DISC" DataType="System.Double" />
-        <Column Name="INVI_LC_DISC_VAL" DataType="System.Decimal" />
-        <Column Name="Column1" Alias="Cal_TOT_WRD" DataType="System.String" Format="Currency" Calculated="true" Expression="" />
-        <Column Name="INVI_FC_VAL_INC_TAX" DataType="System.Double" />
-        <Column Name="DEL_CUST_NAME" DataType="System.String" />
-        <Column Name="INVH_FC_GROSS_VALUE" DataType="System.Double" />
-        <Column Name="UOM_NAME" DataType="System.String" />
-        <CommandParameter Name="Comp_Code" DataType="126" Size="3" Expression="[Comp_Code]" />
-        <CommandParameter Name="Txn_Code" DataType="126" Size="3" Expression="[Txn_Code]" />
-        <CommandParameter Name="From_Doc" DataType="107" Expression="[From_Doc]" />
-        <CommandParameter Name="cust_code" DataType="126" Size="6" Expression="[cust_code]" />
-        <CommandParameter Name="CLIENT_IDENTIFIER" DataType="126" Expression="[CLIENT_IDENTIFIER]" />
-      </TableDataSource>
-      <TableDataSource Name="Table1" Alias="Currency" DataType="System.Int32" Enabled="true" SelectCommand="SELECT&#13;&#10;    C.CURR_CODE,&#13;&#10;    C.CURR_NAME,&#13;&#10;    C.CURR_UNIT_NAME,&#13;&#10;    C.CURR_DECIMAL,&#13;&#10;    C.CURR_FMT_MASK&#13;&#10;FROM OT_INVOICE_HEAD H&#13;&#10;JOIN FM_CURRENCY C&#13;&#10;  ON C.CURR_CODE = H.INVH_CURR_CODE&#13;&#10;WHERE H.INVH_NO = :From_Doc&#13;&#10;  AND H.INVH_TXN_CODE = :Txn_Code&#13;&#10;  AND H.INVH_COMP_CODE = :Comp_Code&#13;&#10;  AND H.CLIENT_IDENTIFIER = :CLIENT_IDENTIFIER&#13;&#10;ORDER BY&#13;&#10;  CASE&#13;&#10;    WHEN C.CLIENT_IDENTIFIER = :CLIENT_IDENTIFIER THEN 1&#13;&#10;    WHEN C.CLIENT_IDENTIFIER IS NULL THEN 2&#13;&#10;    ELSE 3&#13;&#10;  END&#13;&#10;FETCH FIRST 1 ROW ONLY">
-        <Column Name="CURR_CODE" DataType="System.String" />
-        <Column Name="CURR_NAME" DataType="System.String" />
-        <Column Name="CURR_UNIT_NAME" DataType="System.String" />
-        <Column Name="CURR_DECIMAL" DataType="System.Int16" />
-        <Column Name="CURR_FMT_MASK" DataType="System.String" />
-        <CommandParameter Name="From_Doc" DataType="107" Expression="[From_Doc]" />
-        <CommandParameter Name="Txn_Code" DataType="126" Size="3" Expression="[Txn_Code]" />
-        <CommandParameter Name="CLIENT_IDENTIFIER" DataType="126" Expression="[CLIENT_IDENTIFIER]" />
-        <CommandParameter Name="Comp_Code" DataType="126" Size="3" Expression="[Comp_Code]" />
-      </TableDataSource>
-    </OracleDataConnection>
+    <TableDataSource Name="Invoice" ReferenceName="Invoice" Enabled="true">
+      <Column Name="INVH_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVH_COMP_CODE" DataType="System.String" />
+      <Column Name="INVH_DIVN_CODE" DataType="System.String" />
+      <Column Name="INVH_TXN_CODE" DataType="System.String" />
+      <Column Name="INVH_NO" DataType="System.Int64" />
+      <Column Name="INVH_DT" DataType="System.DateTime" />
+      <Column Name="INVH_ACNT_YEAR_MTH" DataType="System.DateTime" />
+      <Column Name="INVH_REF_FROM" DataType="System.String" />
+      <Column Name="INVH_REF_TXN_CODE" DataType="System.String" />
+      <Column Name="INVH_REF_NO" DataType="System.Int32" />
+      <Column Name="INVH_REF_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVH_LOCN_CODE" DataType="System.String" />
+      <Column Name="INVH_DEL_LOCN_CODE" DataType="System.String" />
+      <Column Name="INVH_SM_CODE" DataType="System.String" />
+      <Column Name="INVH_CUST_CODE" DataType="System.String" />
+      <Column Name="INVH_TYPE" DataType="System.String" />
+      <Column Name="INVH_TERM_CODE" DataType="System.String" />
+      <Column Name="INVH_CURR_CODE" DataType="System.String" />
+      <Column Name="INVH_EXGE_RATE" DataType="System.Double" />
+      <Column Name="INVH_DISC_PERC" DataType="System.Single" />
+      <Column Name="INVH_FC_DISC_VAL" DataType="System.Decimal" />
+      <Column Name="INVH_RES_AT" DataType="System.String" />
+      <Column Name="INVH_DEL_DT" DataType="System.DateTime" />
+      <Column Name="INVH_LPO_NO" DataType="System.String" />
+      <Column Name="INVH_CUST_NAME" DataType="System.String" />
+      <Column Name="INVH_CUST_ADD_1" DataType="System.String" />
+      <Column Name="INVH_CUST_ADD_2" DataType="System.String" />
+      <Column Name="INVH_CUST_ADD_3" DataType="System.String" />
+      <Column Name="INVH_DEL_ADD_1" DataType="System.String" />
+      <Column Name="INVH_DEL_ADD_2" DataType="System.String" />
+      <Column Name="INVH_DEL_ADD_3" DataType="System.String" />
+      <Column Name="INVH_REMARK" DataType="System.String" />
+      <Column Name="INVI_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVI_INVH_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVI_INVR_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVI_SOI_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVI_DNI_SYS_ID" DataType="System.Int64" />
+      <Column Name="INVI_ITEM_CODE" DataType="System.String" />
+      <Column Name="INVI_UOM_CODE" DataType="System.String" />
+      <Column Name="INVI_QTY" DataType="System.Int32" />
+      <Column Name="INVI_QTY_LS" DataType="System.Int32" />
+      <Column Name="INVI_QTY_BU" DataType="System.Decimal" />
+      <Column Name="INVI_RESV_UTIL_QTY_BU" DataType="System.Decimal" />
+      <Column Name="INVI_RATE" DataType="System.Double" />
+      <Column Name="INVI_DISC_PERC" DataType="System.Single" />
+      <Column Name="INVI_FC_DISC_VAL" DataType="System.Decimal" />
+      <Column Name="ITEMTOTAL" DataType="System.Double" />
+      <Column Name="INVI_FOC_FLAG" DataType="System.String" />
+      <Column Name="INVI_DNI_QTY_BU" DataType="System.Decimal" />
+      <Column Name="INVI_CSRI_QTY_BU" DataType="System.Decimal" />
+      <Column Name="INVI_UPD_STK_FLAG" DataType="System.String" />
+      <Column Name="INVI_ITEM_DESC_1" DataType="System.String" />
+      <Column Name="INVI_ITEM_DESC_2" DataType="System.String" />
+      <Column Name="INVI_ITEM_DESC_3" DataType="System.String" />
+      <Column Name="INVI_RES_CODE" DataType="System.String" />
+      <Column Name="INVI_PREF_EXP_DT" DataType="System.DateTime" />
+      <Column Name="INVI_CR_DT" DataType="System.DateTime" />
+      <Column Name="INVI_CR_UID" DataType="System.String" />
+      <Column Name="INVI_UPD_DT" DataType="System.DateTime" />
+      <Column Name="INVI_UPD_UID" DataType="System.String" />
+      <Column Name="INVI_FC_VAL_AFTR_H_DISC" DataType="System.Decimal" />
+      <Column Name="INVI_FOC_VAL" DataType="System.Decimal" />
+      <Column Name="INVI_FOC_RATE" DataType="System.Decimal" />
+      <Column Name="INVI_PROF_PERC" DataType="System.Single" />
+      <Column Name="TAXPER" DataType="System.Decimal" />
+      <Column Name="TAXAMT" DataType="System.Decimal" />
+      <Column Name="TOTAL" DataType="System.Decimal" />
+      <Column Name="COMP_CODE" DataType="System.String" />
+      <Column Name="COMP_NAME" DataType="System.String" />
+      <Column Name="COMP_SHORT_NAME" DataType="System.String" />
+      <Column Name="COMP_HEADER" DataType="System.String" />
+      <Column Name="COMP_ADD_1" DataType="System.String" />
+      <Column Name="COMP_ADD_2" DataType="System.String" />
+      <Column Name="COMP_ADD_3" DataType="System.String" />
+      <Column Name="COMP_VAT_NO" DataType="System.String" />
+      <Column Name="CUST_NAME" DataType="System.String" />
+      <Column Name="CUST_INV_ADD_2" DataType="System.String" />
+      <Column Name="CUST_INV_ADD_3" DataType="System.String" />
+      <Column Name="CUST_DEL_ADD_1" DataType="System.String" />
+      <Column Name="CUST_DEL_ADD_2" DataType="System.String" />
+      <Column Name="CUST_DEL_ADD_3" DataType="System.String" />
+      <Column Name="CUST_CONTACT" DataType="System.String" />
+      <Column Name="CUST_PHONE" DataType="System.String" />
+      <Column Name="CUST_DEL_CIT_CODE" DataType="System.String" />
+      <Column Name="CUST_CITY" DataType="System.String" />
+      <Column Name="CUST_DEL_ARE_CODE" DataType="System.String" />
+      <Column Name="CUST_AREA" DataType="System.String" />
+      <Column Name="CUST_VAT_NO" DataType="System.String" />
+      <Column Name="PAY_TERM" DataType="System.String" />
+      <Column Name="SM_DET" DataType="System.String" />
+      <Column Name="ITEM_DET" DataType="System.String" />
+      <Column Name="LCN_NAME" DataType="System.String" />
+      <Column Name="Column" Alias="Cal_TOT" DataType="System.Int32" Calculated="true" Expression="[Total]-[Invoice.INVH_FC_DISC_VAL]" />
+      <Column Name="STATUS" DataType="System.String" />
+      <Column Name="INVH_DOC_TOTAL" DataType="System.Double" />
+      <Column Name="INVH_LC_DOC_TOTAL" DataType="System.Double" />
+      <Column Name="INVH_TOT_INC_TAX" DataType="System.Decimal" />
+      <Column Name="INVH_LC_TOT_INC_TAX" DataType="System.Double" />
+      <Column Name="RN" DataType="System.Decimal" />
+      <Column Name="INVI_FC_VAL_WITHOUT_DISC" DataType="System.Double" />
+      <Column Name="INVI_LC_DISC_VAL" DataType="System.Decimal" />
+      <Column Name="Column1" Alias="Cal_TOT_WRD" DataType="System.String" Format="Currency" Calculated="true" Expression="" />
+      <Column Name="INVI_FC_VAL_INC_TAX" DataType="System.Double" />
+      <Column Name="DEL_CUST_NAME" DataType="System.String" />
+      <Column Name="INVH_FC_GROSS_VALUE" DataType="System.Double" />
+      <Column Name="UOM_NAME" DataType="System.String" />
+    </TableDataSource>
+    <TableDataSource Name="Currency" ReferenceName="Currency" Enabled="true">
+      <Column Name="CURR_CODE" DataType="System.String" />
+      <Column Name="CURR_NAME" DataType="System.String" />
+      <Column Name="CURR_UNIT_NAME" DataType="System.String" />
+      <Column Name="CURR_DECIMAL" DataType="System.Int16" />
+      <Column Name="CURR_FMT_MASK" DataType="System.String" />
+    </TableDataSource>
     <Parameter Name="Comp_Code" DataType="System.String" AsString="" />
     <Parameter Name="Txn_Code" DataType="System.String" AsString="" />
     <Parameter Name="From_Doc" DataType="System.Int64" AsString="" />
@@ -431,7 +420,7 @@ namespace FastReport
       </TextObject>
       <TextObject Name="Text78" Left="500.85" Top="94.5" Width="217.35" Height="47.25" Border.Lines="Bottom" Text="[Invoice.SM_DET]" VertAlign="Center" Font="Arial, 10pt, style=Bold" Border.Color="214, 217, 222" Border.Width="0.5" TextFill.Color="28, 36, 48" />
       <TextObject Name="Text161" Left="406.35" Top="94.5" Width="94.5" Height="47.25" Border.Lines="Bottom" Border.Width="0.5" Text="Salesman" VertAlign="Center" Font="Arial, 7.5pt" Border.Color="214, 217, 222" TextFill.Color="96, 104, 116" />
-      <DataBand Name="Data1" Top="400.22" Width="718.2" Height="28.35" Border.Lines="Bottom" CanGrow="true" CanShrink="true" CanBreak="true" DataSource="Table" Border.Color="214, 217, 222" Border.Width="0.5">
+      <DataBand Name="Data1" Top="400.22" Width="718.2" Height="28.35" Border.Lines="Bottom" CanGrow="true" CanShrink="true" CanBreak="true" DataSource="Invoice" Border.Color="214, 217, 222" Border.Width="0.5">
         <TextObject Name="Text33" Width="37.8" Height="28.35" Text="[Row#]" HorzAlign="Center" Font="Arial, 10pt" />
         <TextObject Name="Text7" Left="37.8" Width="189" Height="28.35" CanGrow="true" CanShrink="true" Text="[Invoice.ITEM_DET]" Font="Arial, 10pt" />
         <TextObject Name="Text34" Left="226.8" Width="47.25" Height="28.35" Text="[Invoice.UOM_NAME]" AutoShrink="FontSize" WordWrap="false" Font="Arial, 10pt" Trimming="EllipsisCharacter" />

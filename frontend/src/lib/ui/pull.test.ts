@@ -18,6 +18,25 @@ describe('pullRows', () => {
   });
 });
 
+describe('loose units', () => {
+  const lines = [{ inviItemCode: 'A', inviQty: 0, inviQtyLs: 3 }, { inviItemCode: 'B', inviQty: 0, inviQtyLs: 0 }];
+  it('still offers a line with only loose units left', () => {
+    expect(pullRows(lines, 'inviQty', 'inviQtyLs').map(r => r.line.inviItemCode)).toEqual(['A']);
+    expect(pullRows(lines, 'inviQty')).toEqual([]);
+  });
+  it('accepts a picked line whose quantity is all loose', () => {
+    const rows = pullRows(lines, 'inviQty', 'inviQtyLs').map(r => ({ ...r, picked: true }));
+    expect(pullProblem(rows, 'inviQty', () => 'A', 'inviQtyLs')).toBeNull();
+    expect(pullProblem(rows, 'inviQty', () => 'A')).toContain('above 0');
+  });
+  it('a repeat pull adds the loose units too', () => {
+    const grid = [{ inviSoiSysId: 1, inviQty: 2, inviQtyLs: 1 }];
+    const merged = mergePulled(grid, [{ inviSoiSysId: 1, inviQty: 1, inviQtyLs: 2 }],
+      { qty: 'inviQty', qtyLs: 'inviQtyLs', match: 'inviSoiSysId', newRow: () => ({}) });
+    expect(merged).toEqual([{ inviSoiSysId: 1, inviQty: 3, inviQtyLs: 3 }]);
+  });
+});
+
 describe('clampQty', () => {
   it('keeps a quantity between 0 and what is left', () => {
     expect(clampQty(7, 5)).toBe(5);

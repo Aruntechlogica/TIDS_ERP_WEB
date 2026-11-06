@@ -17,6 +17,7 @@ public class UiPullDefTests
         Assert.Equal("REMAINING_QTY", pull.Map["inviQty"]);
         Assert.False(pull.Window);
         Assert.Null(pull.Qty);
+        Assert.Null(pull.QtyLs);
         Assert.Null(pull.Match);
         Assert.Null(pull.Button);
     }
@@ -26,12 +27,13 @@ public class UiPullDefTests
     {
         var pull = new UiPullDef("items", "doc_so_invoice_lines", "soh",
             new Dictionary<string, string> { ["inviQty"] = "REMAINING_QTY", ["inviSoiSysId"] = "SOI_SYS_ID" },
-            Window: true, Qty: "inviQty", Match: "inviSoiSysId", Button: new LocalText("Item Pull", "سحب الأصناف"), Title: new LocalText("Sales Order lines", null));
+            Window: true, Qty: "inviQty", Match: "inviSoiSysId", Button: new LocalText("Item Pull", "سحب الأصناف"), Title: new LocalText("Sales Order lines", null), QtyLs: "inviQtyLs");
 
         var back = JsonSerializer.Deserialize<UiPullDef>(JsonSerializer.Serialize(pull, UiJson.Stored), UiJson.Stored)!;
 
         Assert.True(back.Window);
         Assert.Equal("inviQty", back.Qty);
+        Assert.Equal("inviQtyLs", back.QtyLs);
         Assert.Equal("inviSoiSysId", back.Match);
         Assert.Equal(pull.Button, back.Button);
         Assert.Equal(pull.Title, back.Title);
