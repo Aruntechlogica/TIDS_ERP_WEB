@@ -1,16 +1,16 @@
 # Graph Report - new-session-e1f8f9  (2026-11-06)
 
 ## Corpus Check
-- 376 files · ~500,925 words
+- 376 files · ~501,029 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 3854 nodes · 8414 edges · 232 communities (181 shown, 51 thin omitted)
+- 3854 nodes · 8414 edges · 231 communities (181 shown, 50 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 486 edges (avg confidence: 0.79)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `919728ae`
+- Built from commit: `c0b7ffd5`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -200,7 +200,6 @@
 - corepack
 - OmTerm
 - OmUom
-- OtCustSaleRetHead
 - OtGrHead
 - OmReason
 
@@ -231,7 +230,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (232 total, 51 thin omitted)
+## Communities (231 total, 50 thin omitted)
 
 ### Community 0 - "AggregateRoot"
 Cohesion: 0.14
@@ -335,7 +334,7 @@ Nodes (15): dependencies, lucide-react, react, react-dom, react-router-dom, rech
 
 ### Community 85 - "ERPDbContext"
 Cohesion: 0.02
-Nodes (54): IdentityRole, ModelBuilder, DateTime, FmSubCurr, DateTime, OmCountry, DateTime, OmCustComp (+46 more)
+Nodes (89): ERP.Domain.Entities, ERP.Identity, ERP.SharedKernel, IdentityRole, ModelBuilder, DateTime, FmCurrency, DateTime (+81 more)
 
 ### Community 86 - "AiChat"
 Cohesion: 0.10
@@ -558,8 +557,8 @@ Cohesion: 0.11
 Nodes (48): ActionCard(), ActionsTab(), Add, Edit, KINDS, PERMS, Remove, SOURCES (+40 more)
 
 ### Community 141 - "UiDesignerController"
-Cohesion: 0.18
-Nodes (12): BPlan, GeneratedRegex, Regex, CancellationToken, HttpGet, HttpPost, IActionResult, IReadOnlyDictionary (+4 more)
+Cohesion: 0.20
+Nodes (11): BPlan, GeneratedRegex, Regex, CancellationToken, HttpGet, HttpPost, IActionResult, Task (+3 more)
 
 ### Community 142 - "src/ERP.Infrastructure/DependencyInjection.cs"
 Cohesion: 0.10
@@ -582,8 +581,8 @@ Cohesion: 0.22
 Nodes (9): AbstractValidator, CreateBranchCommandValidator, CreateCompanyCommandValidator, CancellationToken, Guid, Task, CreateCompanyCommand, CreateCompanyCommandHandler (+1 more)
 
 ### Community 147 - ".Add"
-Cohesion: 0.33
-Nodes (6): Params, DynamicParameters, int, Sql, SqlBatch, StringBuilder
+Cohesion: 0.25
+Nodes (7): Params, DynamicParameters, int, IReadOnlyDictionary, Sql, SqlBatch, StringBuilder
 
 ### Community 148 - "index.mjs"
 Cohesion: 0.20
@@ -714,8 +713,8 @@ Cohesion: 0.13
 Nodes (15): eslint, @eslint/js, eslint-plugin-react-refresh, devDependencies, eslint, @eslint/js, eslint-plugin-react-refresh, globals (+7 more)
 
 ### Community 186 - "FmDivision"
-Cohesion: 0.04
-Nodes (38): ERP.Domain.Entities, ERP.Identity, ERP.Application.Companies.Queries.GetCompanyById, ERP.Application.Companies.Commands.CreateCompany, ERP.Application.Branches.Queries.GetBranches, ERP.SharedKernel, ERP.Application.Branches.Commands.CreateBranch, ERP.Contracts (+30 more)
+Cohesion: 0.24
+Nodes (5): ERP.Application.Companies.Queries.GetCompanyById, ERP.Application.Companies.Commands.CreateCompany, ERP.Application.Branches.Queries.GetBranches, ERP.Application.Branches.Commands.CreateBranch, ERP.Contracts
 
 ### Community 187 - ".MapResult"
 Cohesion: 0.40
@@ -784,14 +783,14 @@ Nodes (4): name, private, type, version
 ## Knowledge Gaps
 - **937 isolated node(s):** `node`, `ORACLE_USER`, `ORACLE_PASSWORD`, `ORACLE_CONNECT`, `ORACLE_MCP_ALLOW_WRITES` (+932 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **51 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **50 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `ERPDbContext` connect `ERPDbContext` to `AggregateRoot`, `ISqlQuery`, `ERP.Identity.csproj`, `.Eval`, `AdmGroupMenu`, `FmDivision`, `OmCustComp`, `.Ok`, `.OracleError`, `MenusController`, `CompaniesController`, `OmCustCreditDiv`, `OtGrItem`, `ERP.Domain.Entities`, `ItemChildren.tsx`, `MasterController`, `FmCurrency`, `FmDepartment`, `FmExchangeRate`, `FmMainAccount`, `FmSubAccount`, `OmSuppTerm`, `.SaveAsync`, `UiDesignerController`, `.NotFound`, `OmTerm`, `OmUom`, `OtCustSaleRetHead`, `ERP.SharedKernel`, `OtGrHead`, `OmReason`, `UiController`, `OtInvoiceHead`, `UiPublisher`?**
+- **Why does `ERPDbContext` connect `ERPDbContext` to `AggregateRoot`, `ISqlQuery`, `ERP.Identity.csproj`, `.Eval`, `AdmGroupMenu`, `OmCustComp`, `.Ok`, `.OracleError`, `MenusController`, `CompaniesController`, `OmCustCreditDiv`, `OtGrItem`, `ERP.Domain.Entities`, `ItemChildren.tsx`, `MasterController`, `FmCurrency`, `FmDepartment`, `FmExchangeRate`, `FmMainAccount`, `FmSubAccount`, `OmSuppTerm`, `.SaveAsync`, `UiDesignerController`, `.NotFound`, `OmTerm`, `OmUom`, `ERP.SharedKernel`, `OtGrHead`, `OmReason`, `UiController`, `OtInvoiceHead`, `UiPublisher`?**
   _High betweenness centrality (0.061) - this node is a cross-community bridge._
-- **Why does `ERP.Application.Common.Interfaces` connect `ERP.Application.Common.Interfaces` to `.NotFound`, `MetadataStore`, `WebAuthnController`, `ISqlQuery`, `.RegisterAsync`, `AssistantController`, `AiAssistant`, `src/ERP.Infrastructure/DependencyInjection.cs`, `UiHookContext`, `ERP.Domain.Entities`, `.Handle`, `UiCompiler`, `OtInvoiceItem`, `AdmGroupMenu`, `UiDataEngine`, `FmDivision`?**
+- **Why does `ERP.Application.Common.Interfaces` connect `ERP.Application.Common.Interfaces` to `.NotFound`, `MetadataStore`, `WebAuthnController`, `ISqlQuery`, `.RegisterAsync`, `AssistantController`, `AiAssistant`, `src/ERP.Infrastructure/DependencyInjection.cs`, `UiHookContext`, `ERP.Domain.Entities`, `.Handle`, `UiCompiler`, `ERPDbContext`, `OtInvoiceItem`, `AdmGroupMenu`, `UiDataEngine`, `FmDivision`?**
   _High betweenness centrality (0.029) - this node is a cross-community bridge._
 - **Why does `UiDataEngine` connect `.Eval` to `.Run`, `ISqlQuery`, `.FindPart`, `UiScreenDef`, `ERP.Modules.Sales.Infrastructure.csproj`, `ERPDbContext`, `UiDataEngine`?**
   _High betweenness centrality (0.020) - this node is a cross-community bridge._

@@ -61,9 +61,27 @@ public sealed class InvoicePullDbTests : IDisposable
         Assert.Equal(0m, bad);
     }
 
-    private sealed record OpenLine(decimal SohSysId, decimal SoiSysId, string CompCode, string TxnCode, string CustCode, string CustName,
-        string? LocnCode, string? CurrCode, decimal? ExgeRate, string? DivnCode, string? SmCode, string? TermCode, string ItemCode, string UomCode,
-        decimal Qty, decimal QtyLs, decimal Rate, string CrUid);
+    private sealed class OpenLine
+    {
+        public decimal SohSysId { get; set; }
+        public decimal SoiSysId { get; set; }
+        public string CompCode { get; set; } = "";
+        public string TxnCode { get; set; } = "";
+        public string CustCode { get; set; } = "";
+        public string CustName { get; set; } = "";
+        public string? LocnCode { get; set; }
+        public string? CurrCode { get; set; }
+        public decimal? ExgeRate { get; set; }
+        public string? DivnCode { get; set; }
+        public string? SmCode { get; set; }
+        public string? TermCode { get; set; }
+        public string ItemCode { get; set; } = "";
+        public string UomCode { get; set; } = "";
+        public decimal Qty { get; set; }
+        public decimal QtyLs { get; set; }
+        public decimal Rate { get; set; }
+        public string CrUid { get; set; } = "";
+    }
 
     /// <summary>An open order line of a real order, and the user who raised it (who has its location).</summary>
     private Task<OpenLine?> OpenLineAsync() => Get<ISqlQuery>().QueryFirstOrDefaultAsync<OpenLine>("""
@@ -112,7 +130,7 @@ public sealed class InvoicePullDbTests : IDisposable
         _out.WriteLine($"order line {so!.SoiSysId}: {so.ItemCode} {so.Qty} {so.UomCode} + {so.QtyLs} loose at {so.Rate}, as {so.CrUid}");
 
         var ok = await PullAsync(so, so.Qty, so.QtyLs);
-        _out.WriteLine($"full pull: {ok.Status} {JsonSerializer.Serialize(ok.Body)}"[..Math.Min(400, JsonSerializer.Serialize(ok.Body).Length + 18)]);
+        _out.WriteLine($"full pull: {ok.Status} {JsonSerializer.Serialize(ok.Body)}");
         Assert.True(ok.Status == 200, JsonSerializer.Serialize(ok.Body));
 
         var over = await PullAsync(so, so.Qty + 1000, so.QtyLs);
