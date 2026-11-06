@@ -445,7 +445,7 @@ public sealed partial class UiCompiler
         var fieldIds = fields.GroupBy(f => f.Source)
             .ToDictionary(g => g.Key, g => g.Select(f => f.Id).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
         foreach (var check in pending) check(fieldIds);
-        CheckLookupChains(issues, fields, lookups, dict, srcs);
+        await CheckLookupChainsAsync(issues, fields, lookups, dict, srcs, ct);
 
         // ── Sources (pass 2: what needs the fields) ────────────────────────────
         foreach (var sb in srcs.Values.Where(s => s.TableCols is not null))
@@ -697,8 +697,8 @@ public sealed partial class UiCompiler
     /// filled in), and values that can be compared — the list's code column with the field's column,
     /// each parent field's column with the filter column it feeds.
     /// </summary>
-    private static void CheckLookupChains(Issues issues, IReadOnlyList<UiFieldDef> fields, IReadOnlyDictionary<string, UiLookupDef> lookups,
-        IReadOnlyDictionary<string, Dictionary<string, UiColumnInfo>> dict, IReadOnlyDictionary<string, SrcBuild> srcs)
+    private async Task CheckLookupChainsAsync(Issues issues, IReadOnlyList<UiFieldDef> fields, IReadOnlyDictionary<string, UiLookupDef> lookups,
+        IReadOnlyDictionary<string, Dictionary<string, UiColumnInfo>> dict, IReadOnlyDictionary<string, SrcBuild> srcs, CancellationToken ct)
     {
         foreach (var group in fields.GroupBy(f => f.Source))
         {
@@ -721,7 +721,14 @@ public sealed partial class UiCompiler
             var where = f.Source == "main" ? $"field '{f.Id}'" : $"field '{f.Source}.{f.Id}'";
             if (ColumnOf(f.Source, f.Id) is { } own && lcols.GetValueOrDefault(lk.ValueColumn) is { } vcol
                 && UiLookupRules.Mismatch(vcol, own, $"{lk.Source}.{lk.ValueColumn}", f.Column!, checkLength: true) is { } m)
-                issues.Warn(where, m);
+            {
+                // The sizes differ, but that only matters for a code that really is too long: a list whose
+                // codes all fit (item types: 10 wide, 5 in use) is fine, so it isn't flagged at every publish.
+                var tooLong = vcol.Kind == "string" && own.Kind == "string"
+                    ? await _sql.ExecuteScalarAsync<decimal>($"SELECT COUNT(*) FROM {lk.Source} WHERE LENGTH({lk.ValueColumn}) > :max", new { max = own.Length }, ct)
+                    : 1m;
+                if (tooLong > 0) issues.Warn(where, vcol.Kind == own.Kind ? $"{m}: {tooLong:0} of its codes don't fit" : m);
+            }
             var paramCols = UiLookupRules.ParamColumns(lk.Filter);
             var parentSrc = srcs.GetValueOrDefault(f.Source)?.Row.ParentSrc;
             foreach (var d in UiLookupRules.Deps(f.LookupDeps))

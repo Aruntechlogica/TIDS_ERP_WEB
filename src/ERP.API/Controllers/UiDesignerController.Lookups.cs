@@ -65,7 +65,7 @@ public sealed partial class UiDesignerController
     /// before anything is published.
     /// </summary>
     [HttpGet("screens/{scrId}/draft-lookup/{fieldId}")]
-    public async Task<IActionResult> DraftLookup(string scrId, string fieldId, [FromQuery] string? q, [FromQuery] string src,
+    public async Task<IActionResult> DraftLookup(string scrId, string fieldId, [FromQuery] string? q, [FromQuery] string? src,
         [FromQuery] bool pull, [FromQuery] string? menu, [FromServices] IMemoryCache cache, [FromServices] UiDataEngine engine, CancellationToken ct)
     {
         if (!cache.TryGetValue(UiController.DraftKey(scrId, User), out UiScreenDef? def) || def is null)
