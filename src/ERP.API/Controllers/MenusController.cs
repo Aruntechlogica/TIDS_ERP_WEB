@@ -101,6 +101,7 @@ public class MenusController : ControllerBase
             MenuDispSeqNo = req.MenuDispSeqNo,
             MenuBigYn = "N",
             MenuOthersYn = "N",
+            MenuWebAcess = "Y",   // MENU_WEB_ACCES: shown in the web sidebar
         });
         await _context.SaveChangesAsync(default);
 
@@ -150,7 +151,8 @@ public class MenusController : ControllerBase
             MenuHelpText1 = dto.MenuHelpText1,
             MenuHelpText2 = dto.MenuHelpText2,
             MenuWebAction = dto.MenuWebAction,
-            MenuWebAcess = dto.MenuWebAcess ?? "N",
+            // MENU_WEB_ACCES: a menu made here is for the web app, and its sidebar lists only 'Y'.
+            MenuWebAcess = string.IsNullOrWhiteSpace(dto.MenuWebAcess) ? "Y" : dto.MenuWebAcess,
             MenuBigYn = "N",
             // (transaction fields applied below — they depend on the action type)
             MenuOthersYn = "N",

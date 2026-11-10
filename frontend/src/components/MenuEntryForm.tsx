@@ -26,7 +26,7 @@ const blank = (parentId: string | null): MenuEntry => ({
   menuHelpText1: '',
   menuHelpText2: '',
   menuWebAction: '',
-  menuWebAcess: 'N',
+  menuWebAcess: 'Y',            // MENU_WEB_ACCES: the web sidebar lists only 'Y' menus
   menuTxnModule: null,
   menuTxnType: null,
   menuTxnCode: null,
