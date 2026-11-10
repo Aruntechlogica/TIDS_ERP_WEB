@@ -494,7 +494,9 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       if (!isVisible(field)) continue;   // a field the user can't see is one they can't fix
       const val = asStr(form[field.name]).trim();
       if (isRequired(field) && !val) fe[field.name] = `${field.label} is required.`;
-      else if (field.maxLength && val.length > field.maxLength) fe[field.name] = `Maximum ${field.maxLength} characters.`;
+      // A toggle holds true/false here; the server stores it as its one-letter flag (Y/N),
+      // so the column's length applies to that letter, not to the word "true".
+      else if (field.type !== 'toggle' && field.maxLength && val.length > field.maxLength) fe[field.name] = `Maximum ${field.maxLength} characters.`;
     }
     setFieldErr(fe);
     const bad = Object.keys(fe);
