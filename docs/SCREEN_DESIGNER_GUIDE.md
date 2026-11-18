@@ -308,6 +308,23 @@ lines over. There are two ways, set in the field's pull (`FLD_PULL`):
   quantity — never more than is left — and **Pull**. Pulling a line again adds to its row instead of repeating it.
   The lines are saved with the invoice (**Save / Update**), and its tax is worked out then.
 
+**Set it up in the Builder.** Click the reference field (a dropdown on the header, such as **Ref No.**). Under
+**Pull lines**, open **Pull lines into a grid** and click **Set up a pull**, then answer four steps:
+
+1. **Grid to fill**: the grid the lines go into (Items).
+2. **List of lines**: a list that is narrowed by the picked document (the open lines of one Sales Order), or
+   **New list from a table or view…**. The list must be *live*. If it is kept in memory, click **Make it live**.
+   If the list takes more than one value, choose which one the picked document fills.
+3. **Columns**: for each grid field, the list column that fills it. **Suggest** matches them by name
+   (`INVI_ITEM_CODE` ↔ `ITEM_CODE`). Picking a column the list doesn't send yet adds it to the list for you.
+4. **How the lines arrive**: **Fill the grid at once**, or **Pick lines in a window**. With the window, choose
+   the **Quantity** (capped at what is left), an optional **Loose quantity**, the **Same line** field (pulling
+   that line again adds to its row) and the **Button** and **Window title** texts in English and Arabic.
+
+The card lists anything Publish would refuse; it says **Ready** when the pull is complete. **Preview** shows the
+button and the window with the draft's settings. **Remove the pull** switches it off. The list of open lines
+is usually a database view written by a DBA (the designer can't create views); the card does the rest.
+
 ## 2i. A master's own lists (side rail)
 
 Customer, Supplier, Item, Item Group, Item Type and Division show their lists — payment terms, banks, UOMs,

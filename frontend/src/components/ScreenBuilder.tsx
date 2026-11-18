@@ -23,6 +23,7 @@ import { describeRule, parseJson, ruleFromLogic } from './builder/ruleLogic';
 import { FormulaEditor } from './builder/formula';
 import { describeFormula, formulaInputs, type Grid } from './builder/formulaLogic';
 import { LookupLinks, LookupWizard } from './builder/lookup';
+import { PullCard } from './builder/pull';
 import { depsOf, paramColumns, suggestDeps } from './builder/lookupDeps';
 
 const keyOf = (table: string, row: Row) => `${table}|${KEYS[table].map(k => str(row[k])).join('|')}`;
@@ -540,6 +541,13 @@ function FieldPanel({ f, draft, edit, add, sections, tabs, onRemove, onAdvanced 
             editLookup={(row, col, v) => edit('UI_LOOKUP', row, col, v)} />
         )}
       </Group>
+
+      {/* A header dropdown can bring the picked document's lines into a grid (the invoice's Item Pull). */}
+      {!isLine && (((widget === 'select' || widget === 'lookup') && draft.sources.some(s => s.SRC_ROLE !== 'MAIN')) || !!f.FLD_PULL) && (
+        <Group title="Pull lines">
+          <PullCard f={f} draft={draft} set={set} add={add} editLookup={(row, col, v) => edit('UI_LOOKUP', row, col, v)} />
+        </Group>
+      )}
 
       <Group title="Rules">
         <Toggle label="Must be filled in" on={yes(f.FLD_REQUIRED)} onChange={v => set('FLD_REQUIRED')(v ? 'Y' : 'N')} />
