@@ -53,7 +53,7 @@ export function pickedLines(rows: PullRow[], qty?: string): Row[] {
  * old Item Pull did. Rows still as blank as a fresh row (the empty first line a new document starts with)
  * make way for the pulled ones. New rows start from `newRow()`, so the grid's defaults still apply.
  */
-export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; qtyLs?: string; match?: string; newRow: () => Row }): Row[] {
+export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; qtyLs?: string; match?: string; link?: string; newRow: () => Row }): Row[] {
   const fresh = opts.newRow();
   const keys = new Set(picked.flatMap(p => Object.keys(p)));
   const isBlank = (r: Row) => [...keys].every(k => empty(r[k]) || String(r[k]) === String(fresh[k] ?? ''));
@@ -65,9 +65,44 @@ export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; qt
     if (at >= 0) {
       if (opts.qty) out[at] = { ...out[at], [opts.qty]: num(out[at][opts.qty]) + num(p[opts.qty]) };
       if (opts.qtyLs) out[at] = { ...out[at], [opts.qtyLs]: num(out[at][opts.qtyLs]) + num(p[opts.qtyLs]) };
+      // A row pulled before references were kept (no link yet) learns which reference it came from.
+      if (opts.link && empty(out[at][opts.link]) && !empty(p[opts.link])) out[at] = { ...out[at], [opts.link]: p[opts.link] };
     } else {
       out.push({ ...opts.newRow(), ...p });
     }
   }
   return out;
+}
+
+// ── Several references (FLD_PULL.refs — a Sales Invoice's Sales Orders in OT_INVOICE_REF) ──
+
+/** The documents still to offer: those not already a reference of this document (same `key` value). */
+export function addableRefs<T extends { row: Row }>(options: T[], refs: Row[], key: string): T[] {
+  const have = new Set(refs.map(r => String(r[key] ?? '')));
+  return options.filter(o => !have.has(String(o.row[key] ?? '')));
+}
+
+/** How many grid lines came from this reference (their `link` holds the reference row's own key). */
+export function linesFromRef(ref: Row, lines: Row[], link?: string, rowKey?: string): number {
+  if (!link || !rowKey || empty(ref[rowKey])) return 0;
+  return lines.filter(l => String(l[link] ?? '') === String(ref[rowKey])).length;
+}
+
+/** Picked lines, each keeping the reference row it came from (`link` ← that row's key). */
+export function linkLines(lines: Row[], link: string | undefined, refKey: unknown): Row[] {
+  return link && !empty(refKey) ? lines.map(l => ({ ...l, [link]: refKey })) : lines;
+}
+
+/** The document's header reference as a reference row, when it isn't one yet (or null). */
+export function headerRef<T extends { row: Row }>(value: unknown, refs: Row[], key: string, option: T | undefined): Row | null {
+  if (empty(value) || !option || refs.some(r => String(r[key] ?? '') === String(value))) return null;
+  return { ...option.row };
+}
+
+/** A reference's text: its label from the list when it is still offered, else its own visible values ("SO 4"). */
+export function refLabel(ref: Row, key: string, labels: Map<string, string>, columns: string[]): string {
+  const known = labels.get(String(ref[key] ?? ''));
+  if (known) return known;
+  const own = columns.filter(c => c !== key).map(c => ref[c]).filter(v => !empty(v)).join(' ');
+  return own || String(ref[key] ?? '');
 }

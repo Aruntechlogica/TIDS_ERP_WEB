@@ -75,6 +75,30 @@ public sealed partial class UiDataEngine
             }
         }
 
+        // A pull window's references (FLD_PULL.refs — a Sales Invoice's Sales Orders): each one added must be a document its
+        // list offers under THIS save's header (same customer, currency …) and company. Stored rows the user didn't touch
+        // aren't written, so they aren't checked.
+        foreach (var f in main.Fields)
+        {
+            if (f.Pull?.Refs is not { } rs || !lines.TryGetValue(rs.Into, out var refRows) || refRows.Count == 0) continue;
+            var lkp = def.Lookups.FirstOrDefault(l => l.Id == rs.Lookup);
+            var refPlan = screen.Lines.FirstOrDefault(l => l.Source.Id == rs.Into);
+            if (lkp is null || refPlan is null) continue;
+            var conds = LookupFilterValues(lkp, ctx, name => rs.Params.TryGetValue(name, out var hf) ? full.GetValueOrDefault(hf) : null)
+                .Select(x => new UiLookupRules.ProbeCond(x.Filter.Column, x.Filter.Op, x.Value)).ToList();
+            if (lkp.CompanyColumn is { } cc) conds.Add(new(cc, "=", ctx.CompCode));
+            var same = string.Join(", ", rs.Params.Values.Select(id => main.ById.TryGetValue(id, out var pf) ? Label(pf) : id));
+            var skip = untouched.GetValueOrDefault(rs.Into);
+            for (var i = 0; i < refRows.Count; i++)
+            {
+                if (skip?.Contains(i) == true || refRows[i].GetValueOrDefault(rs.Key) is not { } value || value is "") continue;
+                var error = new UiFieldError(null, same.Length > 0
+                    ? $"This {Label(f)} can't be added: it must still be open, with the same {same} as this {def.Title.En}."
+                    : $"This {Label(f)} can't be added: it isn't open any more.");
+                probes.Add(new(new UiLookupRules.ProbeSpec(lkp.Source, lkp.ValueColumn, value, conds, null, refPlan.Table), error));
+            }
+        }
+
         if (probes.Count == 0) return null;
         var distinct = probes.GroupBy(p => ProbeKey(p.Spec)).Select(g => g.First()).ToList();
         foreach (var chunk in distinct.Chunk(ProbeChunk))

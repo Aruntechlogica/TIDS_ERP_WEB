@@ -64,6 +64,14 @@ export interface UiField {
     match?: string;
     button?: LocalText;
     title?: LocalText;
+    /** Save the document before the window opens and after each pull. */
+    save?: boolean;
+    /** Pull from several references: rows of CHILD source `into`, added from the list GET …?pull=refs reads
+     *  (each param from a header field); map: reference field → index into each option's extras. */
+    refs?: {
+      into: string; params: Record<string, string>; map: Record<string, number>;
+      key: string; link?: string; add?: LocalText; title?: LocalText;
+    };
   };
 }
 

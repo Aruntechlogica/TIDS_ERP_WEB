@@ -4,7 +4,7 @@ import {
   Plus, Search, Loader2, RefreshCw, X, Check, Trash2, AlertTriangle, Database, ChevronLeft, FlaskConical, Package, Download,
 } from 'lucide-react';
 import { listMaster, masterApi, rowId, ApiError, type MasterRow } from '../lib/master';
-import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig } from '../lib/masters/registry';
+import type { FormAction, LookupOption, MasterConfig, MasterFieldConfig, PullRefOption, PullRefsConfig } from '../lib/masters/registry';
 import { getActiveCompCode } from '../lib/companies';
 import SearchableSelect from './SearchableSelect';
 import { evaluate, truthy } from '../lib/ui/logic';
@@ -14,7 +14,7 @@ import PullWindow from './PullWindow';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
-import { mergePulled } from '../lib/ui/pull';
+import { headerRef, linesFromRef, linkLines, mergePulled } from '../lib/ui/pull';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -291,11 +291,14 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
 // ═══════════════ Create / Edit page (/m/:key/new · /m/:key/:id/edit) ═══════════════
 export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new' | 'edit' }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { id: routeId = '' } = useParams();
   const isEdit = mode === 'edit';
   const api = config.api ?? masterApi;
   const routes = routesFor(config);
   const backTo = routes.list;
+  // Every grid a save carries — the visible ones and those only a pull window edits (its references).
+  const allGrids = useMemo(() => [...(config.grids ?? []), ...(config.hiddenGrids ?? [])], [config.grids, config.hiddenGrids]);
 
   const [form, setForm] = useState<MasterRow>(emptyForm(config));
   /** The form as loaded (or blank): what Cancel on a tabbed document form goes back to. */
@@ -450,16 +453,18 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   };
 
   // Window pulls (FLD_PULL "window": a Sales Invoice's Item Pull from its Sales Order): which one is open,
-  // and the buttons that open them — usable once the reference is picked, hidden on a locked record.
+  // and the buttons that open them — usable once the reference is picked, hidden on a locked record and
+  // while the reference field itself is hidden (an invoice raised directly has no order to pull from).
   const [pulling, setPulling] = useState<string | null>(null);
+  const [pullSaving, setPullSaving] = useState(false);
   const windowPulls = config.fields.filter(f => f.pull?.window);
-  const pullButtons = (into?: string) => (locked ? [] : windowPulls.filter(f => !into || f.pull!.into === into)).map(f => {
+  const pullButtons = (into?: string) => (locked ? [] : windowPulls.filter(f => (!into || f.pull!.into === into) && isVisible(f))).map(f => {
     const ready = !!asStr(form[f.name]);
     return (
-      <button key={`pull-${f.name}`} type="button" onClick={() => setPulling(f.name)} disabled={!ready || loading}
-        title={ready ? f.pull!.window!.title : `Pick ${f.label} first`}
+      <button key={`pull-${f.name}`} type="button" onClick={() => void openPull(f.name)} disabled={!ready || loading || pullSaving || saving}
+        title={ready ? (f.pull!.save && !api.preview ? `${f.pull!.window!.title} (saves the ${config.title} first)` : f.pull!.window!.title) : `Pick ${f.label} first`}
         className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[#2a54c0] bg-white border border-[#6a96f7]/50 hover:bg-[#6a96f7]/[0.06] shadow-sm disabled:opacity-50 whitespace-nowrap">
-        <Download size={15} /> {f.pull!.window!.button}
+        {pullSaving ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} {f.pull!.window!.button}
       </button>
     );
   });
@@ -519,7 +524,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     if (!api.dryRun || !validate()) return;
     setTrying(true); setErr('');
     try {
-      const r = await api.dryRun(config.key, isEdit ? routeId : null, withChildChanges(form, original.current, config.grids));
+      const r = await api.dryRun(config.key, isEdit ? routeId : null, withChildChanges(form, original.current, allGrids));
       const shown = asStr(r[config.displayField]);
       setOk(`Dry run passed — the database accepted it${shown ? ` (${config.displayField} would be ${shown})` : ''}. Nothing was saved.`);
       setTimeout(() => setOk(''), 6000);
@@ -549,7 +554,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     try {
       if (isEdit) {
         // Child grids (side rail) send only what changed: edited rows are marked, removed ones listed.
-        await api.update(config.key, routeId, withChildChanges(form, original.current, config.grids));
+        await api.update(config.key, routeId, withChildChanges(form, original.current, allGrids));
         // Stay on the edit form after saving; refresh from the server so any
         // DB-side changes (computed columns, trims) are reflected, and show an
         // in-place success toast instead of bouncing back to the list.
@@ -563,7 +568,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         setOk(msg);
         setTimeout(() => setOk(''), 4000);
       } else {
-        const saved = await api.create(config.key, withChildChanges(form, undefined, config.grids));
+        const saved = await api.create(config.key, withChildChanges(form, undefined, allGrids));
         // A master with a child panel continues straight to its edit page — children
         // can only be added once the parent exists, so bouncing to the list would
         // force the user to find and reopen the record they just created.
@@ -577,6 +582,66 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       }
     } catch (e) { showSaveError(e); setSaving(false); }
   };
+
+  // ── Save-first pull windows (FLD_PULL "save" / "refs" — a Sales Invoice's Item Pull) ──
+  // The document is saved before the window opens, and again after every pull and every reference added or
+  // removed, so what is left on an order is always read after what this document already took.
+
+  /**
+   * Saves `next` on the stored record and reloads it (the window then reads the saved state). `next._lines`
+   * holds only the grids to write: a grid it leaves out stays as stored.
+   */
+  const persistInPlace = async (next: MasterRow) => {
+    await api.update(config.key, routeId, withChildChanges(next, original.current, allGrids));
+    const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
+    original.current = fresh;
+    setForm(fresh);
+  };
+
+  /** The form with only these grids, for a save that writes nothing else. */
+  const withOnly = (base: MasterRow, grids: Lines): MasterRow => ({ ...base, _lines: grids });
+
+  /** The header's own reference (the order picked on the form) as the first reference row. */
+  const withHeaderRef = async (f: MasterRow, name: string, refs: PullRefsConfig): Promise<MasterRow> => {
+    const value = asStr(f[name]);
+    const have = ((f._lines ?? {}) as Lines)[refs.into] ?? [];
+    if (!value || have.some(r => asStr(r[refs.key]) === value)) return f;
+    // Not offered under these header values (another location picked since, say): the user adds references in the window.
+    const [option] = await refs.options(f, { value }).catch(() => [] as PullRefOption[]);
+    const row = headerRef(value, have, refs.key, option);
+    return row ? { ...f, _lines: { ...((f._lines ?? {}) as Lines), [refs.into]: [...have, row] } } : f;
+  };
+
+  const openPull = async (name: string) => {
+    const pull = config.fields.find(f => f.name === name)?.pull;
+    if (!pull?.window) return;
+    // The designer's Preview can't save: its window works on the form in memory.
+    if (!pull.save || api.preview) { setPulling(name); return; }
+    if (!validate()) return;
+    setPullSaving(true); setErr('');
+    try {
+      const next = pull.refs ? await withHeaderRef(form, name, pull.refs) : form;
+      if (isEdit) {
+        await persistInPlace(next);
+        setPulling(name);
+      } else {
+        // A new record moves to its edit page, which opens the window once it has loaded.
+        const saved = await api.create(config.key, withChildChanges(next, undefined, allGrids));
+        navigate(routes.edit(rowId(saved ?? next, config.keyFields)),
+          { replace: true, state: { flash: `${config.title} created.`, openPull: name } });
+      }
+    } catch (e) { showSaveError(e); }
+    finally { setPullSaving(false); }
+  };
+
+  // Arriving from "save, then pull" on a new record: open the window as soon as the record is loaded.
+  const reopenPull = (location.state as { openPull?: string } | null)?.openPull;
+  useEffect(() => {
+    if (!isEdit || loading || !reopenPull) return;
+    setPulling(reopenPull);
+    navigate(location.pathname + location.search, { replace: true, state: {} });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEdit, loading, reopenPull]);
 
   const field = 'w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50/60 outline-none focus:bg-white focus:border-[#6a96f7] focus:ring-4 focus:ring-[#6a96f7]/10 transition-all disabled:bg-slate-100 disabled:text-slate-400';
   const label = 'text-xs font-medium text-slate-500 mb-1 block';
@@ -873,14 +938,50 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     const w = pull.window!;
     const value = asStr(form[pullField.name]);
     const picked = lookupOptsRef.current[pullField.name]?.find(o => o.value === value);
+    // A save-first pull writes every change at once — except in the designer's Preview, which can't save.
+    const saves = !!pull.save && !api.preview;
+    const refs = pull.refs;
+    const refGrid = refs ? allGrids.find(g => g.source === refs.into) : undefined;
+    const refRows = refs ? lines[refs.into] ?? [] : [];
+    const gridRows = lines[pullGrid.source] ?? [];
+    // Picked lines join the grid: a repeat of an order line adds to its row; each keeps the reference row it came from.
+    const merge = (rows: MasterRow[], ref?: MasterRow) => mergePulled(gridRows,
+      linkLines(rows, refs?.link, ref && refs?.rowKey ? ref[refs.rowKey] : undefined),
+      { qty: w.qty, qtyLs: w.qtyLs, match: w.match, link: refs?.link, newRow: pullGrid.newRow });
+    const linesFrom = (r: MasterRow) => (refs ? linesFromRef(r, gridRows, refs.link, refs.rowKey) : 0);
     return (
       <PullWindow title={w.title} subtitle={`${pullField.label} ${picked?.label ?? value}`} grid={pullGrid} parent={form} qty={w.qty} qtyLs={w.qtyLs}
-        load={() => pull.load(value)} onClose={() => setPulling(null)}
-        onApply={rows => {
-          setLines(pullGrid.source, mergePulled(lines[pullGrid.source] ?? [], rows, { qty: w.qty, qtyLs: w.qtyLs, match: w.match, newRow: pullGrid.newRow }));
+        stayOpen={!!pull.save} saves={saves}
+        load={ref => pull.load(refs && ref ? asStr(ref[refs.key]) : value)}
+        onClose={() => {
           setPulling(null);
-          setItemsOpen(pullGrid.source);   // show what arrived (the document layout's items popup)
-        }} />
+          if (pull.save) setItemsOpen(pullGrid.source);   // show what arrived (the document layout's items popup)
+        }}
+        onApply={async (rows, ref) => {
+          const merged = merge(rows, ref);
+          if (!saves) {
+            setLines(pullGrid.source, merged);
+            if (!pull.save) { setPulling(null); setItemsOpen(pullGrid.source); }
+            return;
+          }
+          await persistInPlace(withOnly(form, { [pullGrid.source]: merged }));
+        }}
+        refs={refs && refGrid ? {
+          title: refs.title, add: refs.add, grid: refGrid, rows: refRows, key: refs.key, linesFrom,
+          options: () => refs.options(form),
+          onAdd: async option => {
+            const next = [...refRows, option.row];
+            if (!saves) { setLines(refs.into, next); return; }
+            await persistInPlace(withOnly(form, { [refs.into]: next }));
+          },
+          onRemove: async ref => {
+            const used = linesFrom(ref);
+            if (used > 0) throw new Error(`${used} line${used === 1 ? '' : 's'} on this ${config.title} came from it — delete them first.`);
+            const next = refRows.filter(r => r !== ref);
+            if (!saves) { setLines(refs.into, next); return; }
+            await persistInPlace(withOnly(form, { [refs.into]: next }));
+          },
+        } : undefined} />
     );
   })();
 

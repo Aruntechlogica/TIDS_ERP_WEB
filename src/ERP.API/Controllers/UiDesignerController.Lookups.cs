@@ -55,7 +55,7 @@ public sealed partial class UiDesignerController
                    CASE WHEN f.FLD_LOOKUP = :id THEN 'list' ELSE 'pull' END AS HOW,
                    (SELECT MAX(p.PUB_VERSION) FROM UI_PUBLISHED p WHERE p.PUB_SCR_ID = f.FLD_SCR_ID AND p.PUB_ACTIVE = 'Y') AS LIVE_VERSION
               FROM UI_FIELD f JOIN UI_SCREEN s ON s.SCR_ID = f.FLD_SCR_ID
-             WHERE f.FLD_FRZ_FLAG = 'N' AND (f.FLD_LOOKUP = :id OR JSON_VALUE(f.FLD_PULL, '$.lookup') = :id)
+             WHERE f.FLD_FRZ_FLAG = 'N' AND (f.FLD_LOOKUP = :id OR JSON_VALUE(f.FLD_PULL, '$.lookup') = :id OR JSON_VALUE(f.FLD_PULL, '$.refs.lookup') = :id)
              ORDER BY f.FLD_SCR_ID, f.FLD_SRC, f.FLD_SEQ
             """, new { id = lookupId }, ct));
 
@@ -66,7 +66,7 @@ public sealed partial class UiDesignerController
     /// </summary>
     [HttpGet("screens/{scrId}/draft-lookup/{fieldId}")]
     public async Task<IActionResult> DraftLookup(string scrId, string fieldId, [FromQuery] string? q, [FromQuery] string? src,
-        [FromQuery] bool pull, [FromQuery] string? menu, [FromServices] IMemoryCache cache, [FromServices] UiDataEngine engine, CancellationToken ct)
+        [FromQuery] string? pull, [FromQuery] string? menu, [FromServices] IMemoryCache cache, [FromServices] UiDataEngine engine, CancellationToken ct)
     {
         if (!cache.TryGetValue(UiController.DraftKey(scrId, User), out UiScreenDef? def) || def is null)
             return Conflict(new { message = "Refresh the preview first — the draft isn't compiled." });

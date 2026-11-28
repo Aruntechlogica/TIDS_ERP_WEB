@@ -307,6 +307,14 @@ lines over. There are two ways, set in the field's pull (`FLD_PULL`):
   **Item Pull** (beside Items, and in the Items window) lists the order's open lines; tick lines, change a
   quantity — never more than is left — and **Pull**. Pulling a line again adds to its row instead of repeating it.
   The lines are saved with the invoice (**Save / Update**), and its tax is worked out then.
+- **Saving first** (`"save": true`): **Item Pull** saves the document before the window opens (a new invoice is
+  created, even with no lines yet), and every pull is saved at once. The window stays open; what is left on the
+  order is read again after each pull, so a line can never be pulled twice by mistake. **Close** shows the Items.
+- **From several documents** (`"refs"` — the Sales Invoice works this way): the window lists the invoice's
+  **Sales orders** on the left — the one picked on the header first — and **Add sales order** offers the other
+  open orders with the same order type, customer, currency, location and division. Click an order to see its
+  open lines on the right and pull them. The orders are kept in `OT_INVOICE_REF`, and each pulled line remembers
+  its order (`INVI_INVR_SYS_ID`). An order can be removed (×) only while no invoice line comes from it.
 
 **Set it up in the Builder.** Click the reference field (a dropdown on the header, such as **Ref No.**). Under
 **Pull lines**, open **Pull lines into a grid** and click **Set up a pull**, then answer four steps:
@@ -319,7 +327,22 @@ lines over. There are two ways, set in the field's pull (`FLD_PULL`):
    (`INVI_ITEM_CODE` ↔ `ITEM_CODE`). Picking a column the list doesn't send yet adds it to the list for you.
 4. **How the lines arrive**: **Fill the grid at once**, or **Pick lines in a window**. With the window, choose
    the **Quantity** (capped at what is left), an optional **Loose quantity**, the **Same line** field (pulling
-   that line again adds to its row) and the **Button** and **Window title** texts in English and Arabic.
+   that line again adds to its row) and the **Button** and **Window title** texts in English and Arabic. Switch
+   on **Save the document when the window opens and after each pull** to save first.
+5. **One document or several** (window only): **The picked … only**, or **Several, added in the window**. For
+   several, answer:
+   - **Kept in**: one of the screen's own lists (a CHILD source over the references table — for an invoice,
+     `OT_INVOICE_REF`). The screen must have that list first.
+   - **Documents that can be added**: a live list of documents (for an invoice, `doc_so_for_invoice` over the
+     open orders), or **New list from a table or view…**. Under **Only documents with the same …**, choose the
+     header field that narrows each of its values (order type, customer, currency …).
+   - **A picked document fills**: which list column fills each field of the references list. **Suggest** fills
+     the document id from the list's own value and the number from its `…_NO` column.
+   - **The document's id** — the field the list of lines reads (step 2's value) — and optionally the **Grid field
+     that keeps the document a line came from**.
+   - The **Add button** and **Heading of the list** texts.
+
+   Several documents always save first: the references are rows of the saved document.
 
 The card lists anything Publish would refuse; it says **Ready** when the pull is complete. **Preview** shows the
 button and the window with the draft's settings. **Remove the pull** switches it off. The list of open lines

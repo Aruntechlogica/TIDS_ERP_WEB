@@ -70,9 +70,21 @@ public sealed record UiLinkDef(string Column, string ParentColumn);
 /// With <see cref="Window"/>, picking the value only fills the header: the user opens a pull window (its
 /// <see cref="Button"/>), ticks the reference's lines and edits their <see cref="Qty"/> — capped at what the
 /// reference still has — and a pulled line whose <see cref="Match"/> value is already on the grid adds to
-/// that row instead of repeating it (a Sales Invoice's "Item Pull" from its Sales Order).</summary>
+/// that row instead of repeating it (a Sales Invoice's "Item Pull" from its Sales Order).
+/// <see cref="Save"/>: the document is saved before the window opens and after every pull, so what is left on
+/// the reference is always read after what this document already took. <see cref="Refs"/>: the window pulls
+/// from several references, kept as rows of a CHILD source (a Sales Invoice's OT_INVOICE_REF).</summary>
 public sealed record UiPullDef(string Into, string Lookup, string Param, IReadOnlyDictionary<string, string> Map,
-    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null, string? QtyLs = null);
+    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null, string? QtyLs = null,
+    bool Save = false, UiPullRefsDef? Refs = null);
+
+/// <summary>A pull window's references: the documents the lines come from, as rows of CHILD source <see cref="Into"/>.
+/// <see cref="Lookup"/> lists the documents that may be added; each of its params is fed by a header field
+/// (<see cref="Params"/>: param → field). A picked document becomes a row: reference field → lookup column
+/// (<see cref="Map"/>). <see cref="Key"/> is the reference field whose value is passed to the lines lookup;
+/// <see cref="Link"/>, when set, is the line field that keeps the reference row's own key.</summary>
+public sealed record UiPullRefsDef(string Into, string Lookup, IReadOnlyDictionary<string, string> Params,
+    IReadOnlyDictionary<string, string> Map, string Key, string? Link = null, LocalText? Add = null, LocalText? Title = null);
 
 public sealed record UiOrderDef(string Field, bool Desc);
 

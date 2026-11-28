@@ -24,9 +24,31 @@ export interface PullDef {
   match?: string;
   button?: PullText;
   title?: PullText;
+  /** Save the document before the window opens and after each pull (always on with `refs`). */
+  save?: boolean;
+  /** Pull from several documents, kept as rows of one of the screen's own lists (a Sales Invoice's OT_INVOICE_REF). */
+  refs?: PullRefsDef;
 }
 
-const WINDOW_KEYS = ['qty', 'qtyLs', 'match', 'button', 'title'] as const;
+/** FLD_PULL.refs: where the documents are kept, which list offers them, and what a picked one fills. */
+export interface PullRefsDef {
+  /** The CHILD source (list) that keeps the documents. */
+  into: string;
+  /** The list (UI_LOOKUP id) of documents that can be added. */
+  lookup: string;
+  /** The list's param → the header field that fills it (customer, currency …). */
+  params: Record<string, string>;
+  /** Reference field id → the list column that fills it. */
+  map: Record<string, string>;
+  /** The reference field whose value is passed to the list of lines (the document's id). */
+  key: string;
+  /** The grid field that keeps the reference row it came from (optional). */
+  link?: string;
+  add?: PullText;
+  title?: PullText;
+}
+
+const WINDOW_KEYS = ['qty', 'qtyLs', 'match', 'button', 'title', 'save', 'refs'] as const;
 
 const text = (v: unknown): PullText | undefined => {
   if (typeof v === 'string') return v ? { en: v } : undefined;
@@ -60,8 +82,35 @@ export function parsePull(value: unknown): { def: PullDef; raw: Row } | null | '
       into: strOf(o.into) ?? '', lookup: strOf(o.lookup) ?? '', param: strOf(o.param) ?? '', map,
       window: o.window === true,
       qty: strOf(o.qty), qtyLs: strOf(o.qtyLs), match: strOf(o.match), button: text(o.button), title: text(o.title),
+      ...(o.save === true ? { save: true } : {}),
+      ...(isObj(o.refs) ? { refs: parseRefs(o.refs) } : {}),
     },
   };
+}
+
+const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
+const strMap = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (isObj(v)) for (const [k, x] of Object.entries(v)) if (typeof x === 'string') out[k] = x;
+  return out;
+};
+
+function parseRefs(r: Row): PullRefsDef {
+  return {
+    into: strOf(r.into) ?? '', lookup: strOf(r.lookup) ?? '', params: strMap(r.params), map: strMap(r.map), key: strOf(r.key) ?? '',
+    link: strOf(r.link), add: text(r.add), title: text(r.title),
+  };
+}
+
+/** FLD_PULL.refs to save: stored key order and unknown keys kept, optional ones left out when empty. */
+function writeRefs(r: PullRefsDef, before: unknown): Row {
+  const was = isObj(before) ? before : {};
+  const out: Row = { ...was, into: r.into, lookup: r.lookup, params: { ...r.params }, map: { ...r.map }, key: r.key };
+  const set = (k: string, v: unknown) => { if (v === undefined) delete out[k]; else out[k] = v; };
+  set('link', r.link || undefined);
+  set('add', writeText(r.add, was.add));
+  set('title', writeText(r.title, was.title));
+  return out;
 }
 
 /** A text the way it was stored when unchanged (a plain string stays a string), else {en, ar}. */
@@ -85,6 +134,8 @@ export function writePull(def: PullDef, raw: Row = {}): string {
     set('match', def.match || undefined);
     set('button', writeText(def.button, raw.button));
     set('title', writeText(def.title, raw.title));
+    set('save', def.save ? true : undefined);
+    set('refs', def.refs ? writeRefs(def.refs, raw.refs) : undefined);
   } else {
     delete out.window;
     for (const k of WINDOW_KEYS) delete out[k];
@@ -125,6 +176,16 @@ export interface PullContext {
   params: string[];
   /** The list's extra columns (what it sends back with each line). */
   extras: string[];
+  /** Several documents: the screen's own lists (CHILD sources) that can keep them. */
+  children?: string[];
+  /** The header's fields (they feed the documents list). */
+  headerFields?: string[];
+  /** The fields of the list that keeps the documents. */
+  refFields?: string[];
+  /** The documents list, when it exists, with its params and extra columns. */
+  refLookup?: Row;
+  refParams?: string[];
+  refExtras?: string[];
 }
 
 const label = (id: string) => id;
@@ -154,5 +215,35 @@ export function pullProblems(def: PullDef, ctx: PullContext, name: (fieldId: str
     else if (def.qtyLs && !(def.qtyLs in def.map)) out.push(`Loose quantity (${name(def.qtyLs)}) must be one of the filled columns.`);
     if (def.match && !(def.match in def.map)) out.push(`Same line (${name(def.match)}) must be one of the filled columns.`);
   }
+  if (def.refs) out.push(...refsProblems(def, ctx, name));
+  return out;
+}
+
+/** The checks of "several documents" — UiPullRules' FLD_PULL.refs rules, in plain words. */
+function refsProblems(def: PullDef, ctx: PullContext, name: (fieldId: string) => string): string[] {
+  const r = def.refs!;
+  const out: string[] = [];
+  if (!def.window) out.push('Several documents are picked in the window: choose "Pick lines in a window".');
+  if (!r.into) out.push('Choose the list that keeps the documents.');
+  else if (!(ctx.children ?? []).includes(r.into)) out.push(`"${r.into}" is not one of this screen's own lists, so it can't keep the documents.`);
+  if (!r.lookup) out.push('Choose the list of documents that can be added.');
+  else if (!ctx.refLookup) out.push(`The documents list "${r.lookup}" doesn't exist.`);
+  else {
+    if (String(ctx.refLookup.LKP_CACHE ?? '') !== 'NONE') out.push('The documents list is kept in memory, but what is still open changes with every save. Click "Make it live".');
+    const params = ctx.refParams ?? [];
+    for (const p of params.filter(p => !r.params[p])) out.push(`Choose the field that narrows the documents list by "${p}".`);
+    for (const p of Object.keys(r.params).filter(p => !params.includes(p))) out.push(`The documents list has no value "${p}" any more.`);
+  }
+  for (const [p, field] of Object.entries(r.params))
+    if (field && !(ctx.headerFields ?? []).includes(field)) out.push(`"${field}" (for "${p}") is not a field of this screen.`);
+  if (Object.keys(r.map).length === 0) out.push('Fill at least one field of the documents list.');
+  const extras = new Set((ctx.refExtras ?? []).map(c => c.toUpperCase()));
+  for (const [field, col] of Object.entries(r.map)) {
+    if (!(ctx.refFields ?? []).includes(field)) out.push(`${field} is no longer in the list that keeps the documents.`);
+    else if (ctx.refLookup && !extras.has(col.toUpperCase())) out.push(`The documents list doesn't send ${col} yet, so ${field} would stay empty.`);
+  }
+  if (!r.key) out.push('Choose the field that identifies the document (it is passed to the list of lines).');
+  else if (!(r.key in r.map)) out.push(`The document's id (${r.key}) must be one of the filled fields.`);
+  if (r.link && !ctx.lineFields.includes(r.link)) out.push(`${name(r.link)} is no longer in the grid.`);
   return out;
 }

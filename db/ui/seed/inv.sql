@@ -2,7 +2,8 @@
 -- for the INV menus (one screen, a txn code per menu), replacing InvoiceController's document
 -- endpoints + SalesInvoice.tsx. An invoice is direct or from a sales order: picking the order
 -- copies its header, and the Item Pull window (FLD_PULL "window") picks which of its lines still to
--- invoice come over, and how much of each. The 'inv' hook prices the
+-- invoice come over, and how much of each — from that order and from more orders of the same customer,
+-- kept in OT_INVOICE_REF (FLD_PULL "refs"; Item Pull saves the invoice first). The 'inv' hook prices the
 -- lines once the header row exists — value through PROC_CALC_VALUE, tax through
 -- TIDS_TAX_CALCULATE, one round trip — and sets the header totals. The database does the rest:
 -- OT_WP_TAX_INV (tax rows), OT_INVOICE_ITEM_TRG01 (sales-order invoiced qty), OT_INVOICE_ITEM_TRG03 /
@@ -26,6 +27,10 @@ WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, 
 MERGE INTO UI_LOOKUP t USING (SELECT 'doc_so_invoiceable' AS LKP_ID, 'UI_V_SO_INVOICEABLE' AS LKP_SOURCE, 'SOH_SYS_ID' AS LKP_VALUE_COL, 'SOH_LABEL' AS LKP_LABEL_COL, 'SOH_NO,CUST_CODE,CUST_NAME,CUST_PHONE,CUST_ADD_1,CUST_ADD_2,CUST_ADD_3,COU_CODE,CIT_CODE,ARE_CODE,DEL_ADD_1,DEL_ADD_2,DEL_ADD_3,LOCN_CODE,CURR_CODE,EXGE_RATE,DIVN_CODE,SM_CODE,TERM_CODE,LPO_NO,LPO_DT,DEL_DT,DEL_COU_CODE,DEL_CIT_CODE,DEL_ARE_CODE' AS LKP_EXTRA_COLS, 'COMP_CODE' AS LKP_COMP_COL, '[{"col":"TXN_CODE","op":"=","param":"refTxn"}]' AS LKP_FILTER, 'NEWEST_FIRST' AS LKP_ORDER_COL, 'NONE' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
 WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_EXTRA_COLS = s.LKP_EXTRA_COLS, t.LKP_COMP_COL = s.LKP_COMP_COL, t.LKP_FILTER = s.LKP_FILTER, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
 WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_EXTRA_COLS, LKP_COMP_COL, LKP_FILTER, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_EXTRA_COLS, s.LKP_COMP_COL, s.LKP_FILTER, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
+-- The orders the Item Pull window may add to an invoice: open, and with its order type, customer, currency, location, division.
+MERGE INTO UI_LOOKUP t USING (SELECT 'doc_so_for_invoice' AS LKP_ID, 'UI_V_SO_INVOICEABLE' AS LKP_SOURCE, 'SOH_SYS_ID' AS LKP_VALUE_COL, 'SOH_LABEL' AS LKP_LABEL_COL, 'SOH_SYS_ID,SOH_NO,TXN_CODE' AS LKP_EXTRA_COLS, 'COMP_CODE' AS LKP_COMP_COL, '[{"col":"TXN_CODE","op":"=","param":"refTxn"},{"col":"CUST_CODE","op":"=","param":"cust"},{"col":"CURR_CODE","op":"=","param":"curr"},{"col":"LOCN_CODE","op":"=","param":"locn"},{"col":"DIVN_CODE","op":"=","param":"divn"}]' AS LKP_FILTER, 'NEWEST_FIRST' AS LKP_ORDER_COL, 'NONE' AS LKP_CACHE, 200 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
+WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_EXTRA_COLS = s.LKP_EXTRA_COLS, t.LKP_COMP_COL = s.LKP_COMP_COL, t.LKP_FILTER = s.LKP_FILTER, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
+WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_EXTRA_COLS, LKP_COMP_COL, LKP_FILTER, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_EXTRA_COLS, s.LKP_COMP_COL, s.LKP_FILTER, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
 MERGE INTO UI_LOOKUP t USING (SELECT 'doc_so_invoice_lines' AS LKP_ID, 'UI_V_SO_INVOICE_LINES' AS LKP_SOURCE, 'SOI_SYS_ID' AS LKP_VALUE_COL, 'ITEM_CODE' AS LKP_LABEL_COL, 'SOI_SYS_ID,ITEM_CODE,UOM_CODE,REMAINING_QTY,RATE,DISC_PERC,FOC_FLAG,ITEM_DESC,QTY,QTY_LS' AS LKP_EXTRA_COLS, 'COMP_CODE' AS LKP_COMP_COL, '[{"col":"SOH_SYS_ID","op":"=","param":"soh"}]' AS LKP_FILTER, 'SL_NO' AS LKP_ORDER_COL, 'NONE' AS LKP_CACHE, 500 AS LKP_MAX_ROWS, 'CLAUDE' AS LKP_CR_UID FROM DUAL) s ON (t.LKP_ID = s.LKP_ID)
 WHEN MATCHED THEN UPDATE SET t.LKP_SOURCE = s.LKP_SOURCE, t.LKP_VALUE_COL = s.LKP_VALUE_COL, t.LKP_LABEL_COL = s.LKP_LABEL_COL, t.LKP_EXTRA_COLS = s.LKP_EXTRA_COLS, t.LKP_COMP_COL = s.LKP_COMP_COL, t.LKP_FILTER = s.LKP_FILTER, t.LKP_ORDER_COL = s.LKP_ORDER_COL, t.LKP_CACHE = s.LKP_CACHE, t.LKP_MAX_ROWS = s.LKP_MAX_ROWS, t.LKP_UPD_UID = s.LKP_CR_UID, t.LKP_UPD_DT = SYSDATE
 WHEN NOT MATCHED THEN INSERT (LKP_ID, LKP_SOURCE, LKP_VALUE_COL, LKP_LABEL_COL, LKP_EXTRA_COLS, LKP_COMP_COL, LKP_FILTER, LKP_ORDER_COL, LKP_CACHE, LKP_MAX_ROWS, LKP_CR_UID) VALUES (s.LKP_ID, s.LKP_SOURCE, s.LKP_VALUE_COL, s.LKP_LABEL_COL, s.LKP_EXTRA_COLS, s.LKP_COMP_COL, s.LKP_FILTER, s.LKP_ORDER_COL, s.LKP_CACHE, s.LKP_MAX_ROWS, s.LKP_CR_UID);
@@ -43,7 +48,13 @@ VALUES ('inv', 'main', 'MAIN', 10, 'OT_INVOICE_HEAD', 'INVH_SYS_ID', 'SEQ:SEQ_OT
         '[{"col":"INVH_TXN_CODE","op":"=","menu":"txnCode"}]', 'invhSysId desc',
         '{"!=":[{"var":"invhStatus"},null]}', 'Document cannot be modified after confirmation.', 'CLAUDE');
 INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_PARENT_SRC, SRC_LINK_COLS, SRC_ORDER_BY, SRC_MIN_ROWS, SRC_CR_UID)
-VALUES ('inv', 'items', 'LINE', 20, 'OT_INVOICE_ITEM', 'INVI_SYS_ID', 'SEQ:SEQ_OT_INVOICE_ITEM', 'main', 'INVI_INVH_SYS_ID=INVH_SYS_ID', 'inviSlNo', 1, 'CLAUDE');
+VALUES ('inv', 'items', 'LINE', 20, 'OT_INVOICE_ITEM', 'INVI_SYS_ID', 'SEQ:SEQ_OT_INVOICE_ITEM', 'main', 'INVI_INVH_SYS_ID=INVH_SYS_ID', 'inviSlNo', NULL, 'CLAUDE');
+-- The Sales Orders an invoice pulls from (OT_INVOICE_REF): a CHILD source, saved row by row before the lines;
+-- no section — only the Item Pull window shows it (FLD_PULL.refs on invhRefSysId).
+INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_PARENT_SRC, SRC_LINK_COLS, SRC_ORDER_BY,
+                       SRC_CR_UID_COL, SRC_CR_DT_COL, SRC_CR_UID)
+VALUES ('inv', 'refs', 'CHILD', 15, 'OT_INVOICE_REF', 'INVR_SYS_ID', 'SEQ:SEQ_OT_INVOICE_REF', 'main', 'INVR_INVH_SYS_ID=INVH_SYS_ID', 'invrSysId',
+        'INVR_CR_UID', 'INVR_CR_DT', 'CLAUDE');
 
 INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('inv', 'doc', 'Invoice', 'الفاتورة', 10, 3, 'CLAUDE');
 INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('inv', 'customer', 'Customer & Terms', 'العميل والشروط', 20, 3, 'CLAUDE');
@@ -101,9 +112,9 @@ INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, 
 VALUES ('inv', 'invhRefSysId', 'INVH_REF_SYS_ID', 'Sales Order', 'select', 'ref', 30, 'NEW_ONLY', 'doc_so_invoiceable',
         '[{"param":"refTxn","field":"invhRefTxnCode"}]',
         '{"invhRefNo":"SOH_NO","invhCustCode":"CUST_CODE","invhCustName":"CUST_NAME","invhCustPhone":"CUST_PHONE","invhCustAdd1":"CUST_ADD_1","invhCustAdd2":"CUST_ADD_2","invhCustAdd3":"CUST_ADD_3","invhCustCouCode":"COU_CODE","invhCustCitCode":"CIT_CODE","invhCustAreCode":"ARE_CODE","invhDelAdd1":"DEL_ADD_1","invhDelAdd2":"DEL_ADD_2","invhDelCustName":"CUST_NAME","invhDelAdd3":"DEL_ADD_3","invhDelCouCode":"DEL_COU_CODE","invhDelCitCode":"DEL_CIT_CODE","invhDelAreCode":"DEL_ARE_CODE","invhLocnCode":"LOCN_CODE","invhCurrCode":"CURR_CODE","invhExgeRate":"EXGE_RATE","invhDivnCode":"DIVN_CODE","invhSmCode":"SM_CODE","invhTermCode":"TERM_CODE","invhLpoNo":"LPO_NO","invhLpoDt":"LPO_DT","invhDelDt":"DEL_DT"}',
-        '{"into":"items","lookup":"doc_so_invoice_lines","param":"soh","map":{"inviSoiSysId":"SOI_SYS_ID","inviItemCode":"ITEM_CODE","inviUomCode":"UOM_CODE","inviQty":"QTY","inviQtyLs":"QTY_LS","inviRate":"RATE","inviDiscPerc":"DISC_PERC","inviFocFlag":"FOC_FLAG","inviItemDesc1":"ITEM_DESC"},"window":true,"qty":"inviQty","qtyLs":"inviQtyLs","match":"inviSoiSysId","button":{"en":"Item Pull","ar":"سحب الأصناف"},"title":{"en":"Item Pull","ar":"سحب الأصناف"}}',
+        '{"into":"items","lookup":"doc_so_invoice_lines","param":"soh","map":{"inviSoiSysId":"SOI_SYS_ID","inviItemCode":"ITEM_CODE","inviUomCode":"UOM_CODE","inviQty":"QTY","inviQtyLs":"QTY_LS","inviRate":"RATE","inviDiscPerc":"DISC_PERC","inviFocFlag":"FOC_FLAG","inviItemDesc1":"ITEM_DESC"},"window":true,"qty":"inviQty","qtyLs":"inviQtyLs","match":"inviSoiSysId","button":{"en":"Item Pull","ar":"سحب الأصناف"},"title":{"en":"Item Pull","ar":"سحب الأصناف"},"save":true,"refs":{"into":"refs","lookup":"doc_so_for_invoice","params":{"refTxn":"invhRefTxnCode","cust":"invhCustCode","curr":"invhCurrCode","locn":"invhLocnCode","divn":"invhDivnCode"},"map":{"invrRefSysId":"SOH_SYS_ID","invrRefNo":"SOH_NO","invrRefTxnCode":"TXN_CODE"},"key":"invrRefSysId","link":"inviInvrSysId","add":{"en":"Add sales order","ar":"إضافة أمر بيع"},"title":{"en":"Sales orders","ar":"أوامر البيع"}}}',
         '{"==":[{"var":"invhRefFrom"},"SO"]}', '{"==":[{"var":"invhRefFrom"},"SO"]}',
-        'Sales orders with quantity left to invoice. Picking one fills the header; Item Pull picks its lines and quantities.', 'CLAUDE');
+        'Sales orders with quantity left to invoice. Picking one fills the header; Item Pull saves the invoice and picks lines from it and from more orders of the same customer.', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_VISIBLE_RULE, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_SECONDARY, FLD_CR_UID)
 VALUES ('inv', 'invhRefNo', 'INVH_REF_NO', 'Order No.', 'display', 'ref', 40, '{"==":[{"var":"invhRefFrom"},"SO"]}', 'Y', 7, 'Order', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEC, FLD_SEQ, FLD_IN_LIST, FLD_LIST_SEQ, FLD_LIST_LABEL_EN, FLD_SECONDARY, FLD_SEARCHABLE, FLD_CR_UID)
@@ -210,6 +221,20 @@ INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD
 VALUES ('inv', 'items', 'inviInvhSysId', 'INVI_INVH_SYS_ID', 'Header', 'number', 901, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_HIDDEN, FLD_CR_UID)
 VALUES ('inv', 'items', 'inviSoiSysId', 'INVI_SOI_SYS_ID', 'Order Line', 'number', 902, 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('inv', 'items', 'inviInvrSysId', 'INVI_INVR_SYS_ID', 'Order Reference', 'number', 905, 'Y', 'CLAUDE');
+
+-- Reference fields (OT_INVOICE_REF): what a picked order fills, and the keys.
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_READONLY, FLD_CR_UID)
+VALUES ('inv', 'refs', 'invrRefTxnCode', 'INVR_REF_TXN_CODE', 'Order Type', 'text', 10, 'Y', 'NEW_ONLY', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_READONLY, FLD_CR_UID)
+VALUES ('inv', 'refs', 'invrRefNo', 'INVR_REF_NO', 'Order No.', 'number', 20, 'Y', 'NEW_ONLY', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('inv', 'refs', 'invrRefSysId', 'INVR_REF_SYS_ID', 'Sales Order', 'number', 30, 'Y', 'NEW_ONLY', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('inv', 'refs', 'invrSysId', 'INVR_SYS_ID', 'Id', 'number', 900, 'Y', 'Y', 'CLAUDE');
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)
+VALUES ('inv', 'refs', 'invrInvhSysId', 'INVR_INVH_SYS_ID', 'Invoice', 'number', 901, 'Y', 'Y', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)
 VALUES ('inv', 'items', 'inviCompCode', 'INVI_COMP_CODE', 'Company', 'text', 903, 'Y', 'Y', '{"parent":"invhCompCode"}', 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_DEFAULT, FLD_CR_UID)

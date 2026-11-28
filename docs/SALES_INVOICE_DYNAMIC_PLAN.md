@@ -1,5 +1,9 @@
 # Sales Invoice: dynamic design and the pull window — Plan
 
+**Update, 2026-11-26:** Item Pull now saves the invoice first and pulls from several Sales Orders kept in
+`OT_INVOICE_REF` (`FLD_PULL` "save" / "refs"; `docs/METADATA_UI_PLAN.md` §18, `db/ui/seed/inv_multi_so.sql`).
+That closes the "unsaved quantity" gap below and lifts "one Sales Order in v1".
+
 **Status, 2026-11-06:** Phase 0 is coded and uncommitted; its database step and dry runs are waiting.
 
 **Read this first: `main` moved after this plan was written.** Commit `93a43aa` (2026-11-04) added a generic pull window: `PullWindow.tsx`, `lib/ui/pull.ts`, and the `FLD_PULL` keys `window`, `qty`, `match`, `button`, `title`. So:

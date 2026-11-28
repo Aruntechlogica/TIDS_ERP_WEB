@@ -62,6 +62,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
   // A document number exists only once saved: blank until then, not 0.
   const isDocNo = (f: UiField) => f.default?.docNo !== undefined || f.default?.docNoOrMax !== undefined;
   const byId = new Map(main.map(f => [f.id, f]));
+  const fieldsOf = (src: string) => new Map(screen.fields.filter(x => x.source === src).map(x => [x.id, x]));
   const typed = (f: UiField | undefined, raw: string | undefined) =>
     f?.widget === 'toggle' ? raw === (f.flag?.on ?? 'Y')
       : f?.dataType === 'number' ? (raw ? Number(raw) : null) : (raw ?? '');
@@ -93,13 +94,34 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
       rules: f.rules,
       calc: f.calc,
       pull: f.pull && (() => {
-        const { into, param, map } = f.pull;
-        const lineFields = new Map(screen.fields.filter(x => x.source === into).map(x => [x.id, x]));
+        const { into, param, map, refs } = f.pull;
+        const lineFields = fieldsOf(into);
+        const refFields = refs ? fieldsOf(refs.into) : new Map<string, UiField>();
         return {
           into,
           window: f.pull.window
             ? { button: t(f.pull.button) || 'Item Pull', title: t(f.pull.title) || `Pull from ${t(f.label)}`, qty: f.pull.qty, qtyLs: f.pull.qtyLs, match: f.pull.match }
             : undefined,
+          save: f.pull.save || !!refs || undefined,
+          refs: refs && f.pull.window ? {
+            into: refs.into,
+            key: refs.key,
+            link: refs.link,
+            rowKey: screen.sources.find(s => s.id === refs.into)?.keys[0],
+            title: t(refs.title) || `${t(f.label)}s`,
+            add: t(refs.add) || `Add ${t(f.label)}`,
+            options: async (form: Record<string, unknown>, o: { value?: string } = {}) => {
+              const params = Object.fromEntries(Object.entries(refs.params).map(([p, fld]) => [p, form[fld] == null ? '' : String(form[fld])]));
+              // Every param narrows the list to this document's header (customer, currency …): one still empty means no choices yet.
+              if (Object.values(params).some(v => !v)) return [];
+              const rows = await lookup(screen.id, f.id, params, menu, undefined, { pull: 'refs', ...(o.value ? { value: o.value } : {}) }, undefined, draft);
+              return rows.map(r => ({
+                value: r.value,
+                label: optionText(r, 'NAME', uiLang()),
+                row: Object.fromEntries(Object.entries(refs.map).map(([target, i]) => [target, typed(refFields.get(target), r.extras?.[i])])),
+              }));
+            },
+          } : undefined,
           load: async (value: string) => {
             const rows = await lookup(screen.id, f.id, { [param]: value }, menu, undefined, { pull: 'true' }, undefined, draft);
             return rows.map(r => Object.fromEntries(Object.entries(map).map(([target, i]) => [target, typed(lineFields.get(target), r.extras?.[i])])));
@@ -144,15 +166,26 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
   const gridSections = screen.sections.filter(s => s.source && !s.hidden).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
   const grids: GridConfig[] = gridSections.flatMap(sec => {
     const src = screen.sources.find(x => x.id === sec.source);
-    if (!src) return [];
+    return src ? [gridOf(src, t(sec.title) || src.id, sec.icon)] : [];
+  });
+  // A pull window's references (FLD_PULL.refs) are a CHILD source the window edits: saved row by row with the
+  // record like any CHILD grid, but not shown on the form.
+  const hiddenGrids: GridConfig[] = main.flatMap(f => f.pull?.refs && f.pull.window ? [f.pull.refs.into] : [])
+    .filter((id, i, all) => all.indexOf(id) === i && !grids.some(g => g.source === id))
+    .flatMap(id => {
+      const src = screen.sources.find(x => x.id === id);
+      return src ? [gridOf(src, id)] : [];
+    });
+
+  function gridOf(src: UiScreen['sources'][number], title: string, icon?: string): GridConfig {
     const lineFields = screen.fields.filter(f => f.source === src.id).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-    return [{
+    return {
       source: src.id,
-      title: t(sec.title) || src.id,
+      title,
       minRows: src.minRows ?? 0,
       // A CHILD source is the record's own list (a customer's payment terms): a side-rail button, saved row by row.
       child: src.role === 'CHILD' || undefined,
-      icon: src.role === 'CHILD' ? (sec.icon && ICON_LIBRARY[sec.icon]) || ICON_LIBRARY.Table : undefined,
+      icon: src.role === 'CHILD' ? (icon && ICON_LIBRARY[icon]) || ICON_LIBRARY.Table : undefined,
       columns: lineFields.filter(f => !f.hidden).map(f => ({
         name: f.id,
         label: t(f.label),
@@ -185,8 +218,8 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         const v = seed(f);
         return v === undefined ? (f.widget === 'toggle' ? [[f.id, false]] : []) : [[f.id, v]];
       })),
-    }];
-  });
+    };
+  }
   const mainSrc = screen.sources.find(x => x.role === 'MAIN');
   const dataApi = screenApi(menu);
   const rowKey = (row: Record<string, unknown>) => screen.keys.map(k => String(row[k] ?? '')).join('~');
@@ -228,6 +261,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
     },
     ruleContext: { compCode: getActiveCompCode(), userId: getUserId() },
     grids: grids.length ? grids : undefined,
+    hiddenGrids: hiddenGrids.length ? hiddenGrids : undefined,
     tabs: tabs.length ? tabs.map(s => t(s.title) || s.id) : undefined,
     summary: summarySec && {
       title: t(summarySec.title) || summarySec.id,

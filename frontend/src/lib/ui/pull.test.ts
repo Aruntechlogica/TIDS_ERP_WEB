@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampQty, mergePulled, pickedLines, pullProblem, pullRows } from './pull';
+import { addableRefs, clampQty, headerRef, linesFromRef, linkLines, mergePulled, pickedLines, pullProblem, pullRows, refLabel } from './pull';
 
 const so = [
   { inviSoiSysId: 11, inviItemCode: 'A', inviQty: 5, inviRate: 2 },
@@ -88,5 +88,52 @@ describe('mergePulled', () => {
     const grid = [{ inviSoiSysId: 11, inviItemCode: 'A', inviQty: 2 }];
     mergePulled(grid, [{ inviSoiSysId: 11, inviItemCode: 'A', inviQty: 3 }], { qty: 'inviQty', match: 'inviSoiSysId', newRow });
     expect(grid[0].inviQty).toBe(2);
+  });
+});
+
+// Several references: a Sales Invoice pulling from Sales Orders kept in OT_INVOICE_REF.
+describe('references', () => {
+  // Reference rows as stored (invrSysId = INVR_SYS_ID) and the orders the list offers.
+  const refs = [{ invrSysId: 101, invrRefSysId: 5, invrRefNo: 4, invrRefTxnCode: 'SO' }];
+  const offered = [
+    { value: '5', label: '4 · WC0325 · 22-11-2026', row: { invrRefSysId: 5, invrRefNo: 4, invrRefTxnCode: 'SO' } },
+    { value: '3', label: '2 · WC0325 · 01-11-2026', row: { invrRefSysId: 3, invrRefNo: 2, invrRefTxnCode: 'SO' } },
+  ];
+
+  it('offers only the orders that are not references yet', () => {
+    expect(addableRefs(offered, refs, 'invrRefSysId').map(o => o.value)).toEqual(['3']);
+    expect(addableRefs(offered, [], 'invrRefSysId')).toHaveLength(2);
+  });
+
+  it("makes the header's own order the first reference, once", () => {
+    expect(headerRef(3, refs, 'invrRefSysId', offered[1])).toEqual({ invrRefSysId: 3, invrRefNo: 2, invrRefTxnCode: 'SO' });
+    expect(headerRef(5, refs, 'invrRefSysId', offered[0])).toBeNull();        // already a reference
+    expect(headerRef('', [], 'invrRefSysId', offered[0])).toBeNull();         // no order picked
+    expect(headerRef(9, [], 'invrRefSysId', undefined)).toBeNull();           // not open with these header values
+  });
+
+  it('links pulled lines to their reference row, and counts the lines a reference has', () => {
+    const pulled = linkLines([{ inviSoiSysId: 15 }, { inviSoiSysId: 16 }], 'inviInvrSysId', 101);
+    expect(pulled.map(l => l.inviInvrSysId)).toEqual([101, 101]);
+    expect(linkLines([{ a: 1 }], undefined, 101)).toEqual([{ a: 1 }]);
+    expect(linkLines([{ a: 1 }], 'inviInvrSysId', null)).toEqual([{ a: 1 }]);
+
+    const grid = [...pulled, { inviItemCode: 'typed' }];
+    expect(linesFromRef(refs[0], grid, 'inviInvrSysId', 'invrSysId')).toBe(2);
+    expect(linesFromRef({ invrRefSysId: 3 }, grid, 'inviInvrSysId', 'invrSysId')).toBe(0);   // not saved yet: no key
+    expect(linesFromRef(refs[0], grid, undefined, 'invrSysId')).toBe(0);
+  });
+
+  it('a repeat pull into a row pulled before references existed gives it the link', () => {
+    const grid = [{ inviSoiSysId: 15, inviQty: 2 }];
+    const out = mergePulled(grid, [{ inviSoiSysId: 15, inviQty: 1, inviInvrSysId: 101 }],
+      { qty: 'inviQty', match: 'inviSoiSysId', link: 'inviInvrSysId', newRow: () => ({}) });
+    expect(out).toEqual([{ inviSoiSysId: 15, inviQty: 3, inviInvrSysId: 101 }]);
+  });
+
+  it('names a reference by its list label, or by its own values once the list no longer offers it', () => {
+    const labels = new Map(offered.map(o => [String(o.row.invrRefSysId), o.label]));
+    expect(refLabel(refs[0], 'invrRefSysId', labels, ['invrRefTxnCode', 'invrRefNo'])).toBe('4 · WC0325 · 22-11-2026');
+    expect(refLabel(refs[0], 'invrRefSysId', new Map(), ['invrRefTxnCode', 'invrRefNo'])).toBe('SO 4');
   });
 });

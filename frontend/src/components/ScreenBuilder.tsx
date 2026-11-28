@@ -807,6 +807,8 @@ const previewApi: MasterApi = {
   create: async () => { throw new Error('Preview — saving is switched off. Publish the screen, then open it to save records.'); },
   update: async () => { throw new Error('Preview — saving is switched off.'); },
   remove: async () => { throw new Error('Preview — saving is switched off.'); },
+  // A save-first pull window (the invoice's Item Pull) then works on the form in memory.
+  preview: true,
 };
 
 function Preview({ id, save, dirty }: { id: string; save: () => Promise<boolean>; dirty: number }) {

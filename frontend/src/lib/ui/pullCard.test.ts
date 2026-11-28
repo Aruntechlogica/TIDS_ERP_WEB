@@ -116,3 +116,79 @@ describe('pullProblems', () => {
     expect(pullProblems(def, ctx, id => id)).toEqual(['The grid "old" is no longer on this screen.', 'gone is no longer in the grid.']);
   });
 });
+
+// The invoice pulling from several Sales Orders (db/ui/seed/inv_multi_so.sql merges "save" and "refs" into INV).
+const REFS = '"refs":{"into":"refs","lookup":"doc_so_for_invoice","params":{"refTxn":"invhRefTxnCode","cust":"invhCustCode","curr":"invhCurrCode","locn":"invhLocnCode","divn":"invhDivnCode"},"map":{"invrRefSysId":"SOH_SYS_ID","invrRefNo":"SOH_NO","invrRefTxnCode":"TXN_CODE"},"key":"invrRefSysId","link":"inviInvrSysId","add":{"en":"Add sales order","ar":"إضافة أمر بيع"},"title":{"en":"Sales orders","ar":"أوامر البيع"}}';
+const INV_MULTI = `${INV.slice(0, -1)},"save":true,${REFS}}`;
+
+describe('several documents (refs)', () => {
+  const lineFields = ['inviSoiSysId', 'inviItemCode', 'inviUomCode', 'inviQty', 'inviQtyLs', 'inviRate', 'inviDiscPerc', 'inviFocFlag', 'inviItemDesc1', 'inviInvrSysId'];
+  const ctx: PullContext = {
+    grids: ['items'], lookup: { LKP_ID: 'doc_so_invoice_lines', LKP_CACHE: 'NONE' }, params: ['soh'], lineFields,
+    extras: ['SOI_SYS_ID', 'ITEM_CODE', 'UOM_CODE', 'QTY', 'QTY_LS', 'RATE', 'DISC_PERC', 'FOC_FLAG', 'ITEM_DESC'],
+    children: ['refs'],
+    headerFields: ['invhRefSysId', 'invhRefTxnCode', 'invhCustCode', 'invhCurrCode', 'invhLocnCode', 'invhDivnCode'],
+    refFields: ['invrSysId', 'invrInvhSysId', 'invrRefSysId', 'invrRefNo', 'invrRefTxnCode'],
+    refLookup: { LKP_ID: 'doc_so_for_invoice', LKP_CACHE: 'NONE' },
+    refParams: ['refTxn', 'cust', 'curr', 'locn', 'divn'],
+    refExtras: ['SOH_SYS_ID', 'SOH_NO', 'TXN_CODE'],
+  };
+
+  it('reads the invoice setting and writes it back unchanged', () => {
+    const { def, raw } = parsed(INV_MULTI);
+    expect(def.save).toBe(true);
+    expect(def.refs).toMatchObject({ into: 'refs', lookup: 'doc_so_for_invoice', key: 'invrRefSysId', link: 'inviInvrSysId' });
+    expect(def.refs!.params.cust).toBe('invhCustCode');
+    expect(def.refs!.add).toEqual({ en: 'Add sales order', ar: 'إضافة أمر بيع' });
+    expect(writePull(def, raw)).toBe(INV_MULTI);
+  });
+
+  it('a single-document pull stays without save or refs', () => {
+    const { def, raw } = parsed(INV);
+    expect(def).not.toHaveProperty('save');
+    expect(def).not.toHaveProperty('refs');
+    expect(writePull(def, raw)).toBe(INV);
+  });
+
+  it('drops save and refs with the window, and refs on their own', () => {
+    const { def, raw } = parsed(INV_MULTI);
+    const off = JSON.parse(writePull({ ...def, window: false }, raw));
+    expect(off).not.toHaveProperty('save');
+    expect(off).not.toHaveProperty('refs');
+    const single = JSON.parse(writePull({ ...def, refs: undefined }, raw));
+    expect(single).not.toHaveProperty('refs');
+    expect(single.save).toBe(true);
+  });
+
+  it('finds nothing wrong with the invoice setting', () => {
+    expect(pullProblems(parsed(INV_MULTI).def, ctx)).toEqual([]);
+  });
+
+  it('says what is missing when several documents are first switched on', () => {
+    const def = { ...parsed(INV).def, refs: { into: '', lookup: '', params: {}, map: {}, key: '' } };
+    expect(pullProblems(def, ctx)).toEqual([
+      'Choose the list that keeps the documents.',
+      'Choose the list of documents that can be added.',
+      'Fill at least one field of the documents list.',
+      'Choose the field that identifies the document (it is passed to the list of lines).',
+    ]);
+  });
+
+  it("mirrors Publish: the window, a child list, a live list, every value fed, columns sent, the id filled, the link in the grid", () => {
+    const { def } = parsed(INV_MULTI);
+    const bad = {
+      ...def, window: false,
+      refs: { ...def.refs!, into: 'items', params: { ...def.refs!.params, divn: '', zone: 'invhLocnCode', curr: 'invhGone' }, map: { invrRefNo: 'SOH_DT' }, link: 'inviGone' },
+    };
+    const p = pullProblems(bad, { ...ctx, refLookup: { LKP_ID: 'doc_so_for_invoice', LKP_CACHE: 'COMPANY' } }, id => id);
+    expect(p).toContain('Several documents are picked in the window: choose "Pick lines in a window".');
+    expect(p).toContain(`"items" is not one of this screen's own lists, so it can't keep the documents.`);
+    expect(p.some(s => s.includes('Make it live'))).toBe(true);
+    expect(p).toContain('Choose the field that narrows the documents list by "divn".');
+    expect(p).toContain('The documents list has no value "zone" any more.');
+    expect(p).toContain('"invhGone" (for "curr") is not a field of this screen.');
+    expect(p).toContain("The documents list doesn't send SOH_DT yet, so invrRefNo would stay empty.");
+    expect(p).toContain("The document's id (invrRefSysId) must be one of the filled fields.");
+    expect(p).toContain('inviGone is no longer in the grid.');
+  });
+});

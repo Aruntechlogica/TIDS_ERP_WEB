@@ -145,6 +145,8 @@ export interface MasterApi {
   dryRun?(key: string, id: string | null, body: MasterRow): Promise<MasterRow>;
   /** Runs a server action on a saved row; returns the row as it now is. */
   runAction?(key: string, id: string, actionId: string): Promise<MasterRow>;
+  /** The designer's Preview: every write is refused, so save-first steps (a pull window's) work in memory. */
+  preview?: boolean;
 }
 
 export const masterApi: MasterApi = {

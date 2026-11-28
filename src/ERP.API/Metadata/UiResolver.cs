@@ -191,10 +191,17 @@ public sealed class UiResolver
             f.Searchable, f.Total,
             lookup is null ? f.LookupDeps : null,   // dependencies of a picker without a lookup (item / UOM / item name)
             f.Pull is { } p && def.Lookups.FirstOrDefault(l => l.Id == p.Lookup) is { } pl
-                ? new ClientPull(p.Into, p.Param, p.Map.ToDictionary(kv => kv.Key, kv => pl.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal),
-                    p.Window, p.Qty, p.Match, p.Button, p.Title, p.QtyLs)
+                ? new ClientPull(p.Into, p.Param, ExtrasIndex(p.Map, pl),
+                    p.Window, p.Qty, p.Match, p.Button, p.Title, p.QtyLs, p.Save,
+                    p.Refs is { } r && def.Lookups.FirstOrDefault(l => l.Id == r.Lookup) is { } rl
+                        ? new ClientPullRefs(r.Into, r.Params, ExtrasIndex(r.Map, rl), r.Key, r.Link, r.Add, r.Title)
+                        : null)
                 : null);
     }
+
+    /// <summary>field → the index of its lookup column among the lookup's extras (what an option carries).</summary>
+    private static IReadOnlyDictionary<string, int> ExtrasIndex(IReadOnlyDictionary<string, string> map, UiLookupDef lookup) =>
+        map.ToDictionary(kv => kv.Key, kv => lookup.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal);
 }
 
 // What the browser receives. Serialised with UiJson.Client (false / 0 / null omitted).
@@ -215,9 +222,17 @@ internal sealed record ClientField(string Id, string Source, LocalText Label, st
     JsonElement? Deps, ClientPull? Pull);
 
 /// <summary>Rows come from GET /api/ui/lookup/{screen}/{field}?pull=true&amp;{param}=value; map: line field → extras index.
-/// Window: the lines are ticked in a pull window (Button opens it), Qty capped at what the reference has, Match merges repeats.</summary>
+/// Window: the lines are ticked in a pull window (Button opens it), Qty capped at what the reference has, Match merges repeats.
+/// Save: the document is saved before the window opens and after each pull. Refs: the window pulls from several references.</summary>
 internal sealed record ClientPull(string Into, string Param, IReadOnlyDictionary<string, int> Map,
-    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null, string? QtyLs = null);
+    bool Window = false, string? Qty = null, string? Match = null, LocalText? Button = null, LocalText? Title = null, string? QtyLs = null,
+    bool Save = false, ClientPullRefs? Refs = null);
+
+/// <summary>The documents a pull window may add come from GET /api/ui/lookup/{screen}/{field}?pull=refs, each param read from a
+/// header field (Params: param → field); Map: reference field → extras index. Key: the reference field passed to the lines list;
+/// Link: the line field that keeps the reference row's key.</summary>
+internal sealed record ClientPullRefs(string Into, IReadOnlyDictionary<string, string> Params, IReadOnlyDictionary<string, int> Map,
+    string Key, string? Link, LocalText? Add, LocalText? Title);
 
 /// <summary>MaxRows: a searched (NONE) list that comes back this full may have more rows — the browser then asks the server as the
 /// user types. Display: how an option reads, when not "CODE - NAME".</summary>

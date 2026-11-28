@@ -59,6 +59,14 @@ describe('withChildChanges', () => {
     expect(body._removed).toEqual({ paymentTerms: [] });
   });
 
+  it('leaves out a child grid the form does not carry, instead of removing its stored rows', () => {
+    // A pull window saves only the pulled lines: the stored references must stay as they are.
+    const form = { custCode: 'C1', _lines: { items: [{ comp: '001' }] } };
+    const body = withChildChanges(form, original, [terms, grid('items', false)]);
+    expect(body).toBe(form);
+    expect(body).not.toHaveProperty('_removed');
+  });
+
   it('leaves document line grids and a form without child grids alone', () => {
     const items = grid('items', false);
     const form = { _lines: { items: [{ comp: '001' }] } };

@@ -572,14 +572,27 @@ public sealed partial class UiDataEngine
 
     /// <param name="args">Query-string values; the lookup's params are read from here by name, and "value" asks for one exact option
     /// (the label of a value already on a record — edit mode — whether or not it is on the first page of a searched list).</param>
-    /// <param name="pull">Rows of the field's line pull (FLD_PULL) instead of its own options; the pull's param comes from <paramref name="args"/>.</param>
+    /// <param name="pull">"true" (or "lines"): rows of the field's line pull (FLD_PULL) instead of its own options; "refs": the
+    /// documents its pull window may add as references (FLD_PULL.refs). The pull's params come from <paramref name="args"/>.</param>
     public async Task<UiDataResult> LookupAsync(UiScreenDef def, UiRequestCtx ctx, string source, string fieldId,
-        string? q, IReadOnlyDictionary<string, string?> args, CancellationToken ct, bool pull = false)
+        string? q, IReadOnlyDictionary<string, string?> args, CancellationToken ct, string? pull = null)
     {
         var field = def.Fields.FirstOrDefault(f => f.Source == source && f.Id == fieldId);
-        var lookupId = pull ? field?.Pull?.Lookup : field?.Lookup;
+        var mode = pull?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "false" => "list",
+            "refs" => "refs",
+            _ => "lines",
+        };
+        var lookupId = mode switch { "refs" => field?.Pull?.Refs?.Lookup, "lines" => field?.Pull?.Lookup, _ => field?.Lookup };
         var lkp = lookupId is null ? null : def.Lookups.FirstOrDefault(l => l.Id == lookupId);
-        if (lkp is null) return UiDataResult.NotFound(pull ? $"'{fieldId}' has no pull." : $"'{fieldId}' has no lookup.");
+        if (lkp is null)
+            return UiDataResult.NotFound(mode switch
+            {
+                "refs" => $"'{fieldId}' has no pull references.",
+                "lines" => $"'{fieldId}' has no pull.",
+                _ => $"'{fieldId}' has no lookup.",
+            });
 
         var (where, p, varying) = LookupWhere(lkp, ctx, name => args.GetValueOrDefault(name), "f");
         var exact = args.GetValueOrDefault("value") is { Length: > 0 } ev ? ev.Trim() : null;
@@ -1136,6 +1149,7 @@ public sealed partial class UiDataEngine
         }
         var cons = Regex.Match(msg, @"ORA-0(?:0001|229[12]):[^(]*\(([^)]*)\)");
         var name = cons.Success ? $" (constraint {cons.Groups[1].Value})" : "";
+        if (msg.Contains("ORA-00001") && cons.Success && DuplicateReference(screen, cons.Groups[1].Value) is { } dup) return dup;
         if (msg.Contains("ORA-00001")) return new UiFieldError(null, $"That record already exists{name}.");
         if (msg.Contains("ORA-02291")) return new UiFieldError(null, $"A referenced record does not exist{name}.");
         if (msg.Contains("ORA-02292")) return new UiFieldError(null, $"This record is still referenced elsewhere{name}.");
@@ -1145,5 +1159,17 @@ public sealed partial class UiDataEngine
         // Anything a legacy trigger raised (RAISE_APPLICATION_ERROR) is meant for the user.
         var app = Regex.Match(msg, @"ORA-20\d{3}: (.+?)(?:\r?\nORA-|$)", RegexOptions.Singleline);
         return app.Success ? new UiFieldError(null, app.Groups[1].Value.Trim()) : null;
+    }
+
+    /// <summary>A unique key on a pull window's reference table (OT_INVOICE_REF_UK): the same document added twice,
+    /// e.g. by two users at once.</summary>
+    private static UiFieldError? DuplicateReference(ScreenPlan screen, string constraint)
+    {
+        var bare = constraint[(constraint.LastIndexOf('.') + 1)..].Trim('"');
+        foreach (var f in screen.Main.Fields)
+            if (f.Pull?.Refs is { } rs && screen.Lines.FirstOrDefault(l => l.Source.Id == rs.Into) is { } rp
+                && bare.StartsWith(rp.Table + "_", StringComparison.Ordinal))
+                return new UiFieldError(null, $"That {Label(f)} is already on this document — reload it to see it.");
+        return null;
     }
 }

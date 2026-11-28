@@ -99,7 +99,30 @@ export interface MasterFieldConfig {
      * `qty` is editable and capped at what the reference has left, `match` merges repeat pulls of a line.
      */
     window?: { button: string; title: string; qty?: string; qtyLs?: string; match?: string };
+    /** The document is saved before the window opens and after every pull, so "what is left" is always fresh. */
+    save?: boolean;
+    /** The window pulls from several references (a Sales Invoice's Sales Orders, kept in OT_INVOICE_REF). */
+    refs?: PullRefsConfig;
   };
+}
+
+/** A reference a pull window may add: its label and the reference row it becomes. */
+export interface PullRefOption { value: string; label: string; row: Record<string, unknown> }
+
+/**
+ * A pull window's references (FLD_PULL.refs): rows of the hidden CHILD grid `into`, saved with the record.
+ * Lines are read per reference with `load(row[key])`; `link`, when set, is the line field that keeps the
+ * reference row's own key (`rowKey`).
+ */
+export interface PullRefsConfig {
+  into: string;
+  key: string;
+  link?: string;
+  rowKey?: string;
+  title: string;
+  add: string;
+  /** The documents that may be added under the form's header values; `value` asks for one of them. */
+  options: (form: Record<string, unknown>, opts?: { value?: string }) => Promise<PullRefOption[]>;
 }
 
 /** One column of a document's line grid (lib/ui/adapter.ts → components/MetaGrid.tsx). */
@@ -227,6 +250,8 @@ export interface MasterConfig {
   ruleContext?: Record<string, unknown>;
   /** Document line grids (metadata LINE sources). */
   grids?: GridConfig[];
+  /** Grids saved with the record but never shown on the form (a pull window's references). */
+  hiddenGrids?: GridConfig[];
   /** A stored record matching this rule is read-only (e.g. a confirmed document). */
   lock?: { rule: unknown; message: string };
   /** Buttons on a saved record (Confirm, Print …). */

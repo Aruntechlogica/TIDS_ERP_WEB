@@ -77,14 +77,8 @@ public sealed partial class UiCompiler
         var ovrRows = await _sql.QueryAsync<OverrideRow>(OverridesSql, id, ct);
         var menuRows = await _sql.QueryAsync<MenuRow>(MenusSql, id, ct);
 
-        // Lookups the fields pick from, plus those their line pulls read (FLD_PULL.lookup).
-        static string? PullLookup(string? json)
-        {
-            if (string.IsNullOrWhiteSpace(json)) return null;
-            try { using var d = JsonDocument.Parse(json); return Str(d.RootElement, "lookup"); }
-            catch (JsonException) { return null; }   // reported with the field below
-        }
-        var lookupIds = fldRows.Select(f => f.Lookup).Concat(fldRows.Select(f => PullLookup(f.Pull)))
+        // Lookups the fields pick from, plus those their line pulls read (FLD_PULL.lookup, FLD_PULL.refs.lookup).
+        var lookupIds = fldRows.Select(f => f.Lookup).Concat(fldRows.SelectMany(f => UiPullRules.LookupIds(f.Pull)))
             .Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l!).Distinct().ToList();
         var lkpRows = lookupIds.Count == 0 ? [] : await _sql.QueryAsync<LookupRow>(LookupsSql, new { ids = lookupIds }, ct);
 
@@ -205,11 +199,9 @@ public sealed partial class UiCompiler
 
         // ── Lookups ────────────────────────────────────────────────────────────
         var lookups = new Dictionary<string, UiLookupDef>(StringComparer.Ordinal);
-        var lookupParams = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var l in lkpRows)
         {
             if (CompileLookup(l, dict, rowEstimates, issues) is not { } compiled) continue;
-            lookupParams[l.Id] = compiled.Filter.Where(f => f.Param is not null).Select(f => f.Param!).ToHashSet(StringComparer.Ordinal);
             lookups[l.Id] = compiled;
         }
 
@@ -334,38 +326,7 @@ public sealed partial class UiCompiler
             }
             var dflt = Json(issues, $"{where} default", f.DefaultJson);
             var pullJson = Json(issues, $"{where} pull", f.Pull);
-            UiPullDef? pull = null;
-            if (pullJson is { } pj)
-            {
-                var (into, plk, prm) = (Str(pj, "into"), Str(pj, "lookup"), Str(pj, "param"));
-                if (pj.ValueKind != JsonValueKind.Object || into is null || plk is null || prm is null
-                    || !pj.TryGetProperty("map", out var pm) || pm.ValueKind != JsonValueKind.Object)
-                    issues.Error(where, "FLD_PULL must be {\"into\":…, \"lookup\":…, \"param\":…, \"map\":{\"<line field>\":\"<column>\"}}");
-                else if (!lookups.TryGetValue(plk, out var pl))
-                    issues.Error(where, $"pull lookup '{plk}' does not exist");
-                else
-                {
-                    if (pl.Cache != "NONE") issues.Error(where, $"pull lookup '{plk}' must not be cached (LKP_CACHE = NONE): its rows are live quantities");
-                    if (!lookupParams.GetValueOrDefault(plk, []).Contains(prm)) issues.Error(where, $"pull lookup '{plk}' has no param '{prm}'");
-                    var map = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var p in pm.EnumerateObject())
-                    {
-                        var c = p.Value.ValueKind == JsonValueKind.String ? Norm(p.Value.GetString()) : "";
-                        if (!pl.ExtraColumns.Contains(c)) issues.Error(where, $"pull column {c} must be one of lookup '{plk}' LKP_EXTRA_COLS");
-                        else map[p.Name] = c;
-                    }
-                    // The pull window: lines are ticked in a popup, their quantity capped at what the reference has left.
-                    var window = pj.TryGetProperty("window", out var wv) && wv.ValueKind == JsonValueKind.True;
-                    var (qtyFld, qtyLsFld, matchFld) = (Str(pj, "qty"), Str(pj, "qtyLs"), Str(pj, "match"));
-                    var (button, title) = (PullText(issues, where, pj, "button"), PullText(issues, where, pj, "title"));
-                    if (!window && (qtyFld is not null || qtyLsFld is not null || matchFld is not null || button is not null || title is not null))
-                        issues.Warn(where, "pull qty, qtyLs, match, button and title only apply with \"window\": true");
-                    if (qtyFld is not null && !map.ContainsKey(qtyFld)) issues.Error(where, $"pull qty '{qtyFld}' must be one of the line fields the pull maps");
-                    if (qtyLsFld is not null && (qtyFld is null || !map.ContainsKey(qtyLsFld))) issues.Error(where, $"pull qtyLs '{qtyLsFld}' needs a qty, and must be one of the line fields the pull maps");
-                    if (matchFld is not null && !map.ContainsKey(matchFld)) issues.Error(where, $"pull match '{matchFld}' must be one of the line fields the pull maps");
-                    pull = new UiPullDef(into, plk, prm, map, window, qtyFld, matchFld, button, title, qtyLsFld);
-                }
-            }
+            var pull = pullJson is { } pj ? UiPullRules.Parse(pj, lookups, m => issues.Error(where, m), m => issues.Warn(where, m)) : null;
             var visible = Json(issues, $"{where} visible rule", f.VisibleRule);
             var ro = Json(issues, $"{where} readonly rule", f.ReadOnlyRule);
             var req = Json(issues, $"{where} required rule", f.RequiredRule);
@@ -379,17 +340,9 @@ public sealed partial class UiCompiler
                 if (dflt is { } d) CheckDefault(issues, $"{where} default", d, own, parentFields);
                 if (pull is not null)
                 {
-                    var intoSrc = srcs.TryGetValue(pull.Into, out var isrc) ? isrc.Row : null;
-                    if (intoSrc is null || intoSrc.Role != "LINE" || intoSrc.ParentSrc != src)
-                        issues.Error(where, $"pull into '{pull.Into}', which is not a line source of '{src}'");
-                    else
-                    {
-                        foreach (var t in pull.Map.Keys.Where(t => !(ids.GetValueOrDefault(pull.Into) ?? []).Contains(t)))
-                            issues.Error(where, $"pull maps '{t}', which is not a field of '{pull.Into}'");
-                        if (pull.Qty is { } q && fldRows.FirstOrDefault(x => x.Src == pull.Into && x.Id == q) is { } qf
-                            && qf.Widget is not ("number" or "money" or "qty"))
-                            issues.Error(where, $"pull qty '{q}' must be a number field (it is a {qf.Widget})");
-                    }
+                    (string Role, string? Parent)? SourceOf(string s) => srcs.TryGetValue(s, out var b) ? (b.Row.Role, b.Row.ParentSrc) : null;
+                    UiPullRules.CheckTargets(pull, src, SourceOf, ids, (s, id) => fldRows.FirstOrDefault(x => x.Src == s && x.Id == id)?.Widget,
+                        m => issues.Error(where, m));
                 }
                 if (fill is { ValueKind: JsonValueKind.Object } fo)
                     foreach (var p in fo.EnumerateObject().Where(p => !own.Contains(p.Name) || p.Name == f.Id))
@@ -946,16 +899,6 @@ public sealed partial class UiCompiler
 
     private static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-    /// <summary>A label in a pull's JSON: "Item Pull", or {"en":"Item Pull","ar":"…"}.</summary>
-    private static LocalText? PullText(Issues issues, string where, JsonElement pull, string name)
-    {
-        if (!pull.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return null;
-        if (v.ValueKind == JsonValueKind.String) return LocalText.Of(v.GetString(), null);
-        if (v.ValueKind == JsonValueKind.Object) return LocalText.Of(Str(v, "en"), Str(v, "ar"));
-        issues.Error(where, $"pull {name} must be text or {{\"en\":…, \"ar\":…}}");
-        return null;
-    }
 
     private static string Norm(string? s) => (s ?? string.Empty).Trim().ToUpperInvariant();
 

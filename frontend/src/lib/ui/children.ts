@@ -17,11 +17,16 @@ export function rowChanged(grid: GridConfig, row: Row, loaded: Row | undefined):
   return grid.columns.some(c => !same(row[c.name], loaded[c.name]));
 }
 
-/** The form as a save sends it: each CHILD grid's rows marked, and the stored rows the user removed. */
+/**
+ * The form as a save sends it: each CHILD grid's rows marked, and the stored rows the user removed. A CHILD
+ * grid the form doesn't carry at all is left out — the save doesn't touch it (a pull window that saves only
+ * the pulled lines must not read as "every reference removed").
+ */
 export function withChildChanges<T extends Row>(form: T, original: Row | undefined, grids: GridConfig[] | undefined): T & { _removed?: Record<string, string[]> } {
-  const children = (grids ?? []).filter(g => g.child);
+  const sent = (form._lines ?? {}) as Lines;
+  const children = (grids ?? []).filter(g => g.child && Array.isArray(sent[g.source]));
   if (children.length === 0) return form;
-  const lines = { ...((form._lines ?? {}) as Lines) };
+  const lines = { ...sent };
   const before = (original?._lines ?? {}) as Lines;
   const removed: Record<string, string[]> = {};
   for (const g of children) {

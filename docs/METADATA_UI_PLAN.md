@@ -707,3 +707,45 @@ in the form and are saved with **Save / Update**, rather than saved at once.
 
 **Deploy:** deploy the API + frontend; run `db/ui/seed/inv_item_pull.sql` (it merges the keys into the live
 `FLD_PULL`, keeping designer edits); publish `inv`.
+
+## 18. Item Pull from several Sales Orders, saved first (2026-11-26)
+
+**Why.** The user wanted the ERP's own model: Item Pull (or Save) saves `OT_INVOICE_HEAD` first, and the pull
+window keeps the invoice's Sales Order references in `OT_INVOICE_REF` — add more orders there, click one, pull
+its lines. One invoice can pull from several orders. Decided with the user: an added order must match the
+invoice's customer, currency, location and division; a reference is removed only once no line comes from it;
+the window stays open after a pull; the invoice saves without lines.
+
+**`FLD_PULL` keys (no DDL change).**
+
+| Key | Meaning |
+|---|---|
+| `"save": true` | Item Pull saves the document before the window opens; every pull / reference change is saved at once (the unsaved-quantity gap of §17 is gone) |
+| `"refs": {…}` | pull from several references: `into` (a CHILD source — saved row by row), `lookup` (live list of documents that may be added), `params` (each list param ← a header field), `map` (reference field ← list column), `key` (the reference field the lines list reads), `link` (optional line field that keeps the reference row's key), `add`, `title` |
+
+`refs` needs `"window": true` and implies `save`. Publish (`UiPullRules`, `UiPullDefTests`) refuses: `into` not a
+CHILD source of the field's source; a missing or cached list; a list param no header field feeds, or a param the
+list doesn't have; a map column outside LKP_EXTRA_COLS; a `key` the map doesn't fill; a `link` that isn't a grid
+field. `GET /api/ui/lookup/{scr}/{fld}?pull=refs` serves the list (`pull=true` stays the lines).
+
+**Server.** A new reference row is probed against its list with THIS save's header values and company
+(`UiLookupCheck.cs`, the same one-round-trip probe as lookups), so a request can't add another customer's order.
+A duplicate (`OT_INVOICE_REF_UK`, two users at once) reads "That Sales Order is already on this document".
+`OT_INVOICE_REF` has no triggers; `INVR_SYS_ID` comes from `SEQ_OT_INVOICE_REF`. Quantities stay the triggers'.
+
+**Browser.** `MasterForm.openPull` validates, adds the header's order as the first reference (the refs list
+asked for that one value), and saves — a new record moves to its edit page, which reopens the window. The
+window (`PullWindow.tsx`, refs mode) lists the references on the left with Add / ×, the open lines of the one
+clicked on the right. A pull writes only the lines, an add / remove only the references (`withOnly`; a CHILD
+grid left out of the body is no longer read as "all rows removed" — `children.ts`). The references grid is a
+hidden grid (`MasterConfig.hiddenGrids`). The designer's Preview can't save, so there the window works in memory.
+
+**Designer.** The Pull card's step 4 has the save switch; step 5 "One document or several" sets up `refs`
+(`pullCard.ts` reads / writes it keeping unknown keys; its problems mirror Publish).
+
+**Known limits.** Lines pulled before this change carry no `INVI_INVR_SYS_ID`, so they don't stop their
+reference being removed until they are pulled into again (one live invoice, 1353). Confirm on an invoice with no
+lines is as on the old page.
+
+**Deploy:** deploy the API + frontend FIRST; then run `db/ui/seed/inv_multi_so.sql` (drafts: the list, the
+`refs` source and fields, `inviInvrSysId`, items min rows → none, the merged `FLD_PULL`); then publish `inv`.
