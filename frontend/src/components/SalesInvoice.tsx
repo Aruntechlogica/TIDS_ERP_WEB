@@ -27,6 +27,7 @@ import { listMaster, createMaster, type MasterRow } from '../lib/master';
 import { getActiveCompCode, fetchCompParameter } from '../lib/companies';
 import { useTxnCode } from '../lib/useTxnCode';
 import { registerDirty, clearDirty } from '../lib/dirtyTracker';
+import { useTab } from '../lib/tabContext';
 import SearchableSelect from './SearchableSelect';
 import ItemPicker from './ItemPicker';
 import ItemUomPicker from './ItemUomPicker';
@@ -517,6 +518,7 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
     opts: Record<string, Opt[]>; custRows: MasterRow[]; cityRows: MasterRow[]; areaRows: MasterRow[];
     onBack: () => void; onSaved: (msg: string, opts?: { stay?: boolean }) => void;
     onIdChange?: (id: number) => void }) {
+  const { key: tabKey } = useTab();
   const [h, setH] = useState<InvHeader>(() => ({ ...emptyHeader(), txnCode: code }));
   const [items, setItems] = useState<InvItem[]>([]);
   // LC (base-currency) conversion factor from the DB function GET_LC_AMT. Fetched
@@ -1072,16 +1074,16 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 
   // Register the tab with the dirty tracker when a fresh invoice has been
   // typed into but not yet saved, or when the Items modal is open with
-  // edits in flight. Company Switcher / sign-out consult this to prompt
-  // before dropping the tab's state.
+  // edits in flight. Company Switcher / closing the tab / sign-out consult
+  // this to prompt before dropping the tab's state.
   useEffect(() => {
     const id = `invoice-form-${savedId ?? 'new'}`;
     const label = `${title}${record.no ? ` #${record.no}` : ' (new — not saved)'}`;
     const isDirty = (savedId == null && (!!h.custCode || items.length > 0)) || showItems;
-    if (isDirty) registerDirty(id, label);
-    else clearDirty(id);
-    return () => clearDirty(id);
-  }, [savedId, title, record.no, h.custCode, items.length, showItems]);
+    if (isDirty) registerDirty(id, label, tabKey);
+    else clearDirty(id, tabKey);
+    return () => clearDirty(id, tabKey);
+  }, [savedId, title, record.no, h.custCode, items.length, showItems, tabKey]);
 
   // NOTE: no document-number preview. With many users creating invoices at once,
   // a previewed number is unreliable — whoever saves first takes it. The number is
@@ -2017,6 +2019,8 @@ function InvoiceForm({ code, title, editId, opts, custRows, cityRows, areaRows, 
 function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, onSave }:
   { title: string; sysId: number; initial: InvItem[]; locn: string; readOnly?: boolean; onClose: () => void;
     onSave: (lines: InvItem[]) => Promise<{ items?: (InvItem & { sysId: number })[] } | undefined> }) {
+  // While another tab is in front this modal is hidden with it — and its shortcuts are off.
+  const { active: tabActive } = useTab();
   // Start with one blank line so the grid opens ready to type, rather than empty.
   const emptyLine = (): InvItem => ({ itemCode: '', uomCode: '', qty: 1, qtyLs: 0, rate: 0, foc: false, desc: '', discPerc: 0, discVal: 0, taxVal: 0 });
 
@@ -2309,6 +2313,7 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
   // button — not only when focus is inside the grid. Re-created on each items
   // change so the handlers always see the current lines.
   useEffect(() => {
+    if (!tabActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (readOnly) return;
       // Ctrl/Cmd + S → save (guard the browser's own Save dialog).
@@ -2335,7 +2340,7 @@ function ItemsModal({ title, sysId, initial, locn, readOnly = false, onClose, on
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, saving]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [items, saving, tabActive]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const cell = 'w-full px-2 py-1.5 text-sm rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7]';
 

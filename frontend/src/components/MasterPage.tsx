@@ -148,7 +148,8 @@ export default function MasterPage({ config }: { config: MasterConfig }) {
   // A save on the form page hands back a message via router state — surface it here.
   useEffect(() => {
     const msg = (location.state as { flash?: string } | null)?.flash;
-    if (msg) { flash('ok', msg); navigate(location.pathname, { replace: true, state: {} }); }
+    // Keep the query string: a metadata list's ?menu=… picks its variant (and its tab).
+    if (msg) { flash('ok', msg); navigate(location.pathname + location.search, { replace: true, state: {} }); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
 

@@ -20,9 +20,10 @@ interface Props {
   menus: MenuItem[];
   superAdmin: boolean;
   onNavigate?: (menuId: string) => void;   // let the shell highlight the sidebar
+  onOpen?: (path: string) => void;         // open through the shell's tabs (focuses an open one)
 }
 
-export default function MenuSearch({ menus, superAdmin, onNavigate }: Props) {
+export default function MenuSearch({ menus, superAdmin, onNavigate, onOpen }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -72,7 +73,8 @@ export default function MenuSearch({ menus, superAdmin, onNavigate }: Props) {
     const fromMenus: Hit[] = menus.map(m => ({
       id: m.menuId,
       name: m.menuScrName,
-      path: routeForMenu(m.menuId, m.menuScrName),
+      // Same arguments as the sidebar, so a hit lands on the same screen (and the same tab).
+      path: routeForMenu(m.menuId, m.menuScrName, m.menuTxnType, m.menuTxnCode),
       breadcrumb: trail(m),
     }));
 
@@ -109,7 +111,7 @@ export default function MenuSearch({ menus, superAdmin, onNavigate }: Props) {
   const choose = (hit: Hit) => {
     if (!hit.path) return;           // screen not built — do nothing
     onNavigate?.(hit.id);
-    navigate(hit.path);
+    if (onOpen) onOpen(hit.path); else navigate(hit.path);
     setOpen(false);
   };
 

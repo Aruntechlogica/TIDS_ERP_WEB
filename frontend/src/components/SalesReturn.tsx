@@ -38,6 +38,7 @@ import { listMaster, type MasterRow } from '../lib/master';
 import { getActiveCompCode } from '../lib/companies';
 import { useTxnCode } from '../lib/useTxnCode';
 import { registerDirty, clearDirty } from '../lib/dirtyTracker';
+import { useTab } from '../lib/tabContext';
 import { readMenuLabel } from '../lib/menuLabels';
 import { getUserId } from '../lib/auth';
 import SearchableSelect from './SearchableSelect';
@@ -459,7 +460,8 @@ function ReturnForm({ code, title, editId, opts, custRows, onBack, onSaved, onId
   const [creditInfo, setCreditInfo] = useState<{ limit: number; source: 'division' | 'company' | 'none' } | null>(null);
 
   const set = (patch: Partial<SrHeader>) => setH(prev => ({ ...prev, ...patch }));
-  useEffect(() => { registerDirty('sales-return', 'Sales Return'); return () => clearDirty('sales-return'); }, []);
+  const { key: tabKey } = useTab();
+  useEffect(() => { registerDirty('sales-return', 'Sales Return', tabKey); return () => clearDirty('sales-return', tabKey); }, [tabKey]);
 
   // Load an existing doc into the form.
   useEffect(() => {

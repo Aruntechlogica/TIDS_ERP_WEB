@@ -5,6 +5,7 @@
 // Publish. See docs/METADATA_UI_PLAN.md.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useTab } from '../lib/tabContext';
 import {
   AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, History, Layers,
   Calculator, Database, FileText, LayoutTemplate, Link2, ListTree, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, Rocket, Save, Search, Settings2, ShieldCheck, Shuffle, Table2, Trash2, Undo2, Wand2, X, Zap,
@@ -191,6 +192,7 @@ type Change = { table: string; row: Row; isNew?: boolean; changed: Set<string> }
 
 function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k: 'ok' | 'err', m: string) => void; onChanged: () => void; behind?: BehindScreen }) {
   const navigate = useNavigate();
+  const { active: tabActive } = useTab();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<Tab>('builder');
@@ -338,8 +340,9 @@ function ScreenEditor({ id, flash, onChanged, behind }: { id: string; flash: (k:
     setFocus({ ...target, n: focusN.current++ });
   };
 
-  // Ctrl+S / ⌘S saves the draft, as in every editor.
+  // Ctrl+S / ⌘S saves the draft, as in every editor — while the designer's tab is in front.
   useEffect(() => {
+    if (!tabActive) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();

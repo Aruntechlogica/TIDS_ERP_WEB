@@ -1,14 +1,16 @@
-import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Home, Settings, Users, LogOut, Menu, ChevronDown, ChevronRight, Star, X, LayoutTemplate } from 'lucide-react';
 import { iconForMenu } from '../lib/menuIcons';
-import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties } from 'react';
+import { useState, useEffect, useMemo, useCallback, type ReactNode, type CSSProperties, type MouseEvent } from 'react';
 import { fetchMyMenus, isSuperAdmin, getUserId, clearToken, type MenuItem } from '../lib/auth';
 import { fetchFavorites, pinMenu, unpinMenu, type Favorite } from '../lib/favorites';
 import { getActiveCompCode } from '../lib/companies';
-import { routeForMenu } from '../lib/menuRoutes';
+import { routeForMenu, STATIC_ROUTES } from '../lib/menuRoutes';
 import { writeMenuLabels } from '../lib/menuLabels';
+import { getMasterConfig } from '../lib/masters/registry';
+import { HOME, tabKeyOfHref } from '../lib/tabs';
 import MenuSearch from './MenuSearch';
-import MenuTabs, { useMenuTabs } from './MenuTabs';
+import MenuTabs, { TabPanes, useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
 import ProfileDialog from './ProfileDialog';
 
@@ -191,19 +193,49 @@ export default function MainLayout() {
     return next;
   });
 
-  // Route → title, for the open-tabs strip. Only real screens get an entry, so a
-  // not-yet-built menu ('#') never opens a tab.
-  const labelFor = useCallback((path: string): string | undefined => {
-    // Dashboard is home, not a tab — closing every other tab returns here.
-    if (path === '/') return undefined;
-    if (path === '/users') return 'User Management';
-    if (path === '/menus') return 'Menu Permissions';
-    if (path.startsWith('/admin/screens')) return 'Screen Designer';
-    const hit = menus.find(m => hrefFor(m) === path);
-    return hit?.menuScrName;
-  }, [menus]);
+  // Tab key → the menu that opens it, for the open-tabs strip's titles and the sidebar
+  // highlight. Keys, not raw hrefs: a metadata menu's href carries ?menu=…, and its edit
+  // page (/ui/x/1/edit?menu=…) belongs to the same tab. Not-yet-built menus ('#') never match.
+  const menuByTab = useMemo(() => {
+    const map = new Map<string, MenuItem>();
+    for (const m of menus) {
+      const href = hrefFor(m);
+      if (href === '#') continue;
+      const key = tabKeyOfHref(href, { superAdmin });
+      if (key && key !== HOME && !map.has(key)) map.set(key, m);
+    }
+    return map;
+  }, [menus, superAdmin]);
 
-  const tabs = useMenuTabs(userId, labelFor);
+  const labelFor = useCallback((key: string): string | undefined => {
+    const menu = menuByTab.get(key)?.menuScrName;
+    if (menu) return menu;
+    const fixed = STATIC_ROUTES.find(r => r.path === key);
+    if (fixed) return fixed.name;
+    const master = key.match(/^\/m\/([^/?]+)$/);
+    return master ? getMasterConfig(master[1])?.title : undefined;
+  }, [menuByTab]);
+
+  const tabs = useMenuTabs(userId, superAdmin, labelFor);
+
+  // The sidebar highlight follows the tab in front.
+  useEffect(() => {
+    const key = tabs.activeKey;
+    if (key === null) return;
+    if (key === HOME) { setActiveKey('/'); return; }
+    if (STATIC_ROUTES.some(r => r.path === key)) { setActiveKey(key); return; }
+    const menu = menuByTab.get(key);
+    if (menu) setActiveKey(menu.menuId);
+  }, [tabs.activeKey, menuByTab]);
+
+  // A plain click on a menu opens its module through the tabs: a new tab, or the open one
+  // just as it was left. Ctrl/Shift/middle-click keep the browser's own behaviour.
+  const openFromLink = (e: MouseEvent, href: string | null) => {
+    if (!href || href === '#') { e.preventDefault(); return; }
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    tabs.open(href);
+  };
 
   // Recursively render a menu node and its sub-menus.
   //
@@ -249,7 +281,7 @@ export default function MainLayout() {
           </div>
         ) : (
           <div className={`${rowClass} group`} style={rowStyle}>
-            <Link to={href} className="flex items-center gap-3 flex-1 min-w-0" title={href === '#' ? `${node.menuScrName} — this screen isn’t built yet` : node.menuScrName} onClick={e => { if (href === '#') e.preventDefault(); setActiveKey(node.menuId); }}>
+            <Link to={href} className="flex items-center gap-3 flex-1 min-w-0" title={href === '#' ? `${node.menuScrName} — this screen isn’t built yet` : node.menuScrName} onClick={e => { setActiveKey(node.menuId); openFromLink(e, href); }}>
               <Icon size={18} strokeWidth={isActive ? 2.25 : 2} />
               {sidebarOpen && <span className="flex-1 truncate">{node.menuScrName}</span>}
             </Link>
@@ -337,7 +369,7 @@ export default function MainLayout() {
                       <Link
                         to={path ?? '#'}
                         title={path ? f.name : `${f.name} — this screen isn’t built yet`}
-                        onClick={e => { if (!path) e.preventDefault(); else setActiveKey(f.menuId); }}
+                        onClick={e => { if (path) setActiveKey(f.menuId); openFromLink(e, path); }}
                         className={`flex items-center gap-3 flex-1 min-w-0 ${path ? '' : 'cursor-default'}`}
                       >
                         {/* Gold star marks a favourite in every state; the row itself
@@ -380,7 +412,7 @@ export default function MainLayout() {
               <Link
                 to="/"
                 title="Dashboard"
-                onClick={() => setActiveKey('/')}
+                onClick={e => { setActiveKey('/'); openFromLink(e, '/'); }}
                 className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
                   isActive
                     ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
@@ -406,7 +438,7 @@ export default function MainLayout() {
                 key={to}
                 to={to}
                 title={label}
-                onClick={() => setActiveKey(to)}
+                onClick={e => { setActiveKey(to); openFromLink(e, to); }}
                 className={`flex items-center ${sidebarOpen ? 'gap-3 px-2.5' : 'justify-center px-0'} py-2 rounded-lg text-sm transition-all ${
                   isActive
                     ? 'font-medium text-white shadow-[0_4px_16px_rgba(74,58,167,0.30)]'
@@ -474,12 +506,13 @@ export default function MainLayout() {
         {/* Search (fixed) · company (fills the gap) · actions (fixed). */}
         <header className="grid grid-cols-[380px_1fr_auto] items-center gap-4 px-6 h-16 border-b border-slate-200/70 bg-white/90 backdrop-blur-sm shrink-0">
           <div className="min-w-0">
-            <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} />
+            <MenuSearch menus={menus} superAdmin={superAdmin} onNavigate={setActiveKey} onOpen={tabs.open} />
           </div>
 
-          {/* Active company — switching re-issues the token and reloads menus. */}
+          {/* Active company — switching re-issues the token, closes every tab (a fresh
+              start on the Dashboard) and reloads the company's menus. */}
           <div className="min-w-0">
-            <CompanySwitcher onSwitched={() => { tabs.closeAll(); loadMenus(); }} />
+            <CompanySwitcher onSwitched={() => { tabs.reset(); loadMenus(); }} />
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 justify-self-end">
@@ -502,11 +535,11 @@ export default function MainLayout() {
           </div>
         </header>
 
-        {/* Open-menu tabs */}
+        {/* Open-module tabs */}
         <MenuTabs
           tabs={tabs.tabs}
-          active={tabs.active}
-          onOpen={tabs.open}
+          activeKey={tabs.activeKey}
+          onFocus={tabs.focus}
           onClose={tabs.close}
           onCloseAll={tabs.closeAll}
         />
@@ -514,14 +547,14 @@ export default function MainLayout() {
         {/* Content Area */}
         {/* No max-width cap: these are dense data screens (wide grids, multi-column
             forms), so a centred 1280px column just wasted the sides of a large
-            monitor. The padding stays small so the card reads as the page. */}
+            monitor. The padding stays small so the card reads as the page.
+            Every open tab's screen lives here, the front one visible; each pane
+            scrolls on its own, so the tabs keep their scroll positions. */}
         <main
-          className="flex-1 overflow-auto p-2"
+          className="flex-1 overflow-hidden p-2"
           style={{ background: 'linear-gradient(180deg, #f8fafd 0%, #f3f6fc 100%)' }}
         >
-          <div className="h-full">
-            <Outlet />
-          </div>
+          <TabPanes tabs={tabs.tabs} activeKey={tabs.activeKey} home={tabs.home} />
         </main>
       </div>
 

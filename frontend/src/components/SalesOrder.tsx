@@ -5,6 +5,7 @@
 // Tax column is intentionally absent here.
 import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'react';
 import { useParams } from 'react-router-dom';
+import { useTab } from '../lib/tabContext';
 import {
   Plus, Loader2, RefreshCw, Trash2, ChevronLeft, Check, X, FileText,
   Download, Upload, Printer, Keyboard, Package, AlertTriangle,
@@ -1193,6 +1194,8 @@ function SalesOrderForm({ txnCode, editId, onBack, onSaved }: { txnCode: string;
 function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }:
   { title: string; txnCode: string; sysId: number | null; initial: SoItem[]; locn: string; onClose: () => void;
     onApply: (lines: SoItem[]) => Promise<{ items?: SoItem[] } | void> | void }) {
+  // While another tab is in front this modal is hidden with it — and its shortcuts are off.
+  const { active: tabActive } = useTab();
   // sysId is required for the per-line tax fetch below.
   const emptyLine = (): SoItem => ({ itemCode: '', uomCode: '', qty: 1, qtyLs: 0, rate: 0, foc: false, desc: '', discPerc: 0, discVal: 0, taxPerc: 0, taxVal: 0 });
   // Draft persistence — while the modal is open, mirror the grid to
@@ -1424,6 +1427,7 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
 
   // Alt shortcuts + delete/duplicate; parallels the invoice grid's window listener.
   useEffect(() => {
+    if (!tabActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
       switch (e.code) {
@@ -1446,7 +1450,7 @@ function SoItemsModal({ title, txnCode, sysId, initial, locn, onClose, onApply }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [items, tabActive]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const cell = 'w-full px-2 py-1.5 text-sm rounded-md border border-slate-200 bg-white outline-none focus:border-[#6a96f7]';
 
