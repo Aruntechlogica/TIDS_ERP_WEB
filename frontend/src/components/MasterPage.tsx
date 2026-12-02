@@ -15,6 +15,9 @@ import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
 import { headerRef, linesFromRef, linkLines, mergePulled } from '../lib/ui/pull';
+import { formChanged } from '../lib/ui/dirty';
+import { clearDirty, registerDirty } from '../lib/dirtyTracker';
+import { useTab } from '../lib/tabContext';
 
 const ACCENT = '#2a54c0';
 const ACCENT_LIGHT = '#6a96f7';
@@ -304,6 +307,13 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const [form, setForm] = useState<MasterRow>(emptyForm(config));
   /** The form as loaded (or blank): what Cancel on a tabbed document form goes back to. */
   const original = useRef<MasterRow>(form);
+  /**
+   * Has the user changed anything since `original` was set? A lookup's own pick (a list's only choice) on a
+   * form nobody has touched yet isn't a change: it joins `original`, as if it had loaded that way.
+   */
+  const touched = useRef(false);
+  /** The form as the server now has it (loaded, saved, or returned by an action): nothing unsaved. */
+  const settle = (row: MasterRow) => { original.current = row; touched.current = false; setForm(row); };
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -335,7 +345,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   useEffect(() => {
     if (isEdit && routeId) {
       api.get(config.key, routeId)
-        .then(d => { const loaded = { ...emptyForm(config), ...d }; original.current = loaded; setForm(loaded); })
+        .then(d => settle({ ...emptyForm(config), ...d }))
         .catch(e => setErr((e as Error).message))
         .finally(() => setLoading(false));
     }
@@ -349,8 +359,12 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     return parents.length ? [[f.name, parents]] : [];
   })), [config.fields]);
 
-  /** `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options. */
-  const set = (name: string, v: unknown, picked?: LookupOption) => {
+  /**
+   * `picked` is the lookup option chosen, when known; otherwise it is found among the loaded options.
+   * `auto`: the form picked it, not the user (see `touched`).
+   */
+  const set = (name: string, v: unknown, picked?: LookupOption, auto = false) => {
+    if (!auto) touched.current = true;
     const fill = (picked ?? lookupOptsRef.current[name]?.find(o => o.value === v))?.fill;
     // A reference pick (a return's invoice) reloads its grid with the reference's lines — unless the pull
     // has a window (a Sales Invoice's Item Pull): then the user ticks the lines there.
@@ -359,7 +373,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       pull.load(asStr(v))
         .then(rows => {
           const g = config.grids?.find(x => x.source === pull.into);
-          setLines(pull.into, rows.map(r => ({ ...(g?.newRow() ?? {}), ...r })));
+          setLines(pull.into, rows.map(r => ({ ...(g?.newRow() ?? {}), ...r })), auto);
         })
         .catch(e => setErr((e as Error).message));
     }
@@ -440,6 +454,26 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const calcValue = (f: MasterFieldConfig) => { try { return evaluate(f.calc, vars); } catch { return null; } };
   // A stored record its lock rule matches (e.g. a confirmed document) is read-only.
   const locked = isEdit && !loading && !!config.lock && rule(config.lock.rule);
+
+  // Unsaved changes, as on the old document pages: closing this tab, "Close all", the company switcher and
+  // sign-out ask before dropping them (lib/dirtyTracker), and so does reloading or closing the browser tab.
+  // Checked when the form changes, not on every render; a hidden tab keeps its entry until it is closed.
+  const { key: tabKey } = useTab();
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    if (!touched.current) original.current = form;
+    setDirty(!loading && !locked && formChanged(form, original.current));
+  }, [form, loading, locked]);
+  const dirtyLabel = `${config.title}${isEdit ? ` ${asStr(form[config.displayField]) || routeId}` : ' (new, not saved)'}`;
+  useEffect(() => {
+    if (!dirty || api.preview) return;   // the designer's Preview can't save, so it has nothing to lose
+    const id = `ui-form-${config.key}-${routeId || 'new'}`;
+    registerDirty(id, dirtyLabel, tabKey);
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => { clearDirty(id, tabKey); window.removeEventListener('beforeunload', warn); };
+  }, [dirty, dirtyLabel, config.key, routeId, tabKey, api.preview]);
+
   const isVisible = (f: MasterFieldConfig) => !f.hidden && (f.rules?.visible === undefined || rule(f.rules.visible));
   const isRequired = (f: MasterFieldConfig) => !!f.required || (f.rules?.required !== undefined && rule(f.rules.required));
   const isDisabled = (f: MasterFieldConfig) =>
@@ -448,7 +482,8 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
 
   // Line problems, per grid: "rowIndex.field" → message.
   const [gridErr, setGridErr] = useState<Record<string, Record<string, string>>>({});
-  const setLines = (src: string, rows: MasterRow[]) => {
+  const setLines = (src: string, rows: MasterRow[], auto = false) => {
+    if (!auto) touched.current = true;
     setForm(prev => ({ ...prev, _lines: { ...((prev._lines ?? {}) as Lines), [src]: rows } }));
     setGridErr(prev => (prev[src] ? { ...prev, [src]: {} } : prev));
   };
@@ -541,7 +576,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     try {
       const row = await a.run(form);
       if (row) {
-        setForm({ ...emptyForm(config), ...row });
+        settle({ ...emptyForm(config), ...row });
         setOk(`${a.label} done.`);
         setTimeout(() => setOk(''), 4000);
       }
@@ -560,10 +595,11 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
         // DB-side changes (computed columns, trims) are reflected, and show an
         // in-place success toast instead of bouncing back to the list.
         try {
-          const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
-          original.current = fresh;
-          setForm(fresh);
-        } catch { /* keep current form */ }
+          settle({ ...emptyForm(config), ...(await api.get(config.key, routeId)) });
+        } catch {
+          // Saved, but not re-read: what is on screen is what was saved.
+          settle(form);
+        }
         setSaving(false);
         const msg = `${config.title} updated.`;
         setOk(msg);
@@ -594,9 +630,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
    */
   const persistInPlace = async (next: MasterRow) => {
     await api.update(config.key, routeId, withChildChanges(next, original.current, allGrids));
-    const fresh = { ...emptyForm(config), ...(await api.get(config.key, routeId)) };
-    original.current = fresh;
-    setForm(fresh);
+    settle({ ...emptyForm(config), ...(await api.get(config.key, routeId)) });
   };
 
   /** The form with only these grids, for a save that writes nothing else. */
@@ -712,7 +746,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
           // A required dependent list with exactly one valid choice (the customer's only term or
           // currency) is picked for the user — through set(), so its fill applies too.
           if (f.required && lk.deps.length > 0 && opts.length === 1 && !asStr(formRef.current[f.name]) && !lockedRef.current)
-            set(f.name, opts[0].value, opts[0]);
+            set(f.name, opts[0].value, opts[0], true);
         })
         .catch(e => {
           if (!req.isCurrent() || isAbort(e)) return;
@@ -1151,7 +1185,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
               </button>
             )}
             {!locked && (
-              <button onClick={() => { setForm(original.current); setFieldErr({}); setGridErr({}); setErr(''); }} disabled={saving || loading}
+              <button onClick={() => { settle(original.current); setFieldErr({}); setGridErr({}); setErr(''); }} disabled={saving || loading}
                 className="px-5 py-2 rounded-lg text-sm font-semibold text-amber-700 bg-amber-100 hover:bg-amber-200 border border-amber-200 flex items-center gap-2">
                 Cancel
               </button>

@@ -9,6 +9,7 @@ import { routeForMenu, STATIC_ROUTES } from '../lib/menuRoutes';
 import { writeMenuLabels } from '../lib/menuLabels';
 import { getMasterConfig } from '../lib/masters/registry';
 import { HOME, tabKeyOfHref } from '../lib/tabs';
+import { describeDirty } from '../lib/dirtyTracker';
 import MenuSearch from './MenuSearch';
 import MenuTabs, { TabPanes, useMenuTabs } from './MenuTabs';
 import CompanySwitcher from './CompanySwitcher';
@@ -92,6 +93,9 @@ export default function MainLayout() {
   const initials = userId.slice(0, 2).toUpperCase();
 
   const handleLogout = () => {
+    // Unsaved edits in any open tab are lost with the session: ask first, as the company switcher does.
+    const dirty = describeDirty();
+    if (dirty && !window.confirm(`You have unsaved changes in:\n• ${dirty}\n\nSigning out will discard them. Continue?`)) return;
     // Only the token goes — the remembered username survives, which is the
     // whole point of "Remember me".
     clearToken();
