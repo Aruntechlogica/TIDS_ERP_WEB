@@ -738,6 +738,8 @@ function SectionPanel({ s, draft, edit, tabs, sections, onRemove }: { s: Row; dr
   const mainFields = draft.fields.filter(f => f.FLD_SRC === 'main');
   const isTab = s.SEC_KIND === 'TAB';
   const sid = str(s.SEC_ID);
+  // An items window's lines (a LINE source): whether a record needs at least one to save (SRC_MIN_ROWS).
+  const lineSrc = s.SEC_SRC ? draft.sources.find(x => x.SRC_ID === s.SEC_SRC && x.SRC_ROLE === 'LINE') : undefined;
   const used = isTab
     ? sections.some(x => x.SEC_PARENT_ID === sid && draft.fields.some(f => f.FLD_SEC === x.SEC_ID))
     : draft.fields.some(f => f.FLD_SEC === sid);
@@ -785,6 +787,17 @@ function SectionPanel({ s, draft, edit, tabs, sections, onRemove }: { s: Row; dr
           )}
           {!s.SEC_PARENT_ID && tabs.length > 0 && <Toggle label="Summary card starts folded" on={yes(s.SEC_COLLAPSED)} onChange={v => set('SEC_COLLAPSED')(v ? 'Y' : 'N')} />}
         </>
+      )}
+      {lineSrc && (
+        <Group title="Saving">
+          <Toggle label="At least one line is needed to save" on={Number(lineSrc.SRC_MIN_ROWS) > 0}
+            onChange={v => edit('UI_SOURCE', lineSrc, 'SRC_MIN_ROWS', v ? 1 : null)} />
+          <p className="text-[11px] text-slate-400">
+            {Number(lineSrc.SRC_MIN_ROWS) > 0
+              ? 'A new record starts with one empty line, and Save refuses a record without lines.'
+              : 'The header can be saved on its own; lines are added later (or pulled in).'}
+          </p>
+        </Group>
       )}
       <Group title="When">
         <Toggle label="Shown while creating a record" on={str(s.SEC_ON_CREATE) !== 'N'} onChange={v => set('SEC_ON_CREATE')(v ? 'Y' : 'N')} />
