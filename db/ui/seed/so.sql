@@ -2,7 +2,9 @@
 -- SalesOrderController + SalesOrder.tsx for the SO menus. Line values come from the 'so' hook
 -- (src/ERP.API/Metadata/UiHooks.cs); the database does the rest — TRG_OT_SO_ITEM_BU_01 (base-unit
 -- qty), OT_WP_TAX_SO (OT_SO_TAX) and TRG_UPD_OT_SO_HEAD_TOT (header totals, tax included).
--- Needs 16_UI_FIELD_LOOKUP_FILL.sql and 17_UI_V_SALES_LOOKUPS.sql; uses doc_user_location from mrv.sql.
+-- Needs 16_UI_FIELD_LOOKUP_FILL.sql and 17_UI_V_SALES_LOOKUPS.sql; uses doc_user_location from mrv.sql, and the
+-- items list item_stock (db/ui/32_UI_V_ITEM_STOCK.sql, then seed/item_stock_list.sql) for the item picker.
+-- An order may be saved with no lines (no SRC_MIN_ROWS on items) — live since so v7, 2026-12-07.
 -- Re-runnable. Publish afterwards: POST /api/ui/admin/screens/so/publish
 -- In SQL*Plus / SQL Developer the SET line stops "&" in labels being read as a variable.
 SET DEFINE OFF;
@@ -40,7 +42,7 @@ INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY
 VALUES ('so', 'main', 'MAIN', 10, 'OT_SO_HEAD', 'SOH_SYS_ID', 'MAX+1', 'SOH_COMP_CODE',
         '[{"col":"SOH_TXN_CODE","op":"=","menu":"txnCode"}]', 'sohSysId desc', 'CLAUDE');
 INSERT INTO UI_SOURCE (SRC_SCR_ID, SRC_ID, SRC_ROLE, SRC_SEQ, SRC_TABLE, SRC_KEY_COLS, SRC_KEY_GEN, SRC_PARENT_SRC, SRC_LINK_COLS, SRC_ORDER_BY, SRC_MIN_ROWS, SRC_CR_UID)
-VALUES ('so', 'items', 'LINE', 20, 'OT_SO_ITEM', 'SOI_SYS_ID', 'MAX+1', 'main', 'SOI_SOH_SYS_ID=SOH_SYS_ID', 'soiSlNo', 1, 'CLAUDE');
+VALUES ('so', 'items', 'LINE', 20, 'OT_SO_ITEM', 'SOI_SYS_ID', 'MAX+1', 'main', 'SOI_SOH_SYS_ID=SOH_SYS_ID', 'soiSlNo', NULL, 'CLAUDE');
 
 INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('so', 'doc', 'Order', 'الطلب', 10, 3, 'CLAUDE');
 INSERT INTO UI_SECTION (SEC_SCR_ID, SEC_ID, SEC_TITLE_EN, SEC_TITLE_AR, SEC_SEQ, SEC_COLS, SEC_CR_UID) VALUES ('so', 'customer', 'Customer & Terms', 'العميل والشروط', 20, 3, 'CLAUDE');
@@ -138,8 +140,9 @@ INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, 
 VALUES ('so', 'sohFcDiscVal', 'SOH_FC_DISC_VAL', 'Disc Value', 'number', 907, 'Y', 'Y', '{"const":0}', 'CLAUDE');
 
 -- ── Line fields (OT_SO_ITEM) ──
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('so', 'items', 'soiItemCode', 'SOI_ITEM_CODE', 'Item', 'item', 10, 'Y', '[{"param":"locn","field":"$parent.sohLocnCode"}]', 170, 'CLAUDE');
+-- The item picker lists item_stock (stock at the order's location; its conditions are edited in the Screen Designer).
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('so', 'items', 'soiItemCode', 'SOI_ITEM_CODE', 'Item', 'item', 10, 'Y', 'item_stock', '[{"param":"locn","field":"$parent.sohLocnCode"}]', 170, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
 VALUES ('so', 'items', 'soiItemDesc1', 'SOI_ITEM_DESC_1', 'Description', 'text', 20, '[{"param":"itemName","field":"soiItemCode"}]', 220, 'CLAUDE');
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP_DEPS, FLD_LIST_WIDTH, FLD_CR_UID)
