@@ -9,6 +9,7 @@ import ItemUomPicker from './ItemUomPicker';
 import type { GridColumn, GridConfig } from '../lib/masters/registry';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, depKey, isAbort, type DepMap } from '../lib/ui/lookups';
+import { itemParams } from '../lib/ui/itemList';
 
 type Row = Record<string, unknown>;
 
@@ -172,8 +173,12 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
       case 'item': {
         const locnField = depField(col, 'locn');
         const locn = locnField?.startsWith('$parent.') ? asStr(parent[locnField.slice(8)]) : asStr(row[locnField ?? '']);
+        // A Screen Designer list (FLD_LOOKUP) replaces the fixed item search; its params come from deps.
+        const listed = col.itemSearch && itemParams(col.deps ?? [], row, parent);
         return (
           <ItemPicker className={cell + bad} value={asStr(v)} locn={locn}
+            search={listed ? term => (listed.ready ? col.itemSearch!(term, listed.params) : Promise.resolve([])) : undefined}
+            searchKey={listed ? JSON.stringify(listed.params) : undefined}
             onChange={code => set(i, { [col.name]: code })}
             onPick={hit => {
               // Fill the columns that follow this item while they're still blank (UOM, description).

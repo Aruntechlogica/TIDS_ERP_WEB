@@ -182,7 +182,8 @@ public sealed class UiResolver
             f.Hidden, f.Upper, f.MaxLength, f.Min, f.Max, f.Pattern, f.Format, f.Placeholder, f.Help, f.Default, f.MirrorFrom,
             lookup is null ? null : new ClientLookup(lookup.Id, lookup.Cache, lookup.MinChars, f.LookupDeps,
                 f.LookupFill?.ToDictionary(kv => kv.Key, kv => lookup.ExtraColumns.ToList().IndexOf(kv.Value), StringComparer.Ordinal),
-                lookup.MaxRows, lookup.Display == "CODE_NAME" ? null : lookup.Display),
+                lookup.MaxRows, lookup.Display == "CODE_NAME" ? null : lookup.Display,
+                f.Widget == "item" ? UiItemList.Columns(lookup.ExtraColumns) : null),
             f.Options,
             hasRules ? new ClientRules(f.VisibleRule, f.ReadOnlyRule, f.RequiredRule) : null,
             f.Calc,
@@ -235,9 +236,10 @@ internal sealed record ClientPullRefs(string Into, IReadOnlyDictionary<string, s
     string Key, string? Link, LocalText? Add, LocalText? Title);
 
 /// <summary>MaxRows: a searched (NONE) list that comes back this full may have more rows — the browser then asks the server as the
-/// user types. Display: how an option reads, when not "CODE - NAME".</summary>
+/// user types. Display: how an option reads, when not "CODE - NAME". Item: an item picker's columns (uom / barCode / stock) →
+/// index into the option's extras (UiItemList).</summary>
 internal sealed record ClientLookup(string Id, string Cache, int MinChars, JsonElement? Deps, IReadOnlyDictionary<string, int>? Fill,
-    int MaxRows, string? Display);
+    int MaxRows, string? Display, IReadOnlyDictionary<string, int>? Item = null);
 
 internal sealed record ClientRules(JsonElement? Visible, JsonElement? ReadOnly, JsonElement? Required);
 

@@ -24,6 +24,7 @@ import { FormulaEditor } from './builder/formula';
 import { describeFormula, formulaInputs, type Grid } from './builder/formulaLogic';
 import { LookupLinks, LookupWizard } from './builder/lookup';
 import { PullCard } from './builder/pull';
+import { itemListIssues } from '../lib/ui/itemList';
 import { depsOf, paramColumns, suggestDeps } from './builder/lookupDeps';
 
 const keyOf = (table: string, row: Row) => `${table}|${KEYS[table].map(k => str(row[k])).join('|')}`;
@@ -540,6 +541,10 @@ function FieldPanel({ f, draft, edit, add, sections, tabs, onRemove, onAdvanced 
           <ListSource f={f} draft={draft} set={set} add={add} formFields={ruleFields} headerFields={isLine ? header : []} table={table}
             editLookup={(row, col, v) => edit('UI_LOOKUP', row, col, v)} />
         )}
+        {widget === 'item' && isLine && (
+          <ItemListSource f={f} draft={draft} set={set} add={add} formFields={ruleFields} headerFields={header} table={table}
+            editLookup={(row, col, v) => edit('UI_LOOKUP', row, col, v)} />
+        )}
       </Group>
 
       {/* A header dropdown can bring the picked document's lines into a grid (the invoice's Item Pull). */}
@@ -688,6 +693,73 @@ function ListSource({ f, draft, set, add, formFields, headerFields, table, editL
           ))}
           <button onClick={() => saveOptions([...options, { value: '', en: '' }])} className="flex items-center gap-1 text-xs text-[#2a54c0] hover:underline"><Plus size={12} /> Add a choice</button>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Where a grid's item picker gets its items: the built-in search (GET /api/invoices/items — not frozen,
+ * not category 1, in stock at the document's location) or a list made here (UI_LOOKUP, e.g. over
+ * UI_V_ITEM_STOCK), whose conditions the list wizard edits. Switching keeps the dependencies both
+ * sides understand (the location), so a list with a "locn" param picks the header's location up as is.
+ */
+function ItemListSource({ f, draft, set, add, formFields, headerFields, table, editLookup }: {
+  f: Row; draft: Draft; set: (col: string) => (v: unknown) => void; add: Add; formFields: Row[]; headerFields: Row[]; table: string;
+  editLookup: (row: Row, col: string, value: unknown) => void;
+}) {
+  const [listed, setListed] = useState(!!f.FLD_LOOKUP);
+  const [wizard, setWizard] = useState<'new' | 'edit' | null>(null);
+  const lookup = draft.lookups.find(l => l.LKP_ID === f.FLD_LOOKUP);
+  const deps = depsOf(f);
+  const keepDeps = (allowed: (param: string) => boolean) => {
+    const kept = deps.filter(d => allowed(d.param));
+    set('FLD_LOOKUP_DEPS')(kept.length ? JSON.stringify(kept) : null);
+  };
+  const chooseLookup = (id: string | null) => {
+    set('FLD_LOOKUP')(id);
+    set('FLD_LOOKUP_FILL')(null);
+    const params = paramColumns(draft.lookups.find(l => l.LKP_ID === id));
+    keepDeps(p => p in params);
+  };
+  const builtIn = () => { setListed(false); set('FLD_LOOKUP')(null); set('FLD_LOOKUP_FILL')(null); keepDeps(p => p === 'locn' || p === 'itemCode'); };
+  // Lists that look like item lists first (over a table or view with ITEM in its name).
+  const lists = [...draft.lookups].sort((a, b) => Number(/ITEM/.test(str(b.LKP_SOURCE))) - Number(/ITEM/.test(str(a.LKP_SOURCE))));
+  const issues = lookup ? itemListIssues(lookup) : [];
+  return (
+    <div className="mt-3 space-y-2 rounded-lg bg-slate-50 border border-slate-100 p-2.5">
+      <div className="text-[11px] text-slate-500">Items offered by the picker</div>
+      <Segment value={listed ? 'list' : 'builtin'} onChange={v => (v === 'list' ? setListed(true) : builtIn())}
+        options={[['builtin', 'Standard'], ['list', 'Items list']]} />
+      {!listed ? (
+        <p className="text-[11px] text-slate-500">Active items in stock at the document's location (service items always), 50 at a time. Choose <b>Items list</b> to set your own conditions.</p>
+      ) : (
+        <>
+          <select value={str(f.FLD_LOOKUP)} onChange={e => chooseLookup(e.target.value || null)} className={input}>
+            <option value="">Choose the items list…</option>
+            {lists.map(l => <option key={str(l.LKP_ID)} value={str(l.LKP_ID)}>{str(l.LKP_ID)} — {str(l.LKP_SOURCE)}</option>)}
+          </select>
+          <button onClick={() => setWizard('new')} className="flex items-center gap-1 text-xs text-[#2a54c0] hover:underline"><Plus size={12} /> New items list (e.g. from UI_V_ITEM_STOCK)…</button>
+          {!f.FLD_LOOKUP && <p className="text-[11px] text-amber-700 flex gap-1"><AlertTriangle size={12} className="shrink-0 mt-0.5" />Choose a list, or switch back to Standard.</p>}
+          {lookup && <LookupLinks f={f} lookup={lookup} formFields={formFields} headerFields={headerFields} table={table} set={set} onEdit={() => setWizard('edit')} noFill />}
+          {issues.map(i => (
+            <p key={i.text} className={`text-[11px] flex gap-1 ${i.level === 'error' ? 'text-red-600' : 'text-amber-700'}`}><AlertTriangle size={12} className="shrink-0 mt-0.5" />{i.text}</p>
+          ))}
+          {wizard && (
+            <LookupWizard draft={draft} formFields={formFields} headerFields={headerFields} itemList
+              initial={wizard === 'edit' ? lookup : undefined} deps={deps} onClose={() => setWizard(null)}
+              onCreate={l => {
+                if (wizard === 'edit' && lookup) {
+                  for (const [col, v] of Object.entries(l.row)) if (str(v) !== str(lookup[col])) editLookup(lookup, col, v);
+                } else {
+                  add('UI_LOOKUP', l.row);
+                  set('FLD_LOOKUP')(l.row.LKP_ID);
+                }
+                set('FLD_LOOKUP_DEPS')(l.deps.length ? JSON.stringify(l.deps) : null);
+                setWizard(null);
+              }} />
+          )}
+        </>
       )}
     </div>
   );

@@ -101,7 +101,7 @@ On a Dropdown field, click **New list from a table…** and answer:
    - *Only active rows* (when the table has a freeze flag).
    - *Only the logged-in company's rows* (when it has a company column).
    - *Depends on a field*, e.g. cities whose country matches the form's Country. On an items grid it may depend on a header field.
-   - Any other conditions: is, is not, starts with, is empty, is filled in — compared with a value you type, **the signed-in user**, **the signed-in company**, **the user's group**, or **the menu's transaction code**.
+   - Any other conditions: is, is not, is more than, is at least, is less than, is at most, starts with, is empty, is filled in — compared with a value you type, **the signed-in user**, **the signed-in company**, **the user's group**, or **the menu's transaction code**.
 4. **When one is picked, also fill in…** e.g. picking a supplier fills its VAT number.
 5. **Speed.** *Automatic* loads small lists (up to 2,000 rows) once and keeps them in memory. Big lists, and lists that depend on another field, are asked of the server: the first 50 rows at once, and as the user types when there are more (after 2 letters on very big tables). A list narrowed per user is never kept in memory.
 6. **Name.** Every screen can reuse the list under this name.
@@ -136,6 +136,37 @@ No SQL is typed: the list only reads the table you picked, with the conditions y
 **When the list needs a real query** (a join, a union, a calculation, "only rows still open"), write it once as a **database view** and point the lookup at the view. The query then lives in the database, where a DBA can change it without touching the app. Several lists already work this way: `UI_V_CURRENCY_BUY_RATE` (today's buying rate), `UI_V_PUR_TAX` (purchase tax codes), `UI_V_SO_INVOICEABLE` (orders still to invoice). A view is used exactly like a table in step 1, and can still take conditions and depend on another field.
 
 Free-typed SQL is deliberately not accepted: a typed query can't be checked at publish, can't be bound safely against the values a user types, and can quietly scan a huge table. A view gives the same power with none of that.
+
+### Which items the item picker offers (Items list)
+
+The **Item picker** column of an items grid shows Item Code, Item Name, Barcode and Stock as the user types. Which items it offers is set on the column, under **What kind of field? → Items offered by the picker**:
+
+- **Standard** (the default) — the built-in search: active items, not category 1, in stock at the document's location (service items always, with stock 100), 50 at a time.
+- **Items list** — a list made here, with your own conditions. Pick one (e.g. `item_stock`) or click **New items list…**, then **Edit / try the list** to change its conditions.
+
+An items list is an ordinary list (`UI_LOOKUP`) over a table or view, edited with the same wizard as a dropdown list:
+
+| In the list | Becomes in the picker |
+|---|---|
+| The code column (*saved in the field*) | Item Code |
+| The name column (*shown in the list*) | Item Name |
+| Extra column `UOM_CODE` | fills the row's Unit when an item is picked |
+| Extra column `BAR_CODE` | Barcode |
+| Extra column `STOCK` | Stock |
+
+The extra columns are found by name (or a name ending in `_UOM_CODE` / `_BAR_CODE` / `_STOCK`); the wizard ticks them for you when the view has them. The wizard always makes an items list **searched as you type** (by code or name, 50 at a time) — stock changes with every document, so it is never kept in memory.
+
+The ready-made view **`UI_V_ITEM_STOCK`** has one row per company, location and item, with available stock (service items: 100 at every location), and columns for conditions: `ITEM_FRZ_FLAG`, `ITEM_CATEGORY`, `ITEM_IG_CODE` (group), `ITEM_IT_CODE` (type), `ITEM_MAKE_CODE`, `ITEM_BRAND`. The seeded list **`item_stock`** over it has today's rules as conditions, so choosing it changes nothing until you edit them:
+
+- only active rows (`ITEM_FRZ_FLAG = N`) and only the logged-in company's rows (`COMP_CODE`);
+- depends on a field: `LOCN_CODE` matches **Header: Location** (param `locn`);
+- other conditions: `ITEM_CATEGORY` *is not* `1`, `STOCK` *is more than* `0`.
+
+Examples: drop the stock condition to sell items that are out of stock; add `ITEM_IG_CODE` *is* `FOOD` for a food-only counter; add `STOCK` *is at least* `5`. The conditions also offer *is more than / is at least / is less than / is at most*.
+
+What users get: the picker opens with the first 50 items and narrows as they type; with the location still empty it offers nothing (the list depends on it). **On save** the server checks every item that was typed or changed against the same list and conditions, at the line's location, and refuses one that isn't offered (*Item: 'X' is not valid for the selected Location.*). Lines already saved on the document are left alone, even if the item has since run out of stock.
+
+Publish refuses an items list that is kept in memory (*Load once*), and warns when the list has no `STOCK`, `UOM_CODE` or `BAR_CODE` column (that picker column stays empty / the unit isn't filled) or waits for typed letters before it shows anything. Setup on a new database: run `db/ui/32_UI_V_ITEM_STOCK.sql`, then `db/ui/seed/item_stock_list.sql`.
 
 ### Formulas (Calculated value)
 
@@ -529,3 +560,4 @@ Nothing here is cached for users: they always get the published version, and the
 | A field I added doesn't appear | Check **Hide**, **Switched off**, its **Section**, and any **Show only when** rule, then publish again. |
 | Publish button gives 403 | Your user isn't a Super Admin. |
 | A document number or tax isn't calculated | That needs a server hook. Ask a developer. |
+| The item picker shows no items, or no stock / barcode | With an **Items list**: is the header's location filled (the list depends on it)? Does the list have `STOCK`, `BAR_CODE`, `UOM_CODE` extra columns? Publish lists these as warnings. Switch back to **Standard** for the built-in search. |

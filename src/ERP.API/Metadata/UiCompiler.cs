@@ -351,8 +351,17 @@ public sealed partial class UiCompiler
                 {
                     // Every param of the list must be fed by a field, or the list is always empty.
                     if (lookups.TryGetValue(f.Lookup, out var fl))
+                    {
                         CheckLookupDeps(issues, where, f.Id, deps, fl, d => own.Contains(d)
                             || (d.StartsWith("$parent.", StringComparison.Ordinal) && parentFields?.Contains(d[8..]) == true));
+                        // An item picker over a list (UiItemList): searched, with the picker's columns among its extras.
+                        if (f.Widget == "item")
+                        {
+                            var (ie, iw) = UiItemList.Problems(fl);
+                            foreach (var e in ie) issues.Error(where, e);
+                            foreach (var w in iw) issues.Warn(where, w);
+                        }
+                    }
                 }
                 else if (deps is { } dp)
                 {

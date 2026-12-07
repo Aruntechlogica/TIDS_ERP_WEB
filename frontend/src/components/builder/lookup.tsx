@@ -18,15 +18,19 @@ type DepRow = { col: string; field: string; param?: string };
 type FillRow = { field: string; col: string };
 export type NewLookup = { row: Row; deps: { param: string; field: string }[]; fill: Record<string, string> };
 
-const OPS: [string, string][] = [['=', 'is'], ['<>', 'is not'], ['LIKE', 'starts with'], ['IS NULL', 'is empty'], ['IS NOT NULL', 'is filled in']];
+const OPS: [string, string][] = [['=', 'is'], ['<>', 'is not'], ['>', 'is more than'], ['>=', 'is at least'], ['<', 'is less than'], ['<=', 'is at most'],
+  ['LIKE', 'starts with'], ['IS NULL', 'is empty'], ['IS NOT NULL', 'is filled in']];
 const SOURCES: [Source, string][] = [['value', 'this value'], ['ctx:userId', 'the signed-in user'], ['ctx:compCode', 'the signed-in company'],
   ['ctx:groupId', "the user's group"], ['menu:txnCode', "the menu's transaction code"]];
 const DISPLAYS: [string, string][] = [['CODE_NAME', 'DXB - Dubai'], ['NAME', 'Dubai'], ['NAME_CODE', 'Dubai (DXB)'], ['CODE', 'DXB']];
 
+/** Columns an item picker shows besides code and name (UiItemList.cs), matched exactly or as a suffix. */
+const ITEM_COLS = ['UOM_CODE', 'BAR_CODE', 'STOCK'];
+
 type FilterEntry = { col: string; op?: string; value?: string | number; ctx?: string; menu?: string; param?: string };
 const parseFilter = (row?: Row): FilterEntry[] => { try { return JSON.parse(str(row?.LKP_FILTER) || '[]'); } catch { return []; } };
 
-export function LookupWizard({ draft, formFields, headerFields = [], initial, deps: initialDeps = [], onClose, onCreate }: {
+export function LookupWizard({ draft, formFields, headerFields = [], initial, deps: initialDeps = [], itemList = false, onClose, onCreate }: {
   draft: Draft;
   /** Fields of the same form (or grid row) a list may depend on. */
   formFields: Row[];
@@ -36,6 +40,9 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
   initial?: Row;
   /** The field's current dependencies, when editing from a field. */
   deps?: { param: string; field: string }[];
+  /** The list of a grid's item picker (UiItemList): always searched as the user types, ordered by code, no fill step;
+   *  UOM_CODE / BAR_CODE / STOCK columns are the picker's own. */
+  itemList?: boolean;
   onClose: () => void;
   onCreate: (l: NewLookup) => void;
 }) {
@@ -92,6 +99,8 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
         setValueCol(t.pk.length === 1 ? t.pk[0] : names.find(c => /_CODE$/.test(c)) ?? names[0]);
         setLabelCol(names.find(c => /^[A-Z0-9]+_NAME$/.test(c)) ?? names.find(c => /_(NAME|DESC)$/.test(c)) ?? names[1] ?? names[0]);
         setLabelArCol(names.find(c => /_(AR|ARABIC|BL)_?NAME$|_NAME_(AR|BL)$/.test(c)) ?? '');
+        // An item list: the picker's UOM / Barcode / Stock columns, when the table has them.
+        if (itemList) setExtras(names.filter(c => ITEM_COLS.some(k => c === k || c.endsWith('_' + k))));
         const base = `lkp_${table.toLowerCase().replace(/^(erp_)?(om|fm|ot|ft|os|or|adm|hrm|hrt|mt|pm|ui_v)_/, '')}`.slice(0, 36);
         let n = base, i = 2;
         while (draft.lookups.some(l => l.LKP_ID === n)) n = `${base}${i++}`;
@@ -104,8 +113,8 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
   useEffect(() => { if (initial) void pick(str(initial.LKP_SOURCE), initial); }, []);
 
   const cols = info?.columns ?? [];
-  const frzCol = cols.find(c => /_FRZ_FLAG$/.test(c.name))?.name;
-  const compCol = cols.find(c => /_COMP_CODE$/.test(c.name))?.name;
+  const frzCol = cols.find(c => /(^|_)FRZ_FLAG$/.test(c.name))?.name;
+  const compCol = cols.find(c => /(^|_)COMP_CODE$/.test(c.name))?.name;
   // A fill column must be one of the extra columns (that is what the engine sends back with a pick).
   const allExtras = useMemo(() => [...new Set([...extras, ...fills.map(f => f.col).filter(Boolean)])].filter(c => c !== valueCol && c !== labelCol), [extras, fills, valueCol, labelCol]);
   const rows = info?.rows ?? 0;
@@ -113,7 +122,7 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
   const usesCompany = !!compCol && companyOnly;
   const perUser = filters.some(f => f.source !== 'value' && f.source !== 'ctx:compCode' && f.source !== 'menu:txnCode');
   // Small and not depending on another field: load once and keep. Otherwise search as the user types.
-  const keep = !perUser && (speed === 'keep' || (speed === 'auto' && rows <= 2000 && params.length === 0));
+  const keep = !itemList && !perUser && (speed === 'keep' || (speed === 'auto' && rows <= 2000 && params.length === 0));
   const perCompany = usesCompany || filters.some(f => f.source === 'ctx:compCode');
   const cache = keep ? (perCompany ? 'COMPANY' : 'STATIC') : 'NONE';
   const idOk = /^[a-z][a-zA-Z0-9_]*$/.test(id) && id.length <= 40 && (editing || !draft.lookups.some(l => l.LKP_ID === id));
@@ -140,8 +149,8 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
       ...(initial ?? {}),
       LKP_ID: id, LKP_SOURCE: info?.table ?? '', LKP_VALUE_COL: valueCol, LKP_LABEL_COL: labelCol,
       LKP_EXTRA_COLS: allExtras.length ? allExtras.join(',') : null, LKP_COMP_COL: usesCompany ? compCol : null,
-      LKP_FILTER: filter.length ? JSON.stringify(filter) : null, LKP_ORDER_COL: str(initial?.LKP_ORDER_COL) || labelCol, LKP_CACHE: cache,
-      LKP_MIN_CHARS: cache === 'NONE' && rows > 5000 ? 2 : 0, LKP_MAX_ROWS: cache === 'NONE' ? 50 : 500,
+      LKP_FILTER: filter.length ? JSON.stringify(filter) : null, LKP_ORDER_COL: str(initial?.LKP_ORDER_COL) || (itemList ? valueCol : labelCol), LKP_CACHE: cache,
+      LKP_MIN_CHARS: itemList ? 0 : cache === 'NONE' && rows > 5000 ? 2 : 0, LKP_MAX_ROWS: cache === 'NONE' ? 50 : 500,
       LKP_LABEL_AR_COL: labelArCol || null, LKP_DISPLAY: display,
     };
   };
@@ -175,7 +184,7 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
         <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-100">
           <div className="h-9 w-9 rounded-xl flex items-center justify-center text-white" style={{ background: GRADIENT }}>{editing ? <Pencil size={16} /> : <Database size={17} />}</div>
           <div>
-            <h2 className="text-base font-semibold text-slate-800">{editing ? `Edit list ${id}` : 'New dropdown list'}</h2>
+            <h2 className="text-base font-semibold text-slate-800">{editing ? `Edit list ${id}` : itemList ? 'New items list' : 'New dropdown list'}</h2>
             <p className="text-xs text-slate-400">{editing ? 'Screens pick the change up when they are next published.' : 'Choices from a master table or view. Every screen can reuse it.'}</p>
           </div>
           <button onClick={onClose} className="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-50"><X size={18} /></button>
@@ -236,7 +245,7 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
                   </div>
                 </div>
                 <div>
-                  <span className="block text-[11px] text-slate-500 mb-1">Also show, in smaller text</span>
+                  <span className="block text-[11px] text-slate-500 mb-1">{itemList ? 'Also bring (UOM_CODE fills the unit; BAR_CODE and STOCK are columns of the picker)' : 'Also show, in smaller text'}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {cols.filter(c => c.name !== valueCol && c.name !== labelCol && !/_(CR|UPD)_(UID|DT)$/.test(c.name)).slice(0, 40).map(c => {
                       const on = extras.includes(c.name);
@@ -294,7 +303,7 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
                 </div>
               </Step>
 
-              <Step n={4} title="When one is picked, also fill in…">
+              {!itemList && <Step n={4} title="When one is picked, also fill in…">
                 {fills.map((f, i) => (
                   <div key={i} className="flex items-center gap-1.5">
                     <select value={f.field} onChange={e => setFills(fills.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)))} className={`${input} py-1.5`}>
@@ -308,9 +317,13 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
                 ))}
                 <button onClick={() => setFills([...fills, { field: '', col: '' }])} className="flex items-center gap-1 text-xs text-[#2a54c0] hover:underline"><Plus size={12} /> Fill a field</button>
                 <p className="text-[11px] text-slate-400">E.g. picking a supplier fills its VAT number; picking a currency fills the exchange rate.</p>
-              </Step>
+              </Step>}
 
-              <Step n={5} title="Speed" icon={<Gauge size={14} />}>
+              {itemList ? (
+                <Step n={5} title="Speed" icon={<Gauge size={14} />}>
+                  <p className="text-[11px] text-slate-500">Searched as the user types, 50 items at a time, by code or name — stock changes with every document, so an item list is never kept in memory.</p>
+                </Step>
+              ) : <Step n={5} title="Speed" icon={<Gauge size={14} />}>
                 <Segment value={speed} onChange={v => setSpeed(v as typeof speed)} options={[['auto', 'Automatic'], ['keep', 'Load once'], ['search', 'Search as you type']]} />
                 <p className="text-[11px] text-slate-500">
                   {keep
@@ -318,7 +331,7 @@ export function LookupWizard({ draft, formFields, headerFields = [], initial, de
                     : `The server is asked as the user types${rows > 5000 ? ' (after 2 letters)' : ''}, 50 rows at a time — right for big lists${params.length ? ' and lists that depend on another field' : ''}.`}
                 </p>
                 {speed === 'keep' && rows > 2000 && <p className="text-[11px] text-amber-700 flex gap-1"><AlertTriangle size={12} className="shrink-0 mt-0.5" />{rows.toLocaleString()} rows is a lot to load at once.</p>}
-              </Step>
+              </Step>}
 
               <Step n={6} title="Name">
                 <input value={id} disabled={editing} onChange={e => setId(e.target.value.replace(/[^A-Za-z0-9_]/g, '').slice(0, 40))} className={`${input} font-mono`} />
@@ -413,8 +426,10 @@ function Check2({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
  * reads them off the schema), which get filled on a pick, the chain the field sits in
  * (Country → City → Area), and Edit / Try it for the list itself.
  */
-export function LookupLinks({ f, lookup, formFields, headerFields = [], table, set, onEdit }: {
+export function LookupLinks({ f, lookup, formFields, headerFields = [], table, set, onEdit, noFill }: {
   f: Row; lookup: Row; formFields: Row[]; headerFields?: Row[];
+  /** No "also fill in" (an item picker fills its UOM / name itself). */
+  noFill?: boolean;
   /** The field's table, for foreign-key suggestions. */
   table?: string;
   set: (col: string) => (v: unknown) => void;
@@ -484,7 +499,7 @@ export function LookupLinks({ f, lookup, formFields, headerFields = [], table, s
           </button>
         </div>
       )}
-      {extraCols.length > 0 && (
+      {!noFill && extraCols.length > 0 && (
         <div className="space-y-1.5">
           <span className="block text-[11px] text-slate-500">When picked, also fill in</span>
           {Object.entries(fill).map(([field, col]) => (
