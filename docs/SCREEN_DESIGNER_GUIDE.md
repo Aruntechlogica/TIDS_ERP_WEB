@@ -334,6 +334,8 @@ A field that picks a reference document — the Sales Invoice's **Sales Order** 
 lines over. There are two ways, set in the field's pull (`FLD_PULL`):
 
 - **At once:** picking the order replaces the Items with all of its open lines.
+
+A pulled line gets what the reference has (item, unit, quantity, rate…); every other column starts from its **Starting value**. A line column whose starting value is *a header field* takes it from the header — the Sales Return's line **Reason** starts from the header Reason, because an invoice line has no reason. When such a column is required and the header field is still empty, **Item Pull** asks for it first (*Choose Reason first — every pulled line takes it.*) instead of failing on save.
 - **In a window** (`"window": true` — the Sales Invoice works this way): picking the order fills the header only.
   **Item Pull** (beside Items, and in the Items window) lists the order's open lines; tick lines, change a
   quantity — never more than is left — and **Pull**. Pulling a line again adds to its row instead of repeating it.

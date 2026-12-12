@@ -74,6 +74,18 @@ export function mergePulled(grid: Row[], picked: Row[], opts: { qty?: string; qt
   return out;
 }
 
+/**
+ * Header fields to fill before pulling: a required line column the reference doesn't fill, whose default
+ * copies a header field ({"parent":…}) that is still empty — a return line's Reason, which every pulled line
+ * takes from the header's. Without it each pulled line would fail its save with "Reason is required".
+ */
+export function headerNeeded(columns: { name: string; required?: boolean; fromHeader?: string }[], fills: string[], header: Row): string[] {
+  const out: string[] = [];
+  for (const c of columns)
+    if (c.required && c.fromHeader && !fills.includes(c.name) && empty(header[c.fromHeader]) && !out.includes(c.fromHeader)) out.push(c.fromHeader);
+  return out;
+}
+
 // ── Several references (FLD_PULL.refs — a Sales Invoice's Sales Orders in OT_INVOICE_REF) ──
 
 /** The documents still to offer: those not already a reference of this document (same `key` value). */

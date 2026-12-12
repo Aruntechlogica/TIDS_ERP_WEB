@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addableRefs, clampQty, headerRef, linesFromRef, linkLines, mergePulled, pickedLines, pullProblem, pullRows, refLabel } from './pull';
+import { headerNeeded, addableRefs, clampQty, headerRef, linesFromRef, linkLines, mergePulled, pickedLines, pullProblem, pullRows, refLabel } from './pull';
 
 const so = [
   { inviSoiSysId: 11, inviItemCode: 'A', inviQty: 5, inviRate: 2 },
@@ -135,5 +135,29 @@ describe('references', () => {
     const labels = new Map(offered.map(o => [String(o.row.invrRefSysId), o.label]));
     expect(refLabel(refs[0], 'invrRefSysId', labels, ['invrRefTxnCode', 'invrRefNo'])).toBe('4 · WC0325 · 22-11-2026');
     expect(refLabel(refs[0], 'invrRefSysId', new Map(), ['invrRefTxnCode', 'invrRefNo'])).toBe('SO 4');
+  });
+});
+
+describe('headerNeeded', () => {
+  // A Sales Return line: Reason is required and starts from the header's Reason; the invoice fills item, qty, rate.
+  const cols = [
+    { name: 'csriItemCode', required: true },
+    { name: 'csriResCode', required: true, fromHeader: 'csrhResCode' },
+    { name: 'csriRemark', fromHeader: 'csrhRemark' },
+  ];
+  const fills = ['csriItemCode', 'csriQty'];
+
+  it('asks for the header Reason while it is empty', () => {
+    expect(headerNeeded(cols, fills, { csrhResCode: '' })).toEqual(['csrhResCode']);
+    expect(headerNeeded(cols, fills, {})).toEqual(['csrhResCode']);
+  });
+
+  it('is satisfied once the header has it, or when the reference fills the column itself', () => {
+    expect(headerNeeded(cols, fills, { csrhResCode: 'DMG' })).toEqual([]);
+    expect(headerNeeded(cols, [...fills, 'csriResCode'], {})).toEqual([]);
+  });
+
+  it('ignores optional columns', () => {
+    expect(headerNeeded([{ name: 'csriRemark', fromHeader: 'csrhRemark' }], [], {})).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ import PullWindow from './PullWindow';
 import { cellValue, columnTotal } from '../lib/ui/grid';
 import { applyChange, applyFill, depKey, isAbort, isComplete, latestRequest, needsServerSearch, type DepMap } from '../lib/ui/lookups';
 import { withChildChanges } from '../lib/ui/children';
-import { headerRef, linesFromRef, linkLines, mergePulled } from '../lib/ui/pull';
+import { headerNeeded, headerRef, linesFromRef, linkLines, mergePulled } from '../lib/ui/pull';
 import { formChanged } from '../lib/ui/dirty';
 import { clearDirty, registerDirty } from '../lib/dirtyTracker';
 import { useTab } from '../lib/tabContext';
@@ -373,7 +373,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
       pull.load(asStr(v))
         .then(rows => {
           const g = config.grids?.find(x => x.source === pull.into);
-          setLines(pull.into, rows.map(r => ({ ...(g?.newRow() ?? {}), ...r })), auto);
+          setLines(pull.into, rows.map(r => ({ ...(g?.newRow({ ...form, [name]: v }) ?? {}), ...r })), auto);
         })
         .catch(e => setErr((e as Error).message));
     }
@@ -650,6 +650,14 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
   const openPull = async (name: string) => {
     const pull = config.fields.find(f => f.name === name)?.pull;
     if (!pull?.window) return;
+    // Pulled lines copy some values from the header (a return line's Reason): those header fields come first.
+    const grid = config.grids?.find(g => g.source === pull.into);
+    const missing = grid ? headerNeeded(grid.columns, pull.fills ?? [], form) : [];
+    if (missing.length) {
+      const names = missing.map(id => config.fields.find(f => f.name === id)?.label ?? id);
+      setErr(`Choose ${names.join(' and ')} first — every pulled line takes ${missing.length > 1 ? 'them' : 'it'}.`);
+      return;
+    }
     // The designer's Preview can't save: its window works on the form in memory.
     if (!pull.save || api.preview) { setPulling(name); return; }
     if (!validate()) return;
@@ -982,7 +990,7 @@ export function MasterForm({ config, mode }: { config: MasterConfig; mode: 'new'
     // Picked lines join the grid: a repeat of an order line adds to its row; each keeps the reference row it came from.
     const merge = (rows: MasterRow[], ref?: MasterRow) => mergePulled(gridRows,
       linkLines(rows, refs?.link, ref && refs?.rowKey ? ref[refs.rowKey] : undefined),
-      { qty: w.qty, qtyLs: w.qtyLs, match: w.match, link: refs?.link, newRow: pullGrid.newRow });
+      { qty: w.qty, qtyLs: w.qtyLs, match: w.match, link: refs?.link, newRow: () => pullGrid.newRow(form) });
     const linesFrom = (r: MasterRow) => (refs ? linesFromRef(r, gridRows, refs.link, refs.rowKey) : 0);
     return (
       <PullWindow title={w.title} subtitle={`${pullField.label} ${picked?.label ?? value}`} grid={pullGrid} parent={form} qty={w.qty} qtyLs={w.qtyLs}

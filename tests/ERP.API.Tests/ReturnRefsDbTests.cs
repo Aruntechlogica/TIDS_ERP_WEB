@@ -100,7 +100,7 @@ public sealed class ReturnRefsDbTests : IDisposable
     };
 
     /// <summary>A new return against <paramref name="head"/>'s invoice, saved as a dry run.</summary>
-    private async Task<UiDataResult> CreateAsync(Invoice head, object lines)
+    private async Task<UiDataResult> CreateAsync(Invoice head, object lines, string? headerReason = null)
     {
         var compiled = await Get<UiCompiler>().CompileAsync("sr");
         Assert.True(compiled.Ok, string.Join("\n", compiled.Errors));
@@ -113,7 +113,7 @@ public sealed class ReturnRefsDbTests : IDisposable
             ["csrhDt"] = DateTime.Today.ToString("yyyy-MM-dd"), ["csrhRefFrom"] = "INV", ["csrhRefTxnCode"] = head.TxnCode,
             ["csrhRefSysId"] = head.InvhSysId, ["csrhRefNo"] = head.InvhNo, ["csrhCustCode"] = head.CustCode,
             ["csrhLocnCode"] = head.LocnCode, ["csrhCurrCode"] = head.CurrCode, ["csrhExgeRate"] = head.ExgeRate,
-            ["csrhDivnCode"] = head.DivnCode, ["csrhSmCode"] = head.SmCode,
+            ["csrhDivnCode"] = head.DivnCode, ["csrhSmCode"] = head.SmCode, ["csrhResCode"] = headerReason,
             ["_lines"] = lines,
         }), dryRun: true, CancellationToken.None);
     }
@@ -164,6 +164,24 @@ public sealed class ReturnRefsDbTests : IDisposable
         var over = await CreateAsync(inv, new { refs = new[] { Ref(inv) }, items = new[] { Line(inv, inv.RemainingQty + 1000, reason) } });
         _out.WriteLine($"over: {over.Status} {JsonSerializer.Serialize(over.Body)}");
         Assert.Equal(400, over.Status);
+    }
+
+    /// <summary>
+    /// A pulled line takes the header's Reason (csriResCode default {"parent":"csrhResCode"}), as the old Sales Return
+    /// page did: CSRI_RES_CODE is NOT NULL and an invoice line has no reason of its own.
+    /// </summary>
+    [DbFact]
+    public async Task A_pulled_line_without_a_reason_takes_the_headers()
+    {
+        var inv = await OneAsync();
+        var reason = await ReasonAsync();
+        var line = Line(inv, inv.RemainingQty, null);
+        line.Remove("csriResCode");
+
+        var ok = await CreateAsync(inv, new { refs = new[] { Ref(inv) }, items = new[] { line } }, headerReason: reason);
+        _out.WriteLine($"{ok.Status} {JsonSerializer.Serialize(ok.Body)}");
+        Assert.True(ok.Status == 200, JsonSerializer.Serialize(ok.Body));
+        Assert.Contains($"\"csriResCode\":\"{reason}\"", JsonSerializer.Serialize(ok.Body));
     }
 
     [DbFact]

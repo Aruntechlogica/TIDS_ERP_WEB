@@ -99,6 +99,8 @@ export interface MasterFieldConfig {
      * `qty` is editable and capped at what the reference has left, `match` merges repeat pulls of a line.
      */
     window?: { button: string; title: string; qty?: string; qtyLs?: string; match?: string };
+    /** The line fields the reference fills (FLD_PULL map); the others start from the grid's defaults. */
+    fills?: string[];
     /** The document is saved before the window opens and after every pull, so "what is left" is always fresh. */
     save?: boolean;
     /** The window pulls from several references (a Sales Invoice's Sales Orders, kept in OT_INVOICE_REF). */
@@ -155,6 +157,8 @@ export interface GridColumn {
    * GET /api/invoices/items: searched as the user types, `params` from `deps` (e.g. locn ← $parent.<location>).
    */
   itemSearch?: (term: string, params: Record<string, string>) => Promise<import('../invoices').ItemHit[]>;
+  /** The header field this column starts from ({"parent":…} default) — a return line's Reason takes the header's. */
+  fromHeader?: string;
   calc?: unknown;
   total?: string;
   flag?: { on: string; off: string };
@@ -168,7 +172,8 @@ export interface GridConfig {
   columns: GridColumn[];
   minRows: number;
   /** A fresh row with its defaults. */
-  newRow: () => Record<string, unknown>;
+  /** `parent`: the header, for line defaults that copy a header field ({"parent":"csrhResCode"}). */
+  newRow: (parent?: Record<string, unknown>) => Record<string, unknown>;
   /**
    * A master's own records (a CHILD source — a customer's payment terms), not document lines: shown
    * on the side rail, and saved row by row — only the rows the user added, edited or removed.

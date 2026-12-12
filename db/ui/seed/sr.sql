@@ -148,8 +148,9 @@ INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD
 VALUES ('sr', 'items', 'csriFcVal', 'CSRI_FC_VAL', 'Value', 'money', 90, 'Y',
         '{"round":[{"-":[{"*":[{"var":"csriQty"},{"var":"csriRate"}]},{"if":[{">":[{"var":"csriFcDiscVal"},0]},{"var":"csriFcDiscVal"},{"/":[{"*":[{"var":"csriQty"},{"var":"csriRate"},{"var":"csriDiscPerc"}]},100]}]}]},3]}',
         'SUM', 100, 'CLAUDE');
-INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_LIST_WIDTH, FLD_CR_UID)
-VALUES ('sr', 'items', 'csriResCode', 'CSRI_RES_CODE', 'Reason', 'select', 100, 'Y', 'doc_reason', 150, 'CLAUDE');
+-- A line's Reason starts from the header's: an invoice line has none, and CSRI_RES_CODE is NOT NULL (Item Pull asks for it first).
+INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_REQUIRED, FLD_LOOKUP, FLD_DEFAULT, FLD_LIST_WIDTH, FLD_CR_UID)
+VALUES ('sr', 'items', 'csriResCode', 'CSRI_RES_CODE', 'Reason', 'select', 100, 'Y', 'doc_reason', '{"parent":"csrhResCode"}', 150, 'CLAUDE');
 
 -- Hidden line fields: key, the invoice line a pulled row returns, header copies, what the hook fills.
 INSERT INTO UI_FIELD (FLD_SCR_ID, FLD_SRC, FLD_ID, FLD_COLUMN, FLD_LABEL_EN, FLD_WIDGET, FLD_SEQ, FLD_READONLY, FLD_HIDDEN, FLD_CR_UID)

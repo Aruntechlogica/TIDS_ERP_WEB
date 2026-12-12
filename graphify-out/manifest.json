@@ -295,13 +295,13 @@
     "semantic_hash": ""
   },
   "db/ui/seed/so.sql": {
-    "mtime": 1796656499.0915644,
-    "ast_hash": "0fd8ec5d3e70ea51981df26c36aaf37f",
+    "mtime": 1796659372.9727674,
+    "ast_hash": "d0a05aaae8661308999f11b6c478c8e7",
     "semantic_hash": ""
   },
   "db/ui/seed/sr.sql": {
-    "mtime": 1796656499.092564,
-    "ast_hash": "d0fa15a9e25431e623b950693bce8003",
+    "mtime": 1797099196.4306464,
+    "ast_hash": "22965fd6def3e77f621a8add51bb771c",
     "semantic_hash": ""
   },
   "db/ui/seed/templates.sql": {
@@ -380,8 +380,8 @@
     "semantic_hash": ""
   },
   "frontend/src/components/MasterPage.tsx": {
-    "mtime": 1796656499.192881,
-    "ast_hash": "2eb522cdaec1329402597b3f4f5f9ddf",
+    "mtime": 1797098901.8881621,
+    "ast_hash": "6d75c2f67fe138665f0fd5b236aba638",
     "semantic_hash": ""
   },
   "frontend/src/components/MaterialReceipt.tsx": {
@@ -410,8 +410,8 @@
     "semantic_hash": ""
   },
   "frontend/src/components/MetaGrid.tsx": {
-    "mtime": 1796656810.051725,
-    "ast_hash": "164dfcfa1de642f70275ebcc52462cf1",
+    "mtime": 1797098901.8861663,
+    "ast_hash": "26e5f9768cdf2bd14f50c0b9b88b20c8",
     "semantic_hash": ""
   },
   "frontend/src/components/MetaScreen.tsx": {
@@ -425,8 +425,8 @@
     "semantic_hash": ""
   },
   "frontend/src/components/PullWindow.tsx": {
-    "mtime": 1796656499.1998825,
-    "ast_hash": "1b77c82ba8217accd6783f13d4bcc625",
+    "mtime": 1797098901.8861663,
+    "ast_hash": "50d72363ae9e8953c4cd761283692f39",
     "semantic_hash": ""
   },
   "frontend/src/components/SalesInvoice.tsx": {
@@ -445,8 +445,8 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ScreenBuilder.tsx": {
-    "mtime": 1796656910.8712244,
-    "ast_hash": "806f6691f962902429252a8e39968657",
+    "mtime": 1797098863.2877827,
+    "ast_hash": "aa84fc57f19e84c2ab24e34a41d5971d",
     "semantic_hash": ""
   },
   "frontend/src/components/ScreenDesigner.tsx": {
@@ -645,8 +645,8 @@
     "semantic_hash": ""
   },
   "frontend/src/lib/masters/registry.ts": {
-    "mtime": 1796656789.8483083,
-    "ast_hash": "66c97c64fc952a03d6d4d0eeac0e28cb",
+    "mtime": 1797098901.8841631,
+    "ast_hash": "c6564ba0c669199996709c75ef990fa9",
     "semantic_hash": ""
   },
   "frontend/src/lib/materialReceipts.ts": {
@@ -700,8 +700,8 @@
     "semantic_hash": ""
   },
   "frontend/src/lib/ui/adapter.ts": {
-    "mtime": 1796656794.2897825,
-    "ast_hash": "0b7266bb187a0734966aef737f9eb790",
+    "mtime": 1797098901.8851662,
+    "ast_hash": "980cd15f2a5cc1f4ba261ae8f6ebf9e2",
     "semantic_hash": ""
   },
   "frontend/src/lib/ui/api.ts": {
@@ -785,13 +785,13 @@
     "semantic_hash": ""
   },
   "frontend/src/lib/ui/pull.test.ts": {
-    "mtime": 1796656499.1135652,
-    "ast_hash": "339dcd0922f7cfaa78759ca232b7a9f8",
+    "mtime": 1797098911.7959287,
+    "ast_hash": "77831e8f29c13eb087b15da85c025131",
     "semantic_hash": ""
   },
   "frontend/src/lib/ui/pull.ts": {
-    "mtime": 1796656499.1145637,
-    "ast_hash": "81f01b8c40ea67ca973d1041613d898a",
+    "mtime": 1797098901.8901613,
+    "ast_hash": "8304f8461a416a6be631228df2cffb7e",
     "semantic_hash": ""
   },
   "frontend/src/lib/ui/pullCard.test.ts": {
@@ -1060,8 +1060,8 @@
     "semantic_hash": ""
   },
   "src/ERP.API/Metadata/UiDataEngine.cs": {
-    "mtime": 1796656499.1988864,
-    "ast_hash": "a936e680318f5e2ceb01e6c977e301b2",
+    "mtime": 1797098863.290783,
+    "ast_hash": "af0ef385d7353715a40d173587138a09",
     "semantic_hash": ""
   },
   "src/ERP.API/Metadata/UiDefinition.cs": {
@@ -1930,8 +1930,8 @@
     "semantic_hash": ""
   },
   "docs/METADATA_UI_PLAN.md": {
-    "mtime": 1796656499.0975647,
-    "ast_hash": "e1f797aeef076fa739f1d2329fa7c316",
+    "mtime": 1797098863.284773,
+    "ast_hash": "1b5493a3405841a398c64204a7721e8e",
     "semantic_hash": ""
   },
   "docs/MODULES_ROADMAP.md": {
@@ -1945,8 +1945,8 @@
     "semantic_hash": ""
   },
   "docs/SCREEN_DESIGNER_GUIDE.md": {
-    "mtime": 1796657324.390361,
-    "ast_hash": "3d6f51680b99bb17fc88bf414ef9e67a",
+    "mtime": 1797099196.4316473,
+    "ast_hash": "dbb0359e6e581018e9fdcc5638c01c46",
     "semantic_hash": ""
   },
   "frontend/README.md": {
@@ -2012,6 +2012,16 @@
   "frontend/src/assets/react.svg": {
     "mtime": 1796656499.1798828,
     "ast_hash": "f0402b67b6ce880f65666bb49e841696",
+    "semantic_hash": ""
+  },
+  "db/ui/seed/sr_multi_inv.sql": {
+    "mtime": 1797098863.2822669,
+    "ast_hash": "ed1fbc85affb7d5ba102f09735256e74",
+    "semantic_hash": ""
+  },
+  "tests/ERP.API.Tests/ReturnRefsDbTests.cs": {
+    "mtime": 1797099081.3533845,
+    "ast_hash": "eba327c0c9d11813e2b6abdc223e425a",
     "semantic_hash": ""
   }
 }

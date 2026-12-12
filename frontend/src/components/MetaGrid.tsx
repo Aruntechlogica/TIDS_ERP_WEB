@@ -97,7 +97,7 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
     for (const [k, v] of Object.entries(patch)) next = applyChange(next, k, v, rowDeps);
     return next;
   }));
-  const add = () => onChange([...rows, grid.newRow()]);
+  const add = () => onChange([...rows, grid.newRow(parent)]);
   const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
   const totals = grid.columns.filter(c => c.total === 'SUM');
 
@@ -145,7 +145,7 @@ export default function MetaGrid({ grid, rows, parent, disabled, errors, onChang
     const key = (x: string) => x.trim().toLowerCase();
     const cols = head.map(h => grid.columns.find(c => !c.readOnly && c.calc === undefined && (key(c.label) === key(h) || key(c.name) === key(h))));
     const added = data.map(cells => {
-      const r = grid.newRow();
+      const r = grid.newRow(parent);
       cells.forEach((v, k) => {
         const c = cols[k];
         if (!c || v.trim() === '') return;

@@ -20,10 +20,11 @@ const WIDGETS: Record<string, FieldType> = {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** The form's starting value for a field's {"const"|"ctx"|"today"} default. */
-function seed(f: UiField, menuParams?: Record<string, unknown>): string | number | boolean | undefined {
+/** The form's starting value for a field's {"const"|"ctx"|"today"} default — and, for a line, {"parent":…} from the header. */
+function seed(f: UiField, menuParams?: Record<string, unknown>, parent?: Record<string, unknown>): string | number | boolean | undefined {
   const d = f.default;
   if (!d) return undefined;
+  if (d.parent) { const v = parent?.[d.parent]; return (typeof v === 'string' && v !== '') || typeof v === 'number' ? v : undefined; }
   // {"menu":"txnCode"}: the opening menu's parameter (the txn code), shown as soon as the form opens.
   if (d.menu) { const v = menuParams?.[d.menu]; return typeof v === 'string' || typeof v === 'number' ? v : undefined; }
   if (d.today) return today();
@@ -100,6 +101,7 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         const refFields = refs ? fieldsOf(refs.into) : new Map<string, UiField>();
         return {
           into,
+          fills: Object.keys(map),
           window: f.pull.window
             ? { button: t(f.pull.button) || 'Item Pull', title: t(f.pull.title) || `Pull from ${t(f.label)}`, qty: f.pull.qty, qtyLs: f.pull.qtyLs, match: f.pull.match }
             : undefined,
@@ -215,14 +217,15 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
             lookup(screen.id, f.id, params, menu, term || undefined, { src: src.id }, undefined, draft)
               .then(rows => itemHits(rows, f.lookup!.item ?? {}))
           : undefined,
+        fromHeader: f.default?.parent,
         calc: f.calc,
         total: f.total,
         flag: f.flag,
         help: t(f.help) || undefined,
       })),
       // Hidden line fields are filled by the server (header copies, the hook); only seed what the user sees.
-      newRow: () => Object.fromEntries(lineFields.filter(f => !f.hidden).flatMap(f => {
-        const v = seed(f);
+      newRow: (parent?: Record<string, unknown>) => Object.fromEntries(lineFields.filter(f => !f.hidden).flatMap(f => {
+        const v = seed(f, undefined, parent);
         return v === undefined ? (f.widget === 'toggle' ? [[f.id, false]] : []) : [[f.id, v]];
       })),
     };

@@ -115,7 +115,7 @@ export default function PullWindow({ title, subtitle, grid, parent, qty, qtyLs, 
   }, [grid, rows]);
 
   // A line as the grid would hold it: its defaults, the reference's values, the chosen quantity.
-  const shown = (r: PullRow): Row => ({ ...grid.newRow(), ...r.line, ...(qty ? { [qty]: r.qty } : {}) });
+  const shown = (r: PullRow): Row => ({ ...grid.newRow(parent), ...r.line, ...(qty ? { [qty]: r.qty } : {}) });
   const valueOf = (c: GridColumn, r: PullRow) => cellValue(c, shown(r), parent);
   const label = (r: PullRow) => String(r.line[columns.find(c => c.widget === 'item')?.name ?? columns[0]?.name ?? ''] ?? 'A line');
 
