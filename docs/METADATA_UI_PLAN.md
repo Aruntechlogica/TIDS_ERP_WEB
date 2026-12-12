@@ -747,5 +747,12 @@ hidden grid (`MasterConfig.hiddenGrids`). The designer's Preview can't save, so 
 reference being removed until they are pulled into again (one live invoice, 1353). Confirm on an invoice with no
 lines is as on the old page.
 
+**Sales Return too (2026-12-12).** `db/ui/seed/sr_multi_inv.sql` gives the return the same window: invoices kept in
+`OT_CUST_SALE_RET_REF` (list `doc_inv_for_return` — confirmed invoices with quantity left, same invoice type, customer,
+currency, location, division), lines linked through `CSRI_CSRR_SYS_ID`. Unlike `OT_INVOICE_REF`, that table has real
+foreign keys (to the header, and from the lines), so the engine now deletes a document's sources last-first
+(`UiDataEngine.DeleteAsync`). Lines still carry base units (`REMAINING_QTY`; every invoice line is in its base unit
+today). Dry runs: `ReturnRefsDbTests`.
+
 **Deploy:** deploy the API + frontend FIRST; then run `db/ui/seed/inv_multi_so.sql` (drafts: the list, the
 `refs` source and fields, `inviInvrSysId`, items min rows → none, the merged `FLD_PULL`); then publish `inv`.

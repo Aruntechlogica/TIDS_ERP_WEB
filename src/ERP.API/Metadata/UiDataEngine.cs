@@ -551,7 +551,9 @@ public sealed partial class UiDataEngine
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
         try
         {
-            foreach (var lp in screen.Lines)
+            // Last source first: a later source may point at an earlier one (a return's lines at its references,
+            // OT_CUST_SALE_RET_ITEM_FK_CSRR), and the earlier one's rows can only go once nothing points at them.
+            foreach (var lp in Enumerable.Reverse(screen.Lines))
             {
                 var (lw, lpar) = LinkWhere(lp, raw);
                 await _sql.ExecuteAsync($"DELETE FROM {lp.Table}{Where(lw)}", lpar, ct);

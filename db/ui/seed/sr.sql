@@ -6,6 +6,8 @@
 -- OT_WP_TAX_SARTN (tax rows), TRG_SARTN_CONFIRM_CHECK (no changes once confirmed).
 -- Needs 18_UI_FIELD_PULL.sql and 19_UI_V_RETURN_LOOKUPS.sql; uses doc_user_location (mrv.sql) and
 -- doc_txn_division / doc_cust_currency (so.sql).
+-- Then run sr_multi_inv.sql: it turns the pull into the save-first Item Pull window over several invoices
+-- (OT_CUST_SALE_RET_REF), as live has it since 2026-12.
 -- Re-runnable. Publish afterwards: POST /api/ui/admin/screens/sr/publish
 -- In SQL*Plus / SQL Developer the SET line stops "&" in labels being read as a variable.
 SET DEFINE OFF;
