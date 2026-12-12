@@ -9,13 +9,17 @@ interface Props {
   onPick: (hit: ItemHit) => void;      // a row was chosen
   className?: string;
   placeholder?: string;
+  /** The items to offer for a search text, instead of GET /api/invoices/items (a Screen Designer list). */
+  search?: (term: string) => Promise<ItemHit[]>;
+  /** Changes when `search` would answer differently (its params) — searched again while open. */
+  searchKey?: string;
 }
 
 /**
  * Item code cell with a type-to-search popup (item code / name / stock), backed by
- * GET /api/invoices/items. Picking a row fills the code; typing keeps free entry.
+ * GET /api/invoices/items — or by `search` (the field's list). Picking a row fills the code; typing keeps free entry.
  */
-export default function ItemPicker({ value, locn, onChange, onPick, className = '', placeholder }: Props) {
+export default function ItemPicker({ value, locn, onChange, onPick, className = '', placeholder, search, searchKey }: Props) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState(value);
   const [hits, setHits] = useState<ItemHit[]>([]);
@@ -27,18 +31,23 @@ export default function ItemPicker({ value, locn, onChange, onPick, className = 
 
   useEffect(() => { setTerm(value); }, [value]);
 
-  // Debounced search while the popup is open.
+  // Debounced search while the popup is open. `search` is read through a ref: a new closure on every
+  // parent render must not search again — only the text, the location or `searchKey` changing does.
+  const searchRef = useRef(search);
+  searchRef.current = search;
   useEffect(() => {
     if (!open) return;
+    let stale = false;
     const h = setTimeout(() => {
       setLoading(true);
-      searchItems(term.trim(), locn)
-        .then(r => { setHits(r); setCursor(0); })
-        .catch(() => setHits([]))
-        .finally(() => setLoading(false));
+      const run = searchRef.current ?? ((t: string) => searchItems(t, locn));
+      run(term.trim())
+        .then(r => { if (!stale) { setHits(r); setCursor(0); } })
+        .catch(() => { if (!stale) setHits([]); })
+        .finally(() => { if (!stale) setLoading(false); });
     }, 250);
-    return () => clearTimeout(h);
-  }, [term, open, locn]);
+    return () => { stale = true; clearTimeout(h); };
+  }, [term, open, locn, searchKey]);
 
   const place = () => {
     const r = rootRef.current?.getBoundingClientRect();

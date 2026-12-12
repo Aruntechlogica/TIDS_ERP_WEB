@@ -9,6 +9,7 @@ import { getActiveCompCode } from '../companies';
 import { getUserId } from '../auth';
 import { lookup, openReport, screenApi } from './api';
 import { optionText } from './lookups';
+import { itemHits } from './itemList';
 import { PANELS } from './panels';
 import { t, uiLang, type UiField, type UiScreen } from './types';
 
@@ -201,13 +202,19 @@ export function toMasterConfig(screen: UiScreen, menu?: string | null, opts: { d
         options: f.options?.map(o => ({ value: String(o.value), label: o.en ?? o.ar ?? String(o.value) })),
         // A line lookup: one list for every row (the return reason), or one per value of the cells /
         // header fields it depends on ("$parent.<field>").
-        lookup: f.lookup && {
+        // An item column with a list is searched as the user types (itemSearch), never loaded whole like a select.
+        lookup: f.lookup && f.widget !== 'item' ? {
           deps: f.lookup.deps ?? [],
           load: (params: Record<string, string>, signal?: AbortSignal) =>
             lookup(screen.id, f.id, params, menu, undefined, { src: src.id }, signal, draft)
               .then(rows => rows.map(r => ({ value: r.value, label: optionText(r, f.lookup!.display, uiLang()) }))),
-        },
-        deps: f.deps,
+        } : undefined,
+        deps: f.lookup && f.widget === 'item' ? f.lookup.deps ?? [] : f.deps,
+        itemSearch: f.lookup && f.widget === 'item'
+          ? (term: string, params: Record<string, string>) =>
+            lookup(screen.id, f.id, params, menu, term || undefined, { src: src.id }, undefined, draft)
+              .then(rows => itemHits(rows, f.lookup!.item ?? {}))
+          : undefined,
         calc: f.calc,
         total: f.total,
         flag: f.flag,

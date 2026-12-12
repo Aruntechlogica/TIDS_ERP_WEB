@@ -16,6 +16,8 @@ export interface UiLookupRef {
   maxRows?: number;
   /** How an option reads, when not "CODE - NAME" (lookups.ts optionText). */
   display?: 'NAME' | 'NAME_CODE' | 'CODE';
+  /** An item picker's list (widget item): picker column → index into the option's extras (itemList.ts). */
+  item?: { uom?: number; barCode?: number; stock?: number };
 }
 
 export interface UiField {

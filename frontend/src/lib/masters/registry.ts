@@ -150,6 +150,11 @@ export interface GridColumn {
   };
   /** item ← $parent.<location field>; uom ← itemCode; description ← itemName. */
   deps?: { param: string; field: string }[];
+  /**
+   * An item column whose items come from its Screen Designer list (FLD_LOOKUP) instead of the fixed
+   * GET /api/invoices/items: searched as the user types, `params` from `deps` (e.g. locn ← $parent.<location>).
+   */
+  itemSearch?: (term: string, params: Record<string, string>) => Promise<import('../invoices').ItemHit[]>;
   calc?: unknown;
   total?: string;
   flag?: { on: string; off: string };

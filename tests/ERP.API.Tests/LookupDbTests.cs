@@ -178,4 +178,48 @@ public sealed class LookupDbTests : IDisposable
             Body(new { custCouCode = "OMN", custCitCode = "MUS", custAreCode = area }), dryRun: true, CancellationToken.None);
         Assert.True(moved.Status == 200, JsonSerializer.Serialize(moved.Body));
     }
+
+    /// <summary>
+    /// The seeded "Items list" (db/ui/seed/item_stock_list.sql over db/ui/32's UI_V_ITEM_STOCK) offers exactly what the fixed
+    /// GET /api/invoices/items query offers at a location — compiled from the seed's values, run through the engine as a
+    /// grid's item column (src=items). Read-only; needs db/ui/32 applied (otherwise it only says so).
+    /// </summary>
+    [DbFact]
+    public async Task The_seeded_items_list_offers_what_the_fixed_item_search_offers()
+    {
+        if (await Get<ISqlQuery>().ExecuteScalarAsync<decimal>("SELECT COUNT(*) FROM USER_VIEWS WHERE VIEW_NAME = 'UI_V_ITEM_STOCK'") == 0)
+        {
+            _out.WriteLine("UI_V_ITEM_STOCK is not in this schema yet (db/ui/32) — nothing to compare.");
+            return;
+        }
+        var (lookup, errors, _) = await Get<UiCompiler>().CompileLookupAsync(new UiCompiler.LookupRow
+        {
+            Id = "item_stock", SourceName = "UI_V_ITEM_STOCK", ValueCol = "ITEM_CODE", LabelCol = "ITEM_NAME", ExtraCols = "UOM_CODE,BAR_CODE,STOCK",
+            CompCol = "COMP_CODE", OrderCol = "ITEM_CODE", CacheMode = "NONE", MaxRows = 500, LabelArCol = "ITEM_ARABIC",
+            FilterJson = """[{"col":"ITEM_FRZ_FLAG","op":"=","value":"N"},{"col":"LOCN_CODE","op":"=","param":"locn"},{"col":"ITEM_CATEGORY","op":"<>","value":"1"},{"col":"STOCK","op":">","value":"0"}]""",
+        }, CancellationToken.None);
+        Assert.True(lookup is not null, string.Join(" | ", errors));
+        Assert.Empty(UiItemList.Problems(lookup!).Errors);
+
+        var def = new UiScreenDef
+        {
+            Id = "_items", Kind = "DOCUMENT", Title = new LocalText("Items", null), DisplayField = "x",
+            Sources = [], Sections = [], Actions = [], Overrides = [], Menus = [], Lookups = [lookup!],
+            Fields = [new UiFieldDef { Id = "itemCode", Source = "items", Label = new LocalText("Item", null), Widget = "item", ReadOnly = "N", Lookup = lookup!.Id }],
+        };
+        foreach (var locn in await Get<ISqlQuery>().QueryAsync<string>("SELECT LOCN_CODE FROM OM_LOCATION WHERE LOCN_COMP_CODE = '001'"))
+        {
+            var r = await Get<UiDataEngine>().LookupAsync(def, Ctx, "items", "itemCode", null, new Dictionary<string, string?> { ["locn"] = locn }, CancellationToken.None);
+            Assert.Equal(200, r.Status);
+            var listed = ((IEnumerable<UiDataEngine.UiOption>)r.Body!).Select(o => o.Value).Order(StringComparer.Ordinal).ToList();
+            var fixedSearch = (await Get<ISqlQuery>().QueryAsync<string>("""
+                SELECT i.ITEM_CODE FROM OM_ITEM i
+                  LEFT JOIN OS_LOCN_CURR_STK s ON s.LCS_ITEM_CODE = i.ITEM_CODE AND s.LCS_COMP_CODE = '001' AND s.LCS_LOCN_CODE = :locn
+                 WHERE i.ITEM_CATEGORY <> '1' AND i.ITEM_FRZ_FLAG = 'N'
+                   AND (i.ITEM_CATEGORY = '2' OR (s.LCS_ITEM_CODE IS NOT NULL AND s.LCS_STK_QTY_BU + s.LCS_RCVD_QTY_BU - s.LCS_ISSD_QTY_BU - s.LCS_RESV_QTY_BU > 0))
+                """, new { locn })).Order(StringComparer.Ordinal).ToList();
+            _out.WriteLine($"{locn}: {listed.Count} items");
+            Assert.Equal(fixedSearch, listed);
+        }
+    }
 }
